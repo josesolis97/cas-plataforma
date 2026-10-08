@@ -1,4 +1,5 @@
 import { ApiError, type LiveHandlers, type PlatformApi, type ServerInfo } from '../types'
+import { formatAddress } from './address'
 import {
   fromGeofenceInput,
   toEvent,
@@ -291,8 +292,7 @@ export const traccarApi: PlatformApi = {
   async geocode(lat, lng) {
     const q = new URLSearchParams({ latitude: String(lat), longitude: String(lng) })
     const address = await request<string>(`/api/server/geocode?${q}`)
-    // El geocodificador termina con el código de país ("…, Buenos Aires, AR"): no aporta nada
-    return address?.trim().replace(/,\s*AR$/, '') || null
+    return formatAddress(address)
   },
 
   async getMedia(unit, from, to) {

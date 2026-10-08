@@ -11,6 +11,7 @@ import type {
   UnitSummary,
   User,
 } from '../types'
+import { formatAddress } from './address'
 import { toSensors } from './sensors'
 import { teltonikaSensors, validTemperature } from './teltonika'
 import { areaGeometry } from '@/lib/geo'
@@ -120,7 +121,7 @@ export const toPosition = (p: TraccarPosition): Position => {
     course: p.course ?? 0,
     altitude: p.altitude ?? 0,
     valid: p.valid,
-    address: p.address || null,
+    address: formatAddress(p.address),
     ignition: bool(a.ignition),
     motion: bool(a.motion),
     batteryLevel: num(a.batteryLevel),
