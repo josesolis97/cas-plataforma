@@ -24,6 +24,7 @@ import { cn } from '@/lib/utils'
 import { sensorChanges, type SensorChange } from '@/features/unit/sensorActivity'
 import { visibleSensorViews } from '@/features/unit/sensorConfig'
 import { SensorGrid } from '@/features/unit/SensorGrid'
+import { colorClasses } from '@/features/unit/sensorColors'
 import { sensorIcon } from '@/features/unit/sensorIcons'
 import { useAddress } from '@/features/unit/useAddress'
 import { SpeedChart } from './SpeedChart'
@@ -262,7 +263,7 @@ function SensorChanges({ changes, index, onSeek }: { changes: SensorChange[]; in
       <h3 className="eyebrow">Entradas y salidas · {changes.length} cambios</h3>
       <ul className="max-h-64 space-y-1 overflow-y-auto">
         {changes.map((c) => {
-          const { sensor, config, label, active, text } = c.view
+          const { sensor, config, label, active, text, color } = c.view
           const Icon = sensorIcon(sensor.kind, config.icon, active)
           return (
             <li key={`${c.index}-${sensor.key}`}>
@@ -277,13 +278,13 @@ function SensorChanges({ changes, index, onSeek }: { changes: SensorChange[]; in
                 <span
                   className={cn(
                     'flex size-7 shrink-0 items-center justify-center rounded-lg border border-line text-faint [&_svg]:size-3.5',
-                    active && 'border-green-500/40 bg-green-500/10 text-green-400',
+                    colorClasses(color).badge,
                   )}
                 >
                   <Icon />
                 </span>
                 <span className="min-w-0 flex-1 truncate">{label}</span>
-                <span className={cn('shrink-0 font-semibold', active ? 'text-green-400' : 'text-muted')}>{text}</span>
+                <span className={cn('shrink-0 font-semibold text-muted', colorClasses(color).text)}>{text}</span>
                 <span className="data shrink-0 text-right text-[11px] text-faint">{when(c.time)}</span>
               </button>
             </li>

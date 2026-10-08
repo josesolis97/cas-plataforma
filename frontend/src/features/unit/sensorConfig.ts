@@ -1,4 +1,5 @@
 import { standardSensorDef, type Position, type Sensor } from '@/api'
+import { isSensorColor, type SensorColor } from './sensorColors'
 import { isSensorIconId, type SensorIconId } from './sensorIcons'
 
 // Cómo se muestra cada sensor en una unidad: nombre, ícono, textos y visibilidad.
@@ -15,6 +16,11 @@ import { isSensorIconId, type SensorIconId } from './sensorIcons'
 //   sensor.adc1.unit = l        sensor.adc1.scale = 12.5   sensor.adc1.offset = -3
 //   sensor.adc1.decimals = 1
 // El valor que se muestra es crudo × scale + offset.
+//
+// Colores (green, red, amber, blue, violet o none):
+//   sensor.door.onColor = red      sensor.door.offColor = green   (encendido / apagado)
+//   sensor.power.low = 11.5        sensor.power.high = 14.8       (valores numéricos: rangos)
+//   sensor.power.lowColor = red    sensor.power.midColor = green  sensor.power.highColor = amber
 
 export type SensorType = 'number' | 'switch'
 
@@ -35,6 +41,15 @@ export interface SensorConfig {
   scale: number | null
   offset: number | null
   decimals: number | null
+  /** Encendido / apagado: color de cada estado. null = el por defecto (activo verde, inactivo sin color) */
+  onColor: SensorColor | null
+  offColor: SensorColor | null
+  /** Valores numéricos: por debajo de low, entre low y high, por encima de high */
+  low: number | null
+  high: number | null
+  lowColor: SensorColor | null
+  midColor: SensorColor | null
+  highColor: SensorColor | null
 }
 
 export const EMPTY_SENSOR_CONFIG: SensorConfig = {
@@ -49,6 +64,13 @@ export const EMPTY_SENSOR_CONFIG: SensorConfig = {
   scale: null,
   offset: null,
   decimals: null,
+  onColor: null,
+  offColor: null,
+  low: null,
+  high: null,
+  lowColor: null,
+  midColor: null,
+  highColor: null,
 }
 
 const FIELDS = Object.keys(EMPTY_SENSOR_CONFIG) as (keyof SensorConfig)[]
@@ -62,6 +84,8 @@ const number = (v: unknown): number | null => {
   const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v.replace(',', '.')) : NaN
   return Number.isFinite(n) ? n : null
 }
+
+const color = (v: unknown) => (isSensorColor(v) ? v : null)
 
 export function readSensorConfig(attributes: Record<string, unknown>, key: string): SensorConfig {
   const get = (field: keyof SensorConfig) => attributes[attr(key, field)]
@@ -80,6 +104,13 @@ export function readSensorConfig(attributes: Record<string, unknown>, key: strin
     scale: number(get('scale')),
     offset: number(get('offset')),
     decimals: decimals === null ? null : Math.min(6, Math.max(0, Math.round(decimals))),
+    onColor: color(get('onColor')),
+    offColor: color(get('offColor')),
+    low: number(get('low')),
+    high: number(get('high')),
+    lowColor: color(get('lowColor')),
+    midColor: color(get('midColor')),
+    highColor: color(get('highColor')),
   }
 }
 
@@ -116,6 +147,14 @@ export function sensorConfigPatch(key: string, c: SensorConfig | null): Record<s
     [attr(key, 'scale')]: custom ? c.scale : null,
     [attr(key, 'offset')]: custom ? c.offset : null,
     [attr(key, 'decimals')]: custom ? c.decimals : null,
+    [attr(key, 'onColor')]: c.onColor,
+    [attr(key, 'offColor')]: c.offColor,
+    [attr(key, 'low')]: c.low,
+    [attr(key, 'high')]: c.high,
+    // Sin el límite, el color de ese rango no se usa
+    [attr(key, 'lowColor')]: c.low === null ? null : c.lowColor,
+    [attr(key, 'midColor')]: c.midColor,
+    [attr(key, 'highColor')]: c.high === null ? null : c.highColor,
   }
 }
 
@@ -155,7 +194,18 @@ export interface SensorView {
   /** Solo para sensores de encendido/apagado; null en los demás */
   active: boolean | null
   text: string
+  /** Color según el estado o el rango configurado; null = sin color */
+  color: SensorColor | null
 }
+
+/** Color de un valor numérico según los rangos configurados */
+export function rangeColor(value: number, c: SensorConfig): SensorColor | null {
+  if (c.low !== null && value < c.low) return c.lowColor
+  if (c.high !== null && value > c.high) return c.highColor
+  return c.midColor
+}
+
+const paint = (c: SensorColor | null) => (c === 'none' ? null : c)
 
 export function viewSensor(sensor: Sensor, config: SensorConfig): SensorView {
   const label = config.label || sensor.label
@@ -163,11 +213,13 @@ export function viewSensor(sensor: Sensor, config: SensorConfig): SensorView {
     const active = config.invert ? !sensor.value : sensor.value
     const defaults = defaultSensorTexts(sensor)
     const text = active ? config.on || defaults.on : config.off || defaults.off
-    return { sensor, config, label, active, text }
+    const color = paint(active ? (config.onColor ?? 'green') : config.offColor)
+    return { sensor, config, label, active, text, color }
   }
-  if (typeof sensor.value === 'string') return { sensor, config, label, active: null, text: sensor.value }
+  if (typeof sensor.value === 'string') return { sensor, config, label, active: null, text: sensor.value, color: null }
   const n = sensor.value.toLocaleString('es-AR', { maximumFractionDigits: sensor.decimals ?? 0 })
-  return { sensor, config, label, active: null, text: sensor.unit ? `${n} ${sensor.unit}` : n }
+  const color = paint(rangeColor(sensor.value, config))
+  return { sensor, config, label, active: null, text: sensor.unit ? `${n} ${sensor.unit}` : n, color }
 }
 
 /** Sensores de una posición con la configuración de la unidad, incluidos los ocultos */

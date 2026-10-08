@@ -4,6 +4,8 @@ import { api, isUnreachable } from '@/api'
 import { RETRY_UNREACHABLE_MS } from '@/features/auth/hooks'
 import { useLive } from '@/stores/live'
 
+const UNITS_REFRESH_MS = 60_000
+
 /** Carga unidades y últimas posiciones, y después mantiene el store al día por WebSocket. */
 export function useLiveConnection() {
   const qc = useQueryClient()
@@ -41,6 +43,26 @@ export function useLiveConnection() {
       },
     })
   }, [loaded, qc])
+
+  // Traccar no avisa por el WebSocket cuando se editan los atributos de un equipo (nombres y colores de
+  // sensores…): se vuelven a pedir las unidades cada tanto y al volver a la pestaña, para ver los cambios
+  // que haga otro usuario sin recargar.
+  useEffect(() => {
+    if (!loaded) return
+    const refresh = () => {
+      if (document.visibilityState !== 'visible') return
+      api
+        .getUnits()
+        .then((units) => useLive.getState().apply({ units }))
+        .catch(() => {})
+    }
+    const timer = setInterval(refresh, UNITS_REFRESH_MS)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [loaded])
 
   return initial
 }
