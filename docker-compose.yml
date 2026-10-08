@@ -1,0 +1,140 @@
+# Fase 0 — Fundaciones
+#
+#   Equipos GPS ──TCP/UDP──▶ traccar ──HTTP JSON (forwarding)──▶ backend ──XADD──▶ redis (streams)
+#                               │                                   │
+#                          traccar-db                          platform-db (TimescaleDB)
+#
+#   Navegador ──HTTPS──▶ caddy ──/api/*──▶ backend
+#                              └─ resto ──▶ frontend (placeholder estático)
+#
+# El frontend nunca habla con Traccar. La web de Traccar queda solo en 127.0.0.1
+# para administración (acceder por túnel SSH: ssh -L 8082:localhost:8082 servidor).
+
+name: plataforma-gps
+
+services:
+  # ---------------------------------------------------------------- Telemetría
+  traccar:
+    image: traccar/traccar:${TRACCAR_VERSION:-6.16}
+    restart: unless-stopped
+    depends_on:
+      traccar-db:
+        condition: service_healthy
+    environment:
+      CONFIG_USE_ENVIRONMENT_VARIABLES: "true"
+      DATABASE_DRIVER: org.postgresql.Driver
+      DATABASE_URL: jdbc:postgresql://traccar-db:5432/traccar
+      DATABASE_USER: traccar
+      DATABASE_PASSWORD: ${TRACCAR_DB_PASSWORD:?definir en .env}
+      # Forwarding hacia el backend propio (el forwarder "redis" de Traccar hace
+      # LPUSH por dispositivo y no existe para eventos, por eso usamos JSON por HTTP).
+      FORWARD_TYPE: json
+      FORWARD_URL: http://backend:3000/internal/traccar/positions?token=${INGEST_TOKEN:?definir en .env}
+      FORWARD_RETRY_ENABLE: "true"
+      EVENT_FORWARD_TYPE: json
+      EVENT_FORWARD_URL: http://backend:3000/internal/traccar/events?token=${INGEST_TOKEN}
+    ports:
+      - "127.0.0.1:8082:8082"   # web/API de Traccar: solo local
+      - "5055:5055"             # OsmAnd (simulador y trackers ESP32)
+      - "5027:5027"             # Teltonika
+      - "5027:5027/udp"
+      - "5004:5004"             # Queclink (gl200)
+      - "5004:5004/udp"
+    volumes:
+      - traccar-logs:/opt/traccar/logs
+
+  traccar-db:
+    # PostgreSQL normal: Traccar maneja su propio esquema (Liquibase) y solo
+    # guarda historial de corto plazo. El historial de la plataforma vive en platform-db.
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: traccar
+      POSTGRES_USER: traccar
+      POSTGRES_PASSWORD: ${TRACCAR_DB_PASSWORD}
+    volumes:
+      - traccar-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U traccar -d traccar"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # ---------------------------------------------------------------- Plataforma
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      platform-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      PORT: "3000"
+      INGEST_TOKEN: ${INGEST_TOKEN}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?definir en .env}@redis:6379
+      PLATFORM_DATABASE_URL: postgres://platform:${PLATFORM_DB_PASSWORD:?definir en .env}@platform-db:5432/platform
+      TRACCAR_URL: http://traccar:8082
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  platform-db:
+    image: timescale/timescaledb:${TIMESCALE_TAG:-latest-pg17}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: platform
+      POSTGRES_USER: platform
+      POSTGRES_PASSWORD: ${PLATFORM_DB_PASSWORD}
+    volumes:
+      - platform-db-data:/var/lib/postgresql/data
+      - ./db/platform/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U platform -d platform"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # AOF activado: los streams sobreviven a reinicios.
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD}"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+
+  # ---------------------------------------------------------------- Borde
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@example.com}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./frontend-placeholder:/srv/www:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  traccar-logs:
+  traccar-db-data:
+  platform-db-data:
+  redis-data:
+  caddy-data:
+  caddy-config:

@@ -1,0 +1,100 @@
+import { Download, FileSpreadsheet } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { NavLink } from 'react-router'
+import { Spinner } from '@/components/Spinner'
+import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/input'
+import { cn } from '@/lib/utils'
+
+// Piezas comunes de las pantallas de reportes
+
+const TABS = [
+  { to: '/reports', label: 'Geocercas' },
+  { to: '/reports/inputs', label: 'Entradas y salidas' },
+]
+
+export function ReportTabs() {
+  return (
+    <nav className="glass flex w-fit gap-1 rounded-xl p-1">
+      {TABS.map((t) => (
+        <NavLink
+          key={t.to}
+          to={t.to}
+          end
+          className={({ isActive }) =>
+            cn(
+              'rounded-lg px-3 py-1.5 text-xs font-medium transition-all',
+              isActive ? 'bg-brand/15 text-brand' : 'text-muted hover:text-fg',
+            )
+          }
+        >
+          {t.label}
+        </NavLink>
+      ))}
+    </nav>
+  )
+}
+
+export function Field({ label, htmlFor, children }: { label: string; htmlFor: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0 space-y-1.5">
+      <Label htmlFor={htmlFor}>{label}</Label>
+      {children}
+    </div>
+  )
+}
+
+export function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="glass rounded-2xl p-3 sm:p-4">
+      <div className="eyebrow">{label}</div>
+      <div className="data mt-1 text-lg font-semibold sm:text-2xl">{value}</div>
+    </div>
+  )
+}
+
+export function Th({ children, className }: { children: ReactNode; className?: string }) {
+  return <th className={cn('whitespace-nowrap px-4 py-2 font-medium', className)}>{children}</th>
+}
+
+export function Td({ children, className, title }: { children: ReactNode; className?: string; title?: string }) {
+  return (
+    <td className={cn('whitespace-nowrap px-4 py-2', className)} title={title}>
+      {children}
+    </td>
+  )
+}
+
+export function Empty({ children }: { children: ReactNode }) {
+  return <div className="glass flex justify-center rounded-2xl p-8 text-center text-sm text-muted">{children}</div>
+}
+
+/** Botones para descargar el reporte en CSV y en Excel */
+export function ExportButtons({ onCsv, onXlsx }: { onCsv: () => void; onXlsx: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const xlsx = async () => {
+    setBusy(true)
+    setFailed(false)
+    try {
+      await onXlsx()
+    } catch {
+      setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="flex items-center gap-2">
+      {failed && <span className="text-xs text-red-400">No se pudo generar el Excel</span>}
+      <Button variant="outline" size="sm" onClick={onCsv}>
+        <Download />
+        CSV
+      </Button>
+      <Button variant="outline" size="sm" onClick={xlsx} disabled={busy}>
+        {busy ? <Spinner className="size-4" /> : <FileSpreadsheet />}
+        Excel
+      </Button>
+    </div>
+  )
+}

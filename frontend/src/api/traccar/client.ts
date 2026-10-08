@@ -1,0 +1,313 @@
+import { ApiError, type LiveHandlers, type PlatformApi, type ServerInfo } from '../types'
+import {
+  fromGeofenceInput,
+  toEvent,
+  toGeofence,
+  toGroup,
+  toMediaRef,
+  toPosition,
+  toSummary,
+  toUnit,
+  toUser,
+  type TraccarDevice,
+  type TraccarEvent,
+  type TraccarGeofence,
+  type TraccarGroup,
+  type TraccarNotification,
+  type TraccarPosition,
+  type TraccarSummary,
+  type TraccarUser,
+} from './mappers'
+
+// Adaptador directo a Traccar. Usa rutas relativas (/api/...): en desarrollo
+// las resuelve el proxy de Vite y en producción un reverse proxy en el mismo dominio.
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(path, {
+      credentials: 'include',
+      ...init,
+      headers: { Accept: 'application/json', ...init.headers },
+    })
+  } catch {
+    throw new ApiError(0, 'network', 'No se pudo conectar con el servidor')
+  }
+
+  if (res.status === 401) {
+    const totp = res.headers.get('WWW-Authenticate')?.toUpperCase().includes('TOTP')
+    throw new ApiError(401, totp ? 'totp_required' : 'unauthorized', 'Sesión no válida')
+  }
+  if (res.status === 502 || res.status === 503 || res.status === 504) {
+    throw new ApiError(res.status, 'unavailable', 'El servidor de rastreo no responde')
+  }
+  if (!res.ok) {
+    throw new ApiError(res.status, 'server', `Error del servidor (${res.status})`)
+  }
+  if (res.status === 204) return undefined as T
+
+  const type = res.headers.get('Content-Type') ?? ''
+  return (type.includes('json') ? res.json() : res.text()) as Promise<T>
+}
+
+// Traccar sirve los archivos en /api/media/{identificador del equipo}/{archivo}, con la misma sesión
+const mediaUrl = (unit: { uniqueId: string }, file: string) =>
+  `/api/media/${encodeURIComponent(unit.uniqueId)}/${file.split('/').map(encodeURIComponent).join('/')}`
+
+const rangeQuery = (unitId: number, from: Date, to: Date) =>
+  new URLSearchParams({ deviceId: String(unitId), from: from.toISOString(), to: to.toISOString() })
+
+const sendJson = (method: 'POST' | 'PUT' | 'DELETE', body: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+})
+
+/** Marca de los avisos que crea esta plataforma, para poder apagarlos sin tocar los configurados en Traccar */
+const MANAGED_BY = 'plataforma-gps'
+
+const geofenceOrFail = (g: TraccarGeofence) => {
+  const geofence = toGeofence(g)
+  if (!geofence) throw new ApiError(500, 'server', 'El servidor devolvió una geocerca inválida')
+  return geofence
+}
+
+/** Reparte una lista larga en tandas (los reportes de Traccar reciben las unidades en la URL) */
+const chunks = <T>(items: T[], size: number) =>
+  Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size))
+
+function connectSocket({ onUpdate, onStatus }: LiveHandlers): () => void {
+  let socket: WebSocket | null = null
+  let retry = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let stopped = false
+
+  const open = () => {
+    onStatus('connecting')
+    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    socket = new WebSocket(`${protocol}//${location.host}/api/socket`)
+
+    socket.onopen = () => {
+      retry = 0
+      onStatus('open')
+    }
+    socket.onmessage = (msg) => {
+      const data = JSON.parse(msg.data) as {
+        devices?: TraccarDevice[]
+        positions?: TraccarPosition[]
+        events?: TraccarEvent[]
+      }
+      onUpdate({
+        units: data.devices?.map(toUnit),
+        positions: data.positions?.map(toPosition),
+        events: data.events?.map(toEvent),
+      })
+    }
+    socket.onclose = () => {
+      socket = null
+      if (stopped) return
+      onStatus('closed')
+      // Reintento con espera creciente: 1s, 2s, 4s… hasta 30s
+      timer = setTimeout(open, Math.min(30_000, 1000 * 2 ** retry++))
+    }
+  }
+
+  open()
+  return () => {
+    stopped = true
+    clearTimeout(timer)
+    socket?.close()
+  }
+}
+
+export const traccarApi: PlatformApi = {
+  async getServerInfo(): Promise<ServerInfo> {
+    const s = await request<{
+      version: string
+      latitude: number
+      longitude: number
+      zoom: number
+      map: string | null
+      mapUrl: string | null
+      attributes?: Record<string, unknown>
+    }>('/api/server')
+    const attr = (key: string) => {
+      const v = s.attributes?.[key]
+      return typeof v === 'string' && v.trim() ? v.trim() : null
+    }
+    return {
+      version: s.version,
+      center: { lat: s.latitude, lng: s.longitude },
+      zoom: s.zoom || 12,
+      timezone: attr('timezone'),
+      mapUrl: s.mapUrl?.trim() || null,
+      defaultMap: s.map || null,
+      mapKeys: { google: attr('googleKey'), mapTiler: attr('mapTilerKey') },
+    }
+  },
+
+  async getSession() {
+    try {
+      return toUser(await request<TraccarUser>('/api/session'))
+    } catch (e) {
+      // Traccar responde 404 cuando no hay sesión
+      if (e instanceof ApiError && (e.status === 404 || e.status === 401)) return null
+      throw e
+    }
+  },
+
+  async login(user, password, code) {
+    const body = new URLSearchParams({ email: user, password })
+    if (code) body.set('code', code)
+    return toUser(
+      await request<TraccarUser>('/api/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body,
+      }),
+    )
+  },
+
+  async logout() {
+    await request('/api/session', { method: 'DELETE' })
+  },
+
+  async getUnits() {
+    return (await request<TraccarDevice[]>('/api/devices')).map(toUnit)
+  },
+
+  async updateUnitAttributes(unitId, patch) {
+    // Se parte del equipo actual: el PUT de Traccar reemplaza el objeto completo
+    const current = await request<TraccarDevice>(`/api/devices/${unitId}`)
+    const attributes = { ...current.attributes }
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) delete attributes[key]
+      else attributes[key] = value
+    }
+    return toUnit(await request<TraccarDevice>(`/api/devices/${unitId}`, sendJson('PUT', { ...current, attributes })))
+  },
+
+  async getLatestPositions() {
+    return (await request<TraccarPosition[]>('/api/positions')).map(toPosition)
+  },
+
+  async getGroups() {
+    return (await request<TraccarGroup[]>('/api/groups')).map(toGroup)
+  },
+
+  async getGeofences() {
+    return (await request<TraccarGeofence[]>('/api/geofences')).flatMap((g) => toGeofence(g) ?? [])
+  },
+
+  async createGeofence(input) {
+    return geofenceOrFail(await request<TraccarGeofence>('/api/geofences', sendJson('POST', fromGeofenceInput(input))))
+  },
+
+  async updateGeofence(id, input) {
+    // Se parte de la geocerca actual para no perder atributos que esta app no edita
+    const current = await request<TraccarGeofence>(`/api/geofences/${id}`)
+    const body = { ...current, ...fromGeofenceInput(input, current), id }
+    return geofenceOrFail(await request<TraccarGeofence>(`/api/geofences/${id}`, sendJson('PUT', body)))
+  },
+
+  async deleteGeofence(id) {
+    await request(`/api/geofences/${id}`, { method: 'DELETE' })
+  },
+
+  async getLinkedGeofenceIds(target) {
+    const q = 'unitId' in target ? `deviceId=${target.unitId}` : `groupId=${target.groupId}`
+    return (await request<TraccarGeofence[]>(`/api/geofences?${q}`)).map((g) => g.id)
+  },
+
+  async updateGeofenceLinks({ geofenceId, addUnits, removeUnits, addGroups, removeGroups }) {
+    const links = (units: number[], groups: number[]) => [
+      ...units.map((deviceId) => ({ deviceId, geofenceId })),
+      ...groups.map((groupId) => ({ groupId, geofenceId })),
+    ]
+    const add = links(addUnits, addGroups)
+    const remove = links(removeUnits, removeGroups)
+    if (add.length) await request('/api/permissions/bulk', sendJson('POST', add))
+    if (remove.length) await request('/api/permissions/bulk', sendJson('DELETE', remove))
+  },
+
+  async getWebAlerts(types) {
+    const all = await request<TraccarNotification[]>('/api/notifications')
+    return types.map((type) => {
+      const web = all.filter((n) => n.type === type && n.notificators.split(',').includes('web'))
+      return {
+        type,
+        enabled: web.length > 0,
+        managed: web.length > 0 && web.every((n) => n.attributes?.managedBy === MANAGED_BY),
+      }
+    })
+  },
+
+  async setWebAlert(type, enabled) {
+    if (enabled) {
+      // always: aplica a todas las unidades del usuario, sin asignarlas una por una
+      await request(
+        '/api/notifications',
+        sendJson('POST', { type, always: true, notificators: 'web', attributes: { managedBy: MANAGED_BY } }),
+      )
+      return
+    }
+    const all = await request<TraccarNotification[]>('/api/notifications')
+    const mine = all.filter((n) => n.type === type && n.attributes?.managedBy === MANAGED_BY)
+    await Promise.all(mine.map((n) => request(`/api/notifications/${n.id}`, { method: 'DELETE' })))
+  },
+
+  async getFleetEvents(unitIds, from, to, types) {
+    const batches = await Promise.all(
+      chunks(unitIds, 50).map((ids) => {
+        const q = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() })
+        ids.forEach((id) => q.append('deviceId', String(id)))
+        types.forEach((t) => q.append('type', t))
+        return request<TraccarEvent[]>(`/api/reports/events?${q}`)
+      }),
+    )
+    return batches
+      .flat()
+      .map(toEvent)
+      .sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
+  },
+
+  async getRoute(unitId, from, to) {
+    const q = rangeQuery(unitId, from, to)
+    return (await request<TraccarPosition[]>(`/api/positions?${q}`)).map(toPosition)
+  },
+
+  async getEvents(unitId, from, to) {
+    const q = rangeQuery(unitId, from, to)
+    return (await request<TraccarEvent[]>(`/api/reports/events?${q}`)).map(toEvent)
+  },
+
+  async getDailySummary(unitId, from, to) {
+    const q = rangeQuery(unitId, from, to)
+    q.set('daily', 'true')
+    const rows = await request<TraccarSummary[]>(`/api/reports/summary?${q}`)
+    return rows.map((r) => ({ ...toSummary([r]), day: r.startTime }))
+  },
+
+  async geocode(lat, lng) {
+    const q = new URLSearchParams({ latitude: String(lat), longitude: String(lng) })
+    const address = await request<string>(`/api/server/geocode?${q}`)
+    // El geocodificador termina con el código de país ("…, Buenos Aires, AR"): no aporta nada
+    return address?.trim().replace(/,\s*AR$/, '') || null
+  },
+
+  async getMedia(unit, from, to) {
+    const q = rangeQuery(unit.id, from, to)
+    q.set('type', 'media')
+    const events = await request<TraccarEvent[]>(`/api/reports/events?${q}`)
+    return events
+      .flatMap((e) => {
+        const ref = toMediaRef(e)
+        return ref ? [{ ...ref, url: mediaUrl(unit, ref.file), time: e.eventTime, positionId: e.positionId || null }] : []
+      })
+      .reverse()
+  },
+
+  mediaUrl,
+
+  connectLive: connectSocket,
+}

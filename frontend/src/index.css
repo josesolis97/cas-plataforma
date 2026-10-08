@@ -1,0 +1,143 @@
+@import 'tailwindcss';
+@import 'maplibre-gl/dist/maplibre-gl.css';
+
+/* Tema "centro de control". --color-brand es el acento y se puede pisar en tiempo de
+   ejecución para white label: document.documentElement.style.setProperty('--color-brand', '#...') */
+@theme {
+  --color-brand: #22d3ee;
+  --color-brand-foreground: #031318;
+
+  --color-bg: #05070b;
+  --color-surface: rgb(12 16 24 / 0.82);
+  --color-surface-solid: #0c1018;
+  --color-elevated: rgb(255 255 255 / 0.04);
+  --color-hover: rgb(255 255 255 / 0.07);
+  --color-line: rgb(255 255 255 / 0.08);
+  --color-line-strong: rgb(255 255 255 / 0.16);
+  --color-fg: #e6edf6;
+  --color-muted: #8b98ab;
+  --color-faint: #566275;
+
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --animate-sweep: sweep 6s linear infinite;
+  --animate-float: float 8s ease-in-out infinite;
+  --animate-dash: dash 3s linear infinite;
+  --animate-fade-in: fade-in 0.4s ease-out both;
+
+  @keyframes sweep {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @keyframes float {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-12px);
+    }
+  }
+  @keyframes dash {
+    to {
+      stroke-dashoffset: -40;
+    }
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  @apply bg-bg font-sans text-fg antialiased;
+}
+
+/* Panel flotante translúcido */
+@utility glass {
+  background-color: var(--color-surface);
+  backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--color-line);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.3),
+    0 18px 50px -12px rgb(0 0 0 / 0.65);
+}
+
+/* Cuadrícula técnica de fondo */
+@utility tech-grid {
+  background-image:
+    linear-gradient(to right, rgb(255 255 255 / 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(255 255 255 / 0.045) 1px, transparent 1px);
+  background-size: 44px 44px;
+}
+
+/* Datos técnicos: monoespaciada con cifras tabulares */
+@utility data {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+/* Rótulo pequeño en mayúsculas */
+@utility eyebrow {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--color-faint);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.14) transparent;
+}
+
+/* Controles de MapLibre con el tema oscuro */
+.maplibregl-ctrl-group {
+  background: var(--color-surface) !important;
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--color-line);
+  border-radius: 12px !important;
+  box-shadow: 0 10px 30px -10px rgb(0 0 0 / 0.6) !important;
+  overflow: hidden;
+}
+.maplibregl-ctrl-group button + button {
+  border-top-color: var(--color-line) !important;
+}
+.maplibregl-ctrl-group button:hover {
+  background: var(--color-hover) !important;
+}
+.maplibregl-ctrl-icon {
+  filter: invert(0.9);
+}
+.maplibregl-ctrl-attrib {
+  background: rgb(5 7 11 / 0.7) !important;
+  color: var(--color-muted);
+}
+.maplibregl-ctrl-attrib-inner,
+.maplibregl-ctrl-attrib-inner * {
+  color: var(--color-muted) !important;
+}
+.maplibregl-ctrl-attrib-button {
+  filter: invert(0.85);
+}
+.maplibregl-ctrl-scale {
+  background: rgb(5 7 11 / 0.6);
+  border-color: var(--color-muted);
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+}

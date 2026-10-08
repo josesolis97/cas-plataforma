@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Plataforma GPS</title>
+  <style>
+    body { font-family: system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh; margin: 0; background: #0f172a; color: #e2e8f0; }
+    code { background: #1e293b; padding: .2em .4em; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Plataforma GPS — Fase 0</h1>
+    <p>Placeholder del frontend. Estado del backend: <code id="health">consultando…</code></p>
+  </main>
+  <script>
+    fetch('/api/health').then(r => r.json()).then(j => {
+      document.getElementById('health').textContent = JSON.stringify(j);
+    }).catch(e => { document.getElementById('health').textContent = 'error: ' + e; });
+  </script>
+</body>
+</html>

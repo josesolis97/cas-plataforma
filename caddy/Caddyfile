@@ -1,0 +1,26 @@
+{
+	email {$ACME_EMAIL}
+}
+
+# Fase 1: para white label, agregar un bloque "https://" con on_demand_tls y un
+# endpoint "ask" en el backend que valide que el dominio pertenece a un dealer.
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy backend:3000
+	}
+
+	handle /socket.io/* {
+		reverse_proxy backend:3000
+	}
+
+	# Las rutas /internal/* del backend (ingesta desde Traccar) no se exponen.
+
+	handle {
+		root * /srv/www
+		try_files {path} /index.html
+		file_server
+	}
+}
