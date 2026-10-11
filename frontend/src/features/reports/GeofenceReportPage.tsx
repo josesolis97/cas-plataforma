@@ -5,7 +5,7 @@ import { api } from '@/api'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { Input, Select } from '@/components/ui/input'
-import { GEOFENCE_ALERT_TYPES } from '@/features/geofences/hooks'
+import { GEOFENCE_ALERT_RULES } from '@/features/geofences/hooks'
 import { ALL_UNITS, unitsInTarget, useGeofences, useGroups } from '@/features/live/useCatalog'
 import { UnitSelect } from '@/features/live/UnitSelect'
 import { useUnitRows } from '@/features/live/useUnitRows'
@@ -74,7 +74,7 @@ export function GeofenceReportPage() {
     queryFn: async () => {
       const f = dayjs(search!.from).toDate()
       const t = dayjs(search!.to).toDate()
-      const events = await api.getFleetEvents(unitIds, f, t, GEOFENCE_ALERT_TYPES)
+      const events = await api.getFleetEvents(unitIds, f, t, GEOFENCE_ALERT_RULES.map((r) => r.type))
       const filtered =
         search!.geofence === 'all' ? events : events.filter((e) => e.geofenceId === Number(search!.geofence))
       return toVisits(filtered, f, t)

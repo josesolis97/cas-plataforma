@@ -1,4 +1,4 @@
-import { ApiError, type LiveHandlers, type PlatformApi, type ServerInfo } from '../types'
+import { ApiError, type AlertRule, type LiveHandlers, type PlatformApi, type ServerInfo } from '../types'
 import { formatAddress } from './address'
 import {
   fromGeofenceInput,
@@ -66,6 +66,39 @@ const sendJson = (method: 'POST' | 'PUT' | 'DELETE', body: unknown): RequestInit
 
 /** Marca de los avisos que crea esta plataforma, para poder apagarlos sin tocar los configurados en Traccar */
 const MANAGED_BY = 'plataforma-gps'
+/** Canales de las alertas: aviso en la app (WebSocket) y push por Firebase */
+const ALERT_CHANNELS = 'web,firebase'
+
+const listOf = (v: unknown) =>
+  typeof v === 'string' && v ? v.split(',').map((s) => s.trim()).filter(Boolean) : []
+
+const channelsOf = (n: TraccarNotification) => n.notificators.split(',').map((c) => c.trim())
+
+/** La notificación de Traccar cubre la alerta: mismo tipo, aviso en la app y (en alarmas) las alarmas pedidas */
+function coversRule(n: TraccarNotification, rule: AlertRule) {
+  if (n.type !== rule.type || !channelsOf(n).includes('web')) return false
+  if (!rule.alarms) return true
+  const alarms = listOf(n.attributes?.alarms)
+  return alarms.length === 0 || rule.alarms.every((a) => alarms.includes(a))
+}
+
+/** La creó esta plataforma para esta alerta (las anteriores a alertKey se reconocen por el tipo) */
+const isManaged = (n: TraccarNotification, rule: AlertRule) =>
+  n.type === rule.type &&
+  n.attributes?.managedBy === MANAGED_BY &&
+  (n.attributes.alertKey === rule.key || (n.attributes.alertKey === undefined && !rule.alarms))
+
+/** Traccar guarda los tokens push del usuario en el atributo notificationTokens, separados por coma */
+async function updatePushTokens(change: (tokens: string[]) => string[]) {
+  const user = await request<TraccarUser>('/api/session')
+  const tokens = listOf(user.attributes?.notificationTokens)
+  const next = change(tokens)
+  if (next.length === tokens.length && next.every((t, i) => t === tokens[i])) return
+  const attributes = { ...user.attributes }
+  if (next.length) attributes.notificationTokens = next.join(',')
+  else delete attributes.notificationTokens
+  await request(`/api/users/${user.id}`, sendJson('PUT', { ...user, attributes }))
+}
 
 const geofenceOrFail = (g: TraccarGeofence) => {
   const geofence = toGeofence(g)
@@ -231,30 +264,52 @@ export const traccarApi: PlatformApi = {
     if (remove.length) await request('/api/permissions/bulk', sendJson('DELETE', remove))
   },
 
-  async getWebAlerts(types) {
+  async getWebAlerts(rules) {
     const all = await request<TraccarNotification[]>('/api/notifications')
-    return types.map((type) => {
-      const web = all.filter((n) => n.type === type && n.notificators.split(',').includes('web'))
+    return rules.map((rule) => {
+      const matching = all.filter((n) => coversRule(n, rule))
       return {
-        type,
-        enabled: web.length > 0,
-        managed: web.length > 0 && web.every((n) => n.attributes?.managedBy === MANAGED_BY),
+        key: rule.key,
+        type: rule.type,
+        enabled: matching.length > 0,
+        managed: matching.length > 0 && matching.every((n) => isManaged(n, rule)),
+        push: matching.some((n) => channelsOf(n).includes('firebase')),
       }
     })
   },
 
-  async setWebAlert(type, enabled) {
+  async setWebAlert(rule, enabled) {
     if (enabled) {
+      const attributes: Record<string, unknown> = { managedBy: MANAGED_BY, alertKey: rule.key }
+      if (rule.alarms) attributes.alarms = rule.alarms.join(',')
       // always: aplica a todas las unidades del usuario, sin asignarlas una por una
       await request(
         '/api/notifications',
-        sendJson('POST', { type, always: true, notificators: 'web', attributes: { managedBy: MANAGED_BY } }),
+        sendJson('POST', { type: rule.type, always: true, notificators: ALERT_CHANNELS, attributes }),
       )
       return
     }
     const all = await request<TraccarNotification[]>('/api/notifications')
-    const mine = all.filter((n) => n.type === type && n.attributes?.managedBy === MANAGED_BY)
+    const mine = all.filter((n) => isManaged(n, rule))
     await Promise.all(mine.map((n) => request(`/api/notifications/${n.id}`, { method: 'DELETE' })))
+  },
+
+  async upgradeAlertsToPush() {
+    const all = await request<TraccarNotification[]>('/api/notifications')
+    const old = all.filter(
+      (n) => n.attributes?.managedBy === MANAGED_BY && !channelsOf(n).includes('firebase'),
+    )
+    await Promise.all(
+      old.map((n) => request(`/api/notifications/${n.id}`, sendJson('PUT', { ...n, notificators: ALERT_CHANNELS }))),
+    )
+  },
+
+  async addPushToken(token) {
+    await updatePushTokens((tokens) => (tokens.includes(token) ? tokens : [...tokens, token]))
+  },
+
+  async removePushToken(token) {
+    await updatePushTokens((tokens) => tokens.filter((t) => t !== token))
   },
 
   async getFleetEvents(unitIds, from, to, types) {

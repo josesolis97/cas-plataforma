@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
-import { api, isUnreachable } from '@/api'
+import { api, isUnreachable, type User } from '@/api'
+import { disablePush } from '@/features/notifications/push'
 import { useLive } from '@/stores/live'
 
 export const useServerInfo = () =>
@@ -30,7 +31,12 @@ export function useLogin() {
 export function useLogout() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: api.logout,
+    mutationFn: async () => {
+      // Quien cierra sesión deja de recibir push en este dispositivo (puede ser compartido)
+      const user = qc.getQueryData<User | null>(['session'])
+      if (user) await disablePush(user.id).catch(() => undefined)
+      await api.logout()
+    },
     // Solo marca la sesión como cerrada: RequireAuth desmonta la app y el login borra los datos.
     // Borrarlos acá hacía que las pantallas todavía montadas los volvieran a pedir sin sesión (401).
     onSettled: () => qc.setQueryData(['session'], null),

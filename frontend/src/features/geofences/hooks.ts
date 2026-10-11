@@ -1,9 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { api, type GeofenceInput, type GeofenceLinkChanges } from '@/api'
+import { api, type AlertRule, type GeofenceInput, type GeofenceLinkChanges } from '@/api'
 import { mapLimit } from '@/lib/async'
 
-export const GEOFENCE_ALERT_TYPES = ['geofenceEnter', 'geofenceExit']
+export const GEOFENCE_ALERT_RULES: AlertRule[] = [
+  { key: 'geofenceEnter', type: 'geofenceEnter' },
+  { key: 'geofenceExit', type: 'geofenceExit' },
+]
 
 export function useSaveGeofence() {
   const qc = useQueryClient()
@@ -69,13 +72,15 @@ export function useUpdateGeofenceLinks() {
 }
 
 export const useGeofenceAlerts = () =>
-  useQuery({ queryKey: ['web-alerts', 'geofence'], queryFn: () => api.getWebAlerts(GEOFENCE_ALERT_TYPES) })
+  useQuery({ queryKey: ['web-alerts', 'geofence'], queryFn: () => api.getWebAlerts(GEOFENCE_ALERT_RULES) })
 
 export function useSetGeofenceAlerts() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (changes: { type: string; enabled: boolean }[]) =>
-      Promise.all(changes.map((c) => api.setWebAlert(c.type, c.enabled))),
-    onSettled: () => qc.invalidateQueries({ queryKey: ['web-alerts', 'geofence'] }),
+    mutationFn: (changes: { key: string; enabled: boolean }[]) =>
+      Promise.all(
+        changes.map((c) => api.setWebAlert(GEOFENCE_ALERT_RULES.find((r) => r.key === c.key)!, c.enabled)),
+      ),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['web-alerts'] }),
   })
 }

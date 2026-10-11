@@ -24,6 +24,7 @@ export interface TraccarUser {
   email: string
   administrator: boolean
   readonly: boolean
+  attributes?: Record<string, unknown>
 }
 
 export interface TraccarDevice {

@@ -10,3 +10,18 @@ export const THIRD_PARTY_TILES = import.meta.env.VITE_THIRD_PARTY_TILES !== 'fal
 /** Claves de respaldo si el servidor Traccar no tiene googleKey / mapTilerKey en sus atributos */
 export const GOOGLE_MAPS_KEY = import.meta.env.VITE_GOOGLE_MAPS_KEY || null
 export const MAPTILER_KEY = import.meta.env.VITE_MAPTILER_KEY || null
+
+/**
+ * Firebase (notificaciones push). Estos datos son públicos por diseño: identifican el proyecto,
+ * no dan acceso. Lo que permite enviar es la cuenta de servicio, que vive solo en Traccar.
+ */
+export const FIREBASE_CONFIG = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyBUgGtth_VlWRoZKx1fItrL36BIy6qpsvc',
+  authDomain: 'controlcas-beb93.firebaseapp.com',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'controlcas-beb93',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_SENDER_ID || '86695624705',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:86695624705:web:de47d44832ce829c38c000',
+}
+
+/** Clave pública "Web Push" del proyecto (Firebase → Cloud Messaging → Certificados push web) */
+export const FIREBASE_VAPID_KEY = import.meta.env.VITE_FIREBASE_VAPID_KEY || ''

@@ -8,6 +8,8 @@ import { FullScreenSpinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { RETRY_UNREACHABLE_MS, useLogout, useSession } from '@/features/auth/hooks'
 import { useLiveConnection, useNow } from '@/features/live/useLiveConnection'
+import { NotificationsMenu } from '@/features/notifications/NotificationsMenu'
+import { usePushRefresh } from '@/features/notifications/hooks'
 import { dayjs } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useLive } from '@/stores/live'
@@ -24,6 +26,7 @@ export function AppShell() {
   const user = useSession().data
   const logout = useLogout()
   const initial = useLiveConnection()
+  usePushRefresh()
 
   return (
     <div className="flex h-full flex-col bg-bg">
@@ -46,6 +49,7 @@ export function AppShell() {
 
         <div className="ml-auto flex items-center gap-2 sm:gap-4">
           <InstallButton />
+          <NotificationsMenu />
           <SocketStatus />
           <Clock />
           <div className="hidden items-center gap-2 border-l border-line pl-4 sm:flex">

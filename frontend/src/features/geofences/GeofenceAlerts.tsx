@@ -1,5 +1,6 @@
 import { BellRing } from 'lucide-react'
 import { Spinner } from '@/components/Spinner'
+import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { useGeofenceAlerts, useSetGeofenceAlerts } from './hooks'
 
@@ -22,8 +23,8 @@ export function GeofenceAlerts({ readonly }: { readonly: boolean }) {
   const onToggle = () =>
     setAlerts.mutate(
       enabled
-        ? list.filter((a) => a.enabled && a.managed).map((a) => ({ type: a.type, enabled: false }))
-        : list.filter((a) => !a.enabled).map((a) => ({ type: a.type, enabled: true })),
+        ? list.filter((a) => a.enabled && a.managed).map((a) => ({ key: a.key, enabled: false }))
+        : list.filter((a) => !a.enabled).map((a) => ({ key: a.key, enabled: true })),
     )
 
   const status = alerts.isError
@@ -53,24 +54,7 @@ export function GeofenceAlerts({ readonly }: { readonly: boolean }) {
       {busy ? (
         <Spinner className="size-4" />
       ) : (
-        <button
-          role="switch"
-          aria-checked={enabled}
-          disabled={!canToggle}
-          onClick={onToggle}
-          title={enabled ? 'Desactivar' : 'Activar'}
-          className={cn(
-            'relative h-5 w-9 shrink-0 rounded-full border transition-colors disabled:opacity-40',
-            enabled ? 'border-brand/60 bg-brand/30' : 'border-line-strong bg-hover',
-          )}
-        >
-          <span
-            className={cn(
-              'absolute top-0.5 size-3.5 rounded-full transition-all',
-              enabled ? 'left-[18px] bg-brand' : 'left-0.5 bg-muted',
-            )}
-          />
-        </button>
+        <Switch checked={enabled} disabled={!canToggle} onChange={onToggle} />
       )}
     </div>
   )

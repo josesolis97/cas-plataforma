@@ -204,12 +204,24 @@ export interface GeofenceLinkChanges {
   removeGroups: number[]
 }
 
-/** Aviso en la app (WebSocket) para un tipo de evento */
+/** Alerta que el usuario puede activar: un tipo de evento de Traccar, opcionalmente solo ciertas alarmas */
+export interface AlertRule {
+  /** Identifica la alerta entre las que crea esta plataforma */
+  key: string
+  type: string
+  /** Solo para type "alarm": cuáles (sos, powerCut…). Sin esto, todas. */
+  alarms?: string[]
+}
+
+/** Estado de una alerta: aviso en la app (WebSocket) y push en los dispositivos activados */
 export interface WebAlert {
+  key: string
   type: string
   enabled: boolean
   /** true si lo creó esta plataforma: se puede apagar desde acá. Si no, se configuró en Traccar. */
   managed: boolean
+  /** También se manda como push a los dispositivos activados */
+  push: boolean
 }
 
 export interface LiveUpdate {
@@ -243,9 +255,15 @@ export interface PlatformApi {
   /** Geocercas asignadas directamente a una unidad o a un grupo (sin las heredadas) */
   getLinkedGeofenceIds(target: { unitId: number } | { groupId: number }): Promise<number[]>
   updateGeofenceLinks(changes: GeofenceLinkChanges): Promise<void>
-  /** Estado de los avisos en la app para cada tipo de evento pedido */
-  getWebAlerts(types: string[]): Promise<WebAlert[]>
-  setWebAlert(type: string, enabled: boolean): Promise<void>
+  /** Estado de cada alerta pedida para el usuario actual */
+  getWebAlerts(rules: AlertRule[]): Promise<WebAlert[]>
+  /** Crea (o borra) la notificación de la alerta, con aviso en la app y push */
+  setWebAlert(rule: AlertRule, enabled: boolean): Promise<void>
+  /** Suma el canal push a las alertas creadas antes de que existiera */
+  upgradeAlertsToPush(): Promise<void>
+  /** Guarda (o quita) el token push de este dispositivo en el usuario; Traccar le manda las alertas */
+  addPushToken(token: string): Promise<void>
+  removePushToken(token: string): Promise<void>
   getRoute(unitId: number, from: Date, to: Date): Promise<Position[]>
   getEvents(unitId: number, from: Date, to: Date): Promise<UnitEvent[]>
   /** Eventos de varias unidades en el período, de los tipos pedidos, del más viejo al más nuevo */

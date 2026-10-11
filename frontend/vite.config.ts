@@ -64,11 +64,13 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
-      // App instalable (PWA). El service worker solo guarda la app en sí (JS, CSS, íconos) para que abra
-      // al instante; los datos (/api), los mapas y el WebSocket siempre van a la red.
+      // App instalable (PWA) con notificaciones push. El service worker propio está en src/sw.ts
       VitePWA({
+        strategies: 'injectManifest',
+        srcDir: 'src',
+        filename: 'sw.ts',
         registerType: 'autoUpdate',
-        includeAssets: ['favicon.svg', 'apple-touch-icon-180x180.png'],
+        includeAssets: ['favicon.svg', 'apple-touch-icon-180x180.png', 'badge-96x96.png'],
         manifest: {
           name: 'CAS · Plataforma GPS',
           short_name: 'CAS GPS',
@@ -87,14 +89,11 @@ export default defineConfig(({ mode }) => {
             { src: 'maskable-icon-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
           ],
         },
-        workbox: {
+        injectManifest: {
           globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
           globIgnores: ['swagger/**'],
           // MapLibre pesa más que el límite por defecto (2 MB)
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-          navigateFallback: 'index.html',
-          navigateFallbackDenylist: [/^\/api/, /^\/swagger/],
-          cleanupOutdatedCaches: true,
         },
       }),
     ],
