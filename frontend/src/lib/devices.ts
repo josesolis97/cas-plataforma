@@ -13,7 +13,7 @@ const PROTOCOL_BRANDS: Record<string, string> = {
   calamp: 'CalAmp',
   galileo: 'Galileosky',
   wialon: 'Wialon IPS',
-  osmand: 'OsmAnd / Traccar Client',
+  osmand: 'OsmAnd (app de celular)',
   watch: 'Reloj GPS',
   jt600: 'Jointech',
   castel: 'Castel',

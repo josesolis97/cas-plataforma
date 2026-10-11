@@ -33,7 +33,7 @@ export function GeofenceAlerts({ readonly }: { readonly: boolean }) {
       ? `No se pudo cambiar: ${setAlerts.error.message}`
       : enabled
         ? external
-          ? 'Activados (configurados en Traccar).'
+          ? 'Activados (configurados desde el backend).'
           : 'Aviso en pantalla al entrar o salir.'
         : partial
           ? 'Solo uno de los dos está activo.'

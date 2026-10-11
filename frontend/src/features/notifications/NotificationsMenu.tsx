@@ -144,8 +144,8 @@ function AlertRow({ group, readonly }: { group: AlertGroup; readonly: boolean })
     ? `No se pudo cambiar: ${set.error.message}`
     : enabled && external
       ? withoutPush
-        ? 'Configurada en Traccar sin push: llega solo en pantalla'
-        : 'Configurada en Traccar'
+        ? 'Configurada desde el backend, sin push: llega solo en pantalla'
+        : 'Configurada desde el backend'
       : group.hint
 
   return (
