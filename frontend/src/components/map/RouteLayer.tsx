@@ -7,6 +7,7 @@ import { accentColor, FONT_BOLD } from './styles'
 
 const SOURCES = { line: 'route-line', segments: 'route-segments', ends: 'route-ends', cursor: 'route-cursor' }
 const L = {
+  glow: 'route-glow',
   casing: 'route-casing',
   segments: 'route-segments',
   arrows: 'route-arrows',
@@ -82,12 +83,20 @@ export function RouteLayer({ positions, cursor }: Props) {
     map.addSource(SOURCES.ends, { type: 'geojson', data: d.ends })
     map.addSource(SOURCES.cursor, { type: 'geojson', data: cursorData(latest.current.cursor) })
 
+    // Resplandor suave + borde oscuro: el recorrido se lee bien sobre calles claras y sobre satélite
+    map.addLayer({
+      id: L.glow,
+      type: 'line',
+      source: SOURCES.line,
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': accent, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 14, 16, 22], 'line-opacity': 0.3, 'line-blur': 6 },
+    })
     map.addLayer({
       id: L.casing,
       type: 'line',
       source: SOURCES.line,
       layout: { 'line-join': 'round', 'line-cap': 'round' },
-      paint: { 'line-color': accent, 'line-width': 14, 'line-opacity': 0.18, 'line-blur': 6 },
+      paint: { 'line-color': '#05070b', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 7.5, 16, 12], 'line-opacity': 0.9 },
     })
     map.addLayer({
       id: L.segments,
@@ -95,7 +104,7 @@ export function RouteLayer({ positions, cursor }: Props) {
       source: SOURCES.segments,
       layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: {
-        'line-width': 4.5,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 4.5, 16, 7.5],
         'line-color': ['interpolate', ['linear'], ['get', 'speed'], 0, '#3b82f6', 40, '#22d3ee', 70, '#22c55e', 100, '#f59e0b', 130, '#ef4444'],
       },
     })
