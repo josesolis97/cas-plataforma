@@ -1,33 +1,65 @@
 import { cn } from '@/lib/utils'
 
-/** Marca provisoria: un pin con órbita, en el color de acento */
-export function LogoMark({ className }: { className?: string }) {
+/**
+ * Símbolo de CAS redibujado en vectores (el original es un JPG sobre blanco), en currentColor.
+ * animated: el anillo punteado gira y los tres puntos laten en secuencia (indicador de carga).
+ */
+export function CasSymbol({ className, animated }: { className?: string; animated?: boolean }) {
   return (
-    <svg viewBox="0 0 32 32" className={cn('size-8', className)} aria-hidden>
-      <defs>
-        <linearGradient id="logo-g" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="var(--color-brand)" />
-          <stop offset="1" stopColor="#6366f1" />
-        </linearGradient>
-      </defs>
-      <rect x="1" y="1" width="30" height="30" rx="9" fill="url(#logo-g)" opacity="0.16" />
-      <rect x="1.5" y="1.5" width="29" height="29" rx="8.5" fill="none" stroke="url(#logo-g)" strokeOpacity="0.6" />
-      <ellipse cx="16" cy="17" rx="10" ry="4" fill="none" stroke="url(#logo-g)" strokeWidth="1.3" opacity="0.7" />
-      <path
-        d="M16 6.5a6 6 0 0 0-6 6c0 4.4 6 10 6 10s6-5.6 6-10a6 6 0 0 0-6-6Zm0 8.3a2.3 2.3 0 1 1 0-4.6 2.3 2.3 0 0 1 0 4.6Z"
-        fill="url(#logo-g)"
-      />
+    <svg viewBox="-284 -284 596 568" className={className} aria-hidden>
+      <g fill="none" stroke="currentColor" strokeWidth="66">
+        <path d="M172.3 178.4A248 248 0 1 1 192.7 -156.1" />
+        <g transform="translate(8 2)">
+          <path d="M104.7 -104.7A148 148 0 0 1 147.4 -12.9M141.5 43.3A148 148 0 0 1 80.6 124.1M28.2 145.3A148 148 0 0 1 -89.1 118.2M-128.2 74A148 148 0 0 1 -136.2 -57.8M-124.1 -80.6A148 148 0 0 1 -82.8 -122.7">
+            {animated && (
+              <animateTransform
+                attributeName="transform"
+                type="rotate"
+                from="0"
+                to="360"
+                dur="1.6s"
+                repeatCount="indefinite"
+              />
+            )}
+          </path>
+        </g>
+      </g>
+      <g fill="currentColor">
+        {[
+          [244.5, -119.2],
+          [271.3, 19],
+          [233.1, 140.1],
+        ].map(([cx, cy], i) => (
+          <circle key={i} cx={cx} cy={cy} r="37">
+            {animated && (
+              <animate
+                attributeName="opacity"
+                values="0.2;1;0.2"
+                dur="1.2s"
+                begin={`${i * 0.2}s`}
+                repeatCount="indefinite"
+              />
+            )}
+          </circle>
+        ))}
+      </g>
     </svg>
   )
 }
 
+/** Símbolo de CAS en el rojo institucional */
+export function LogoMark({ className }: { className?: string }) {
+  return <CasSymbol className={cn('size-8 text-cas', className)} />
+}
+
+/** Logotipo completo: símbolo + "cas" + bajada, para la pantalla de acceso */
 export function Logo({ className }: { className?: string }) {
   return (
-    <div className={cn('flex items-center gap-2.5', className)}>
-      <LogoMark />
+    <div className={cn('flex items-center gap-3', className)}>
+      <LogoMark className="size-11" />
       <div className="leading-none">
-        <div className="text-[15px] font-semibold tracking-tight">Plataforma GPS</div>
-        <div className="eyebrow mt-1 !text-[9px]">Fleet Intelligence</div>
+        <div className="text-[30px] font-bold leading-[0.8] tracking-[-0.04em]">cas</div>
+        <div className="eyebrow mt-1.5 !text-[9px]">Tecnología y Seguridad</div>
       </div>
     </div>
   )

@@ -1,4 +1,4 @@
-import { ArrowRight, BellRing, History, LoaderCircle, Lock, Radio, User } from 'lucide-react'
+import { ArrowRight, BellRing, History, Lock, Radio, User } from 'lucide-react'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router'
 import { ApiError } from '@/api'
@@ -6,6 +6,7 @@ import { Logo } from '@/components/Logo'
 import { Button } from '@/components/ui/button'
 import { Input, Label } from '@/components/ui/input'
 import { ServerDown } from '@/components/ServerDown'
+import { Spinner } from '@/components/Spinner'
 import { RETRY_UNREACHABLE_MS, useClearSessionData, useLogin, useSession } from './hooks'
 
 export function LoginPage() {
@@ -138,7 +139,7 @@ export function LoginPage() {
 
             <Button type="submit" size="lg" className="group w-full" disabled={login.isPending}>
               {login.isPending ? (
-                <LoaderCircle className="animate-spin" />
+                <Spinner className="text-current" />
               ) : (
                 <>
                   Ingresar

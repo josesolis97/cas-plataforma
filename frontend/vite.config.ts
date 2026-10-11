@@ -4,6 +4,7 @@ import path from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { createLogger, defineConfig, loadEnv, type ProxyOptions } from 'vite'
+import { VitePWA } from 'vite-plugin-pwa'
 
 // Un WebSocket que el navegador cierra (recarga, pestaña cerrada) mientras Traccar le sigue mandando datos
 // termina en EPIPE / ECONNRESET. Es normal y no hay nada que hacer: no se registra.
@@ -60,7 +61,43 @@ export default defineConfig(({ mode }) => {
 
   return {
     customLogger: logger,
-    plugins: [react(), tailwindcss()],
+    plugins: [
+      react(),
+      tailwindcss(),
+      // App instalable (PWA). El service worker solo guarda la app en sí (JS, CSS, íconos) para que abra
+      // al instante; los datos (/api), los mapas y el WebSocket siempre van a la red.
+      VitePWA({
+        registerType: 'autoUpdate',
+        includeAssets: ['favicon.svg', 'apple-touch-icon-180x180.png'],
+        manifest: {
+          name: 'CAS · Plataforma GPS',
+          short_name: 'CAS GPS',
+          description: 'Seguimiento de flota en tiempo real — CAS Tecnología y Seguridad',
+          lang: 'es',
+          start_url: '/',
+          scope: '/',
+          display: 'standalone',
+          orientation: 'any',
+          background_color: '#05070b',
+          theme_color: '#05070b',
+          icons: [
+            { src: 'pwa-64x64.png', sizes: '64x64', type: 'image/png' },
+            { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+            { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+            { src: 'maskable-icon-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          ],
+        },
+        workbox: {
+          globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+          globIgnores: ['swagger/**'],
+          // MapLibre pesa más que el límite por defecto (2 MB)
+          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+          navigateFallback: 'index.html',
+          navigateFallbackDenylist: [/^\/api/, /^\/swagger/],
+          cleanupOutdatedCaches: true,
+        },
+      }),
+    ],
     // MapLibre 6 carga su worker como módulo aparte; el pre-empaquetado de Vite no lo copia
     optimizeDeps: { exclude: ['maplibre-gl'] },
     // El worker de MapLibre es un módulo ES (src/components/map/worker.ts)

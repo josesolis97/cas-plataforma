@@ -12,6 +12,7 @@ import { dayjs } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useLive } from '@/stores/live'
 import { EventToasts } from './EventToasts'
+import { InstallButton } from './InstallButton'
 
 const SOCKET_META = {
   open: { label: 'En vivo', color: '#22c55e' },
@@ -29,7 +30,12 @@ export function AppShell() {
       <header className="relative z-30 flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface-solid/95 px-3 backdrop-blur sm:gap-5 sm:px-4">
         <div className="flex items-center gap-2.5">
           <LogoMark className="size-7" />
-          <span className="hidden text-[15px] font-semibold tracking-tight lg:inline">Plataforma GPS</span>
+          <span className="hidden items-baseline gap-2 lg:flex">
+            <span className="text-[19px] font-bold leading-none tracking-[-0.04em]">cas</span>
+            <span className="border-l border-line-strong pl-2 text-[13px] font-medium leading-none text-muted">
+              Plataforma GPS
+            </span>
+          </span>
         </div>
 
         <nav className="flex shrink-0 items-center gap-1 rounded-xl border border-line bg-elevated p-1">
@@ -39,6 +45,7 @@ export function AppShell() {
         </nav>
 
         <div className="ml-auto flex items-center gap-2 sm:gap-4">
+          <InstallButton />
           <SocketStatus />
           <Clock />
           <div className="hidden items-center gap-2 border-l border-line pl-4 sm:flex">

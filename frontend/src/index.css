@@ -6,6 +6,8 @@
 @theme {
   --color-brand: #22d3ee;
   --color-brand-foreground: #031318;
+  /* Rojo institucional de CAS (logo) */
+  --color-cas: #e01828;
 
   --color-bg: #05070b;
   --color-surface: rgb(12 16 24 / 0.82);
