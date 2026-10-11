@@ -120,7 +120,9 @@ export function usePush() {
     onSettled: () => qc.invalidateQueries({ queryKey: ['web-alerts'] }),
   })
 
-  return { support, enabled, blocked, toggle }
+  const test = useMutation({ mutationFn: api.sendTestPush })
+
+  return { support, enabled, blocked, toggle, test }
 }
 
 /** Al abrir la app, mantiene al día el token push de este dispositivo */

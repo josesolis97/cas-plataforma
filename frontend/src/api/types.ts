@@ -264,6 +264,8 @@ export interface PlatformApi {
   /** Guarda (o quita) el token push de este dispositivo en el usuario; Traccar le manda las alertas */
   addPushToken(token: string): Promise<void>
   removePushToken(token: string): Promise<void>
+  /** Traccar manda un push de prueba a los dispositivos activados del usuario */
+  sendTestPush(): Promise<void>
   getRoute(unitId: number, from: Date, to: Date): Promise<Position[]>
   getEvents(unitId: number, from: Date, to: Date): Promise<UnitEvent[]>
   /** Eventos de varias unidades en el período, de los tipos pedidos, del más viejo al más nuevo */

@@ -312,6 +312,10 @@ export const traccarApi: PlatformApi = {
     await updatePushTokens((tokens) => tokens.filter((t) => t !== token))
   },
 
+  async sendTestPush() {
+    await request('/api/notifications/test/firebase', { method: 'POST' })
+  },
+
   async getFleetEvents(unitIds, from, to, types) {
     const batches = await Promise.all(
       chunks(unitIds, 50).map((ids) => {

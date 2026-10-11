@@ -52,7 +52,7 @@ export function NotificationsMenu() {
 }
 
 function DevicePush({ push }: { push: ReturnType<typeof usePush> }) {
-  const { support, enabled, blocked, toggle } = push
+  const { support, enabled, blocked, toggle, test } = push
   const status =
     support === 'not-configured'
       ? 'Las notificaciones push todavía no están configuradas en el servidor.'
@@ -81,6 +81,21 @@ function DevicePush({ push }: { push: ReturnType<typeof usePush> }) {
       <div className="min-w-0 flex-1 leading-tight">
         <p className="text-sm font-medium">Notificaciones en este dispositivo</p>
         <p className={cn('mt-1 text-[11px]', toggle.isError ? 'text-red-400' : 'text-muted')}>{status}</p>
+        {enabled && (
+          <button
+            onClick={() => test.mutate()}
+            disabled={test.isPending}
+            className="mt-2 text-[11px] font-medium text-brand hover:underline disabled:opacity-50"
+          >
+            {test.isPending
+              ? 'Enviando…'
+              : test.isSuccess
+                ? 'Prueba enviada: debería llegar en unos segundos'
+                : test.isError
+                  ? `No se pudo enviar (${test.error.message}). Reintentar`
+                  : 'Enviar notificación de prueba'}
+          </button>
+        )}
       </div>
       {toggle.isPending ? (
         <Spinner className="mt-1 size-4" />
