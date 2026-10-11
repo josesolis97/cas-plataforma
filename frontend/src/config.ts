@@ -27,3 +27,9 @@ export const FIREBASE_CONFIG = {
 export const FIREBASE_VAPID_KEY =
   import.meta.env.VITE_FIREBASE_VAPID_KEY ||
   'BDzqLaoaqnVW9BH3xlw4Hwm5fqk473U1vPAY_R6opoP4no-edHDopkYB8P-pd0Dgn6QQvonOtQk0LaN72FdgZcc'
+
+/**
+ * Avisos por WhatsApp. Necesitan el servicio puente (cas-notify) conectado al canal SMS del
+ * backend: mientras no esté, queda en false y el panel solo pide el celular para tenerlo cargado.
+ */
+export const WHATSAPP_ENABLED = import.meta.env.VITE_WHATSAPP === 'true'

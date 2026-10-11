@@ -11,6 +11,8 @@ export interface AlertGroup {
   label: string
   hint: string
   rules: AlertRule[]
+  /** Se puede pedir por WhatsApp. Las muy frecuentes no: cada mensaje tiene costo. */
+  whatsapp?: boolean
 }
 
 export const ALERT_GROUPS: AlertGroup[] = [
@@ -19,6 +21,7 @@ export const ALERT_GROUPS: AlertGroup[] = [
     label: 'SOS / pánico',
     hint: 'Botón de pánico del equipo',
     rules: [{ key: 'sos', type: 'alarm', alarms: ['sos'] }],
+    whatsapp: true,
   },
   {
     key: 'security',
@@ -27,24 +30,28 @@ export const ALERT_GROUPS: AlertGroup[] = [
     rules: [
       { key: 'security', type: 'alarm', alarms: ['powerCut', 'tow', 'tampering', 'removing', 'jamming', 'accident'] },
     ],
+    whatsapp: true,
   },
   {
     key: 'overspeed',
     label: 'Exceso de velocidad',
     hint: 'Según el límite cargado en cada unidad',
     rules: [{ key: 'overspeed', type: 'deviceOverspeed' }],
+    whatsapp: true,
   },
   {
     key: 'geofence',
     label: 'Entrada y salida de geocercas',
     hint: 'Las geocercas asignadas a cada unidad',
     rules: GEOFENCE_ALERT_RULES,
+    whatsapp: true,
   },
   {
     key: 'fuel',
     label: 'Caída de combustible',
     hint: 'Posible robo de combustible',
     rules: [{ key: 'fuelDrop', type: 'deviceFuelDrop' }],
+    whatsapp: true,
   },
   {
     key: 'ignition',
@@ -71,6 +78,8 @@ export interface AlertGroupState {
   external: boolean
   /** Alguna regla activa no tiene el canal push */
   withoutPush: boolean
+  /** Todas las reglas del grupo tienen aviso por WhatsApp */
+  whatsapp: boolean
 }
 
 export function groupState(group: AlertGroup, alerts: WebAlert[]): AlertGroupState {
@@ -80,6 +89,7 @@ export function groupState(group: AlertGroup, alerts: WebAlert[]): AlertGroupSta
     enabled: mine.length > 0 && on.length === mine.length,
     external: on.some((a) => !a.managed),
     withoutPush: on.some((a) => !a.push),
+    whatsapp: mine.length > 0 && mine.every((a) => a.whatsapp),
   }
 }
 
@@ -101,6 +111,29 @@ export function useSetAlertGroup() {
     onSettled: () => qc.invalidateQueries({ queryKey: ['web-alerts'] }),
   })
 }
+
+export function useSetWhatsAppGroup() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ group, enabled, alerts }: { group: AlertGroup; enabled: boolean; alerts: WebAlert[] }) => {
+      const state = new Map(alerts.map((a) => [a.key, a]))
+      const todo = group.rules.filter((r) => (state.get(r.key)?.whatsapp ?? false) !== enabled)
+      await Promise.all(todo.map((r) => api.setWhatsAppAlert(r, enabled)))
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ['web-alerts'] }),
+  })
+}
+
+/** Celular del usuario para los avisos por WhatsApp */
+export function useSetPhone() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.updatePhone,
+    onSuccess: (user) => qc.setQueryData(['session'], user),
+  })
+}
+
+export const useTestWhatsApp = () => useMutation({ mutationFn: api.sendTestWhatsApp })
 
 /** Push en este dispositivo: estado, activar y desactivar */
 export function usePush() {
