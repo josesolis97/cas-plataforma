@@ -24,4 +24,6 @@ export const FIREBASE_CONFIG = {
 }
 
 /** Clave pública "Web Push" del proyecto (Firebase → Cloud Messaging → Certificados push web) */
-export const FIREBASE_VAPID_KEY = import.meta.env.VITE_FIREBASE_VAPID_KEY || ''
+export const FIREBASE_VAPID_KEY =
+  import.meta.env.VITE_FIREBASE_VAPID_KEY ||
+  'BDzqLaoaqnVW9BH3xlw4Hwm5fqk473U1vPAY_R6opoP4no-edHDopkYB8P-pd0Dgn6QQvonOtQk0LaN72FdgZcc'
