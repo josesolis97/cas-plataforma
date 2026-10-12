@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { Crosshair, ExternalLink, History, KeyRound, MapPin, Milestone, Pencil, X } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { Activity, Crosshair, ExternalLink, History, KeyRound, MapPin, Pencil, X } from 'lucide-react'
+import { createElement, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { api, type DailySummary, type Position, type Unit, type UnitSummary } from '@/api'
 import { Compass, FuelGauge, SpeedGauge, TempGauge } from '@/components/Gauges'
@@ -22,7 +22,21 @@ import type { UnitState } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { useSession } from '@/features/auth/hooks'
 import { CameraSection } from '@/features/media/CameraSection'
+import {
+  courseLabel,
+  extraReading,
+  extraSlots,
+  fuelReading,
+  hoursReading,
+  odometerReading,
+  speedReading,
+  statusReading,
+  tempReading,
+} from './gaugeConfig'
+import { GaugeEditor } from './GaugeEditor'
+import { colorClasses, type SensorColor } from './sensorColors'
 import { sensorViews } from './sensorConfig'
+import { sensorIcon } from './sensorIcons'
 import { SensorEditor } from './SensorEditor'
 import { SensorGrid } from './SensorGrid'
 import { useAddress } from './useAddress'
@@ -60,34 +74,11 @@ export function UnitPanel({ unit, position, state, follow, onToggleFollow, onClo
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
         {position ? (
           <>
-            {/* Instrumentos */}
-            <div className="rounded-2xl border border-line bg-elevated p-3">
-              <div className="flex items-center gap-3">
-                <SpeedGauge speed={position.speedKmh} />
-                <div className="grid flex-1 grid-cols-1 gap-2.5">
-                  <div className="flex items-center gap-2.5">
-                    <Compass course={position.course} className="size-10 shrink-0" />
-                    <div className="leading-tight">
-                      <div className="eyebrow">Rumbo</div>
-                      <div className="data text-sm font-semibold">
-                        {Math.round(position.course)}° {formatCourse(position.course)}
-                      </div>
-                    </div>
-                  </div>
-                  <Indicator
-                    icon={<KeyRound />}
-                    label="Motor"
-                    value={position.ignition === null ? '—' : position.ignition ? 'Encendido' : 'Apagado'}
-                    on={position.ignition === true}
-                  />
-                </div>
-              </div>
-              <SensorGauges position={position} capacity={unit.fuelCapacityLiters ?? position.fuelCapacityLiters} />
-            </div>
+            <Instruments unit={unit} position={position} />
 
             <CameraSection unit={unit} position={position} />
 
-            <Mileage unitId={unit.id} position={position} />
+            <Mileage unit={unit} position={position} />
 
             <Sensors unit={unit} position={position} />
 
@@ -119,16 +110,110 @@ export function UnitPanel({ unit, position, state, follow, onToggleFollow, onClo
   )
 }
 
-/** Combustible y temperatura: solo aparecen si el equipo los informa */
-function SensorGauges({ position, capacity }: { position: Position; capacity: number | null }) {
-  const hasFuel = position.fuelPercent !== null || position.fuelLiters !== null
-  const hasTemp = position.temp1 !== null
-  if (!hasFuel && !hasTemp) return null
+/** Botón "Personalizar" de un bloque (solo administradores) */
+function EditButton({ onClick, title }: { onClick: () => void; title: string }) {
   return (
-    // Uno debajo del otro: a media columna las escalas no entran
-    <div className="mt-3 space-y-3 border-t border-line pt-3">
-      {hasFuel && <FuelGauge percent={position.fuelPercent} liters={position.fuelLiters} capacity={capacity} />}
-      {hasTemp && <TempGauge celsius={position.temp1!} label="Temp. 1" />}
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex items-center gap-1 text-[11px] text-faint transition-colors hover:text-brand [&_svg]:size-3"
+      title={title}
+    >
+      <Pencil />
+      Personalizar
+    </button>
+  )
+}
+
+/** Velocímetro, rumbo, indicadores, combustible y temperatura, con la configuración de la unidad */
+function Instruments({ unit, position }: { unit: Unit; position: Position }) {
+  const admin = useSession().data?.admin ?? false
+  const [editing, setEditing] = useState(false)
+  if (editing) {
+    return (
+      <GaugeEditor
+        unit={unit}
+        position={position}
+        slots={['speed', 'course', 'status', 'fuel', 'temp']}
+        extras
+        title="instrumentos"
+        onClose={() => setEditing(false)}
+      />
+    )
+  }
+
+  const speed = speedReading(unit, position)
+  const course = courseLabel(unit)
+  const status = statusReading(unit, position)
+  const indicators = [
+    ...(status ? [status] : []),
+    ...extraSlots(unit.attributes).map((slot) => extraReading(unit, position, slot)),
+  ]
+  const fuel = fuelReading(unit, position)
+  const temp = tempReading(unit, position)
+  const side = course !== null || indicators.length > 0
+
+  return (
+    <div className="rounded-2xl border border-line bg-elevated p-3">
+      {admin && (
+        <div className="-mt-0.5 mb-1 flex justify-end">
+          <EditButton onClick={() => setEditing(true)} title="Agregar, quitar y configurar los instrumentos" />
+        </div>
+      )}
+      {(speed || side) && (
+        <div className="flex items-center gap-3">
+          {speed && <SpeedGauge speed={speed.kmh} max={speed.max} color={speed.color} />}
+          {side && (
+            // Sin velocímetro, los indicadores usan todo el ancho en dos columnas
+            <div className={cn('grid flex-1 gap-2.5', speed ? 'grid-cols-1' : 'grid-cols-2')}>
+              {course !== null && (
+                <div className="flex items-center gap-2.5">
+                  <Compass course={position.course} className="size-10 shrink-0" />
+                  <div className="leading-tight">
+                    <div className="eyebrow">{course}</div>
+                    <div className="data text-sm font-semibold">
+                      {Math.round(position.course)}° {formatCourse(position.course)}
+                    </div>
+                  </div>
+                </div>
+              )}
+              {indicators.map((r) => (
+                <Indicator
+                  key={r.slot}
+                  icon={
+                    r.icon
+                      ? createElement(sensorIcon('analog', r.icon, r.active))
+                      : r.slot === 'status'
+                        ? <KeyRound />
+                        : <Activity />
+                  }
+                  label={r.label}
+                  value={r.text}
+                  color={r.color}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {(fuel || temp) && (
+        // Uno debajo del otro: a media columna las escalas no entran
+        <div className={cn('space-y-3', (speed || side) && 'mt-3 border-t border-line pt-3')}>
+          {fuel && (
+            <FuelGauge
+              percent={fuel.percent}
+              liters={fuel.liters}
+              capacity={fuel.capacity}
+              label={fuel.label}
+              color={fuel.color}
+            />
+          )}
+          {temp && <TempGauge celsius={temp.celsius} label={temp.label} min={temp.min} max={temp.max} />}
+        </div>
+      )}
+      {!speed && !side && !fuel && !temp && (
+        <p className="text-xs text-muted">Todos los instrumentos están ocultos.</p>
+      )}
     </div>
   )
 }
@@ -171,7 +256,10 @@ function Address({ position }: { position: Position }) {
 }
 
 /** Odómetro total y recorrido de hoy / últimos 7 días (reporte resumen de Traccar) */
-function Mileage({ unitId, position }: { unitId: number; position: Position }) {
+function Mileage({ unit, position }: { unit: Unit; position: Position }) {
+  const unitId = unit.id
+  const admin = useSession().data?.admin ?? false
+  const [editing, setEditing] = useState(false)
   // Una sola consulta (resumen diario de 7 días) para "hoy" y "7 días"
   const daily = useQuery({
     queryKey: ['summary', unitId, 'daily7'],
@@ -183,44 +271,60 @@ function Mileage({ unitId, position }: { unitId: number; position: Position }) {
   const today = mergeSummaries(daily.data?.filter((d) => !dayjs(d.day).isBefore(startOfToday)))
   const week = mergeSummaries(daily.data)
 
-  const odometer = position.totalDistanceKm
+  const odometer = odometerReading(unit, position)
+  const hours = hoursReading(unit, position)
   const km = (summary: UnitSummary | null) =>
     daily.isPending ? <Spinner className="size-3.5" /> : summary ? formatDistance(summary.distanceKm) : '—'
 
+  if (editing) {
+    return (
+      <GaugeEditor
+        unit={unit}
+        position={position}
+        slots={['odometer', 'hours']}
+        title="kilometraje"
+        onClose={() => setEditing(false)}
+      />
+    )
+  }
+
   return (
     <section className="space-y-2.5">
-      <h3 className="eyebrow">Kilometraje</h3>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="eyebrow">Kilometraje</h3>
+        {admin && <EditButton onClick={() => setEditing(true)} title="Fuente y nombre del odómetro y las horas de motor" />}
+      </div>
       <div className="rounded-2xl border border-line bg-elevated p-3">
         <div className="flex items-center gap-3">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand [&_svg]:size-5">
-            <Milestone />
+            {createElement(sensorIcon('distance', odometer.icon, null))}
           </span>
           <div className="min-w-0 flex-1 leading-tight">
-            <div className="eyebrow">Odómetro total</div>
+            <div className="eyebrow">{odometer.label}</div>
             <div className="data text-2xl font-semibold tracking-tight">
-              {odometer !== null ? `${odometer.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} km` : '—'}
+              {odometer.km !== null
+                ? `${odometer.km.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} km`
+                : '—'}
             </div>
           </div>
-          {position.odometerSource && (
+          {odometer.source && (
             <span className="data rounded-md border border-line px-1.5 py-0.5 text-[10px] uppercase text-faint">
-              {position.odometerSource === 'device' ? 'Equipo' : 'GPS'}
+              {odometer.source === 'device' ? 'Equipo' : odometer.source === 'gps' ? 'GPS' : odometer.source}
             </span>
           )}
         </div>
 
-        <div className="mt-3 grid grid-cols-3 gap-2 border-t border-line pt-3">
+        <div className={cn('mt-3 grid gap-2 border-t border-line pt-3', hours ? 'grid-cols-3' : 'grid-cols-2')}>
           <Stat label="Hoy" value={km(today)} />
           <Stat label="7 días" value={km(week)} />
-          <Stat
-            label={position.engineHoursMs === null && today ? 'Motor hoy' : 'Horas motor'}
-            value={
-              position.engineHoursMs !== null
-                ? formatEngineHours(position.engineHoursMs)
-                : today
-                  ? formatDuration(today.engineHoursMs)
-                  : '—'
-            }
-          />
+          {hours && (
+            <Stat
+              label={hours.ms === null && today ? 'Motor hoy' : hours.label}
+              value={
+                hours.ms !== null ? formatEngineHours(hours.ms) : today ? formatDuration(today.engineHoursMs) : '—'
+              }
+            />
+          )}
         </div>
 
         {today && today.distanceKm > 0 && (
@@ -318,20 +422,33 @@ function Attributes({ attributes }: { attributes: Record<string, unknown> }) {
   )
 }
 
-function Indicator({ icon, label, value, on }: { icon: ReactNode; label: string; value: string; on: boolean }) {
+function Indicator({
+  icon,
+  label,
+  value,
+  color,
+}: {
+  icon: ReactNode
+  label: string
+  value: string
+  /** Color del estado actual; null = sin color */
+  color: SensorColor | null
+}) {
+  const c = colorClasses(color)
   return (
     <div className="flex items-center gap-2.5">
       <span
         className={cn(
-          'flex size-10 shrink-0 items-center justify-center rounded-full border [&_svg]:size-4',
-          on ? 'border-green-500/50 bg-green-500/10 text-green-400 shadow-[0_0_14px_-4px_#22c55e]' : 'border-line text-faint',
+          'flex size-10 shrink-0 items-center justify-center rounded-full border border-line text-faint [&_svg]:size-4',
+          c.badge,
         )}
+        style={c.hex ? { boxShadow: `0 0 14px -4px ${c.hex}` } : undefined}
       >
         {icon}
       </span>
       <div className="leading-tight">
         <div className="eyebrow">{label}</div>
-        <div className={cn('text-sm font-semibold', on && 'text-green-400')}>{value}</div>
+        <div className={cn('text-sm font-semibold', c.text)}>{value}</div>
       </div>
     </div>
   )

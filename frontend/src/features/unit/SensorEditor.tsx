@@ -10,7 +10,6 @@ import { useLive } from '@/stores/live'
 import {
   configuredSensorKeys,
   customSensor,
-  defaultSensorTexts,
   EMPTY_SENSOR_CONFIG,
   isCustomSensorKey,
   positionSensors,
@@ -20,8 +19,9 @@ import {
   type SensorConfig,
   type SensorType,
 } from './sensorConfig'
-import { colorClasses, SENSOR_COLOR_CLASSES, SENSOR_COLORS, type SensorColor } from './sensorColors'
-import { SENSOR_ICON_OPTIONS, sensorIcon, type SensorIconId } from './sensorIcons'
+import { colorClasses } from './sensorColors'
+import { sensorIcon } from './sensorIcons'
+import { IconPicker, RangeColorOptions, SwitchOptions } from './SensorOptions'
 
 interface Props {
   unit: Unit
@@ -186,17 +186,15 @@ export function SensorEditor({ unit, position, onClose }: Props) {
                   >
                     {reported ? <RotateCcw /> : <Trash2 />}
                   </Button>
-                  {(isSwitch || isNumber || custom) && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      title={open ? 'Menos opciones' : 'Más opciones'}
-                      onClick={() => setExpanded(open ? null : key)}
-                    >
-                      <ChevronDown className={cn('transition-transform', open && 'rotate-180')} />
-                    </Button>
-                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    title={open ? 'Menos opciones' : 'Más opciones'}
+                    onClick={() => setExpanded(open ? null : key)}
+                  >
+                    <ChevronDown className={cn('transition-transform', open && 'rotate-180')} />
+                  </Button>
                 </div>
                 <div className="data -mt-1 flex gap-1.5 truncate px-2 pb-2 pl-12 text-[10px] text-faint">
                   <span>{key}</span>
@@ -207,6 +205,11 @@ export function SensorEditor({ unit, position, onClose }: Props) {
 
                 {open && (
                   <div className="space-y-3 border-t border-line p-2.5">
+                    <IconPicker
+                      value={config.icon}
+                      auto={sensorIcon(kind, null, true)}
+                      onChange={(icon) => set(key, { icon })}
+                    />
                     {custom && (
                       <CustomOptions
                         config={config}
@@ -429,205 +432,5 @@ function CustomOptions({
         <p className="text-[11px] leading-snug text-faint">Activo cuando el valor es distinto de 0.</p>
       )}
     </>
-  )
-}
-
-function SwitchOptions({
-  kind,
-  config,
-  onChange,
-}: {
-  kind: SensorKind
-  config: SensorConfig
-  onChange: (patch: Partial<SensorConfig>) => void
-}) {
-  const defaults = defaultSensorTexts({ kind })
-  const AutoIcon = sensorIcon(kind, null, true)
-  const choices: { id: SensorIconId | null; label: string; Icon: typeof AutoIcon }[] = [
-    { id: null, label: 'Automático', Icon: AutoIcon },
-    ...SENSOR_ICON_OPTIONS.map((o) => ({ id: o.id, label: o.label, Icon: o.on })),
-  ]
-
-  return (
-    <>
-      <div className="space-y-1.5">
-        <Label>Ícono</Label>
-        <div className="grid grid-cols-8 gap-1">
-          {choices.map(({ id, label, Icon }) => (
-            <button
-              key={id ?? 'auto'}
-              type="button"
-              title={label}
-              aria-label={label}
-              aria-pressed={config.icon === id}
-              onClick={() => onChange({ icon: id })}
-              className={cn(
-                'flex h-8 items-center justify-center rounded-lg text-muted transition-all hover:bg-hover hover:text-fg [&_svg]:size-4',
-                config.icon === id && 'bg-brand/15 text-brand ring-1 ring-brand/40 hover:bg-brand/15 hover:text-brand',
-              )}
-            >
-              <Icon />
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-2">
-        <div className="space-y-1.5">
-          <Label>Texto activo</Label>
-          <Input
-            className="h-8"
-            value={config.on}
-            placeholder={defaults.on}
-            maxLength={24}
-            onChange={(e) => onChange({ on: e.target.value })}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label>Texto inactivo</Label>
-          <Input
-            className="h-8"
-            value={config.off}
-            placeholder={defaults.off}
-            maxLength={24}
-            onChange={(e) => onChange({ off: e.target.value })}
-          />
-        </div>
-      </div>
-
-      <label className="flex cursor-pointer items-start gap-2 text-xs text-muted">
-        <input
-          type="checkbox"
-          className="mt-0.5 accent-[var(--color-brand)]"
-          checked={config.invert}
-          onChange={(e) => onChange({ invert: e.target.checked })}
-        />
-        <span>
-          Invertir lógica
-          <span className="block text-[11px] text-faint">Para contactos normalmente cerrados: el equipo marca 1 en reposo.</span>
-        </span>
-      </label>
-
-      <div className="grid grid-cols-2 gap-2">
-        <ColorPicker
-          label="Color activo"
-          value={config.onColor ?? 'green'}
-          onChange={(c) => onChange({ onColor: c === 'green' ? null : c })}
-        />
-        <ColorPicker
-          label="Color inactivo"
-          value={config.offColor ?? 'none'}
-          onChange={(c) => onChange({ offColor: c === 'none' ? null : c })}
-        />
-      </div>
-    </>
-  )
-}
-
-/** Valores numéricos: color por debajo, entre y por encima de dos límites */
-function RangeColorOptions({
-  config,
-  unit,
-  onChange,
-}: {
-  config: SensorConfig
-  unit: string
-  onChange: (patch: Partial<SensorConfig>) => void
-}) {
-  const limit = (field: 'low' | 'high', label: string) => (
-    <div className="space-y-1.5">
-      <Label>
-        {label}
-        {unit && <span className="normal-case text-faint"> ({unit})</span>}
-      </Label>
-      <Input
-        className="h-8"
-        type="number"
-        step="any"
-        value={config[field] ?? ''}
-        placeholder="Sin límite"
-        onChange={(e) => onChange({ [field]: e.target.value === '' ? null : Number(e.target.value) })}
-      />
-    </div>
-  )
-  const pick = (c: SensorColor) => (c === 'none' ? null : c)
-  const invalid = config.low !== null && config.high !== null && config.low > config.high
-
-  return (
-    <div className="space-y-2">
-      <Label>Colores por valor</Label>
-      <div className="grid grid-cols-2 gap-2">
-        {limit('low', 'Mínimo')}
-        {limit('high', 'Máximo')}
-      </div>
-      {config.low !== null && (
-        <ColorPicker
-          label={`Por debajo de ${config.low}`}
-          value={config.lowColor ?? 'none'}
-          onChange={(c) => onChange({ lowColor: pick(c) })}
-        />
-      )}
-      <ColorPicker
-        label={
-          config.low !== null && config.high !== null
-            ? `Entre ${config.low} y ${config.high}`
-            : config.low !== null
-              ? `Desde ${config.low}`
-              : config.high !== null
-                ? `Hasta ${config.high}`
-                : 'Siempre'
-        }
-        value={config.midColor ?? 'none'}
-        onChange={(c) => onChange({ midColor: pick(c) })}
-      />
-      {config.high !== null && (
-        <ColorPicker
-          label={`Por encima de ${config.high}`}
-          value={config.highColor ?? 'none'}
-          onChange={(c) => onChange({ highColor: pick(c) })}
-        />
-      )}
-      {invalid ? (
-        <p className="text-[11px] text-red-400">El mínimo es mayor que el máximo.</p>
-      ) : (
-        <p className="text-[11px] leading-snug text-faint">
-          Por ejemplo, tensión: debajo de 11,5 en rojo, entre 11,5 y 14,8 en verde y encima de 14,8 en amarillo.
-        </p>
-      )}
-    </div>
-  )
-}
-
-function ColorPicker({
-  label,
-  value,
-  onChange,
-}: {
-  label: string
-  value: SensorColor
-  onChange: (c: SensorColor) => void
-}) {
-  return (
-    <div className="space-y-1.5">
-      <Label>{label}</Label>
-      <div className="flex flex-wrap gap-1">
-        {SENSOR_COLORS.map((c) => (
-          <button
-            key={c}
-            type="button"
-            title={SENSOR_COLOR_CLASSES[c].label}
-            aria-label={SENSOR_COLOR_CLASSES[c].label}
-            aria-pressed={value === c}
-            onClick={() => onChange(c)}
-            className={cn(
-              'flex size-7 items-center justify-center rounded-lg transition-all hover:bg-hover',
-              value === c && 'bg-hover ring-1 ring-brand/60',
-            )}
-          >
-            <span className={cn('size-3.5 rounded-full', SENSOR_COLOR_CLASSES[c].swatch)} />
-          </button>
-        ))}
-      </div>
-    </div>
   )
 }

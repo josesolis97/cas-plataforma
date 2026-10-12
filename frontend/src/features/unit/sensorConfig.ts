@@ -77,15 +77,16 @@ const FIELDS = Object.keys(EMPTY_SENSOR_CONFIG) as (keyof SensorConfig)[]
 const attr = (key: string, field: keyof SensorConfig) => `sensor.${key}.${field}`
 const CONFIG_ATTR = new RegExp(`^sensor\\.([^.]+)\\.(${FIELDS.join('|')})$`)
 
-const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
+// Lectura de atributos del equipo (también los usa la configuración de instrumentos)
+export const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
 // Desde la web de Traccar los atributos se cargan como texto
-const flag = (v: unknown) => v === true || v === 'true'
-const number = (v: unknown): number | null => {
+export const flag = (v: unknown) => v === true || v === 'true'
+export const number = (v: unknown): number | null => {
   const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v.replace(',', '.')) : NaN
   return Number.isFinite(n) ? n : null
 }
 
-const color = (v: unknown) => (isSensorColor(v) ? v : null)
+export const color = (v: unknown) => (isSensorColor(v) ? v : null)
 
 export function readSensorConfig(attributes: Record<string, unknown>, key: string): SensorConfig {
   const get = (field: keyof SensorConfig) => attributes[attr(key, field)]
@@ -123,6 +124,9 @@ export function configuredSensorKeys(attributes: Record<string, unknown>): strin
   }
   return [...keys]
 }
+
+/** Nombre por defecto de un dato que la plataforma reconoce (rpm → RPM); null si no lo reconoce */
+export const standardLabel = (key: string) => standardSensorDef(key)?.label ?? null
 
 /** ¿Es un atributo que la plataforma no reconoce y se muestra solo porque un administrador lo configuró? */
 export const isCustomSensorKey = (key: string) => standardSensorDef(key) === null
@@ -199,7 +203,10 @@ export interface SensorView {
 }
 
 /** Color de un valor numérico según los rangos configurados */
-export function rangeColor(value: number, c: SensorConfig): SensorColor | null {
+export function rangeColor(
+  value: number,
+  c: Pick<SensorConfig, 'low' | 'high' | 'lowColor' | 'midColor' | 'highColor'>,
+): SensorColor | null {
   if (c.low !== null && value < c.low) return c.lowColor
   if (c.high !== null && value > c.high) return c.highColor
   return c.midColor

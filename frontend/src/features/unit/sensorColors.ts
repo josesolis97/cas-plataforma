@@ -16,6 +16,8 @@ interface ColorClasses {
   card: string
   /** Recuadro del ícono */
   badge: string
+  /** Para instrumentos dibujados (velocímetro, barras); null = sin color */
+  hex: string | null
 }
 
 export const SENSOR_COLOR_CLASSES: Record<SensorColor, ColorClasses> = {
@@ -25,6 +27,7 @@ export const SENSOR_COLOR_CLASSES: Record<SensorColor, ColorClasses> = {
     text: 'text-green-400',
     card: 'border-green-500/40 bg-green-500/5',
     badge: 'border-green-500/40 bg-green-500/10 text-green-400',
+    hex: '#22c55e',
   },
   red: {
     label: 'Rojo',
@@ -32,6 +35,7 @@ export const SENSOR_COLOR_CLASSES: Record<SensorColor, ColorClasses> = {
     text: 'text-red-400',
     card: 'border-red-500/40 bg-red-500/5',
     badge: 'border-red-500/40 bg-red-500/10 text-red-400',
+    hex: '#ef4444',
   },
   amber: {
     label: 'Amarillo',
@@ -39,6 +43,7 @@ export const SENSOR_COLOR_CLASSES: Record<SensorColor, ColorClasses> = {
     text: 'text-amber-300',
     card: 'border-amber-400/40 bg-amber-400/5',
     badge: 'border-amber-400/40 bg-amber-400/10 text-amber-300',
+    hex: '#f59e0b',
   },
   blue: {
     label: 'Azul',
@@ -46,6 +51,7 @@ export const SENSOR_COLOR_CLASSES: Record<SensorColor, ColorClasses> = {
     text: 'text-sky-400',
     card: 'border-sky-500/40 bg-sky-500/5',
     badge: 'border-sky-500/40 bg-sky-500/10 text-sky-400',
+    hex: '#0ea5e9',
   },
   violet: {
     label: 'Violeta',
@@ -53,6 +59,7 @@ export const SENSOR_COLOR_CLASSES: Record<SensorColor, ColorClasses> = {
     text: 'text-violet-400',
     card: 'border-violet-500/40 bg-violet-500/5',
     badge: 'border-violet-500/40 bg-violet-500/10 text-violet-400',
+    hex: '#8b5cf6',
   },
   none: {
     label: 'Sin color',
@@ -60,6 +67,7 @@ export const SENSOR_COLOR_CLASSES: Record<SensorColor, ColorClasses> = {
     text: '',
     card: '',
     badge: '',
+    hex: null,
   },
 }
 
