@@ -1,0 +1,50 @@
+# Deployment on the main server, on top of the existing production Traccar (/opt/traccar-prod).
+#
+#   Browser ──HTTPS──▶ Nginx Proxy Manager (gps.castecnologia.com.ar) ──▶ cas-web:80
+#                                                                          ├─ /api/* ──▶ traccar-app:8082
+#                                                                          └─ rest   ──▶ static frontend
+#
+# Production Traccar is not modified: its position/event forwarding is already used by
+# redirect-gateway and fleet-api, so the ingest backend (docker-compose.yml) is not started here.
+#
+#   docker compose -f docker-compose.server.yml up -d --build
+
+name: cas-plataforma
+
+services:
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_THIRD_PARTY_TILES: ${VITE_THIRD_PARTY_TILES:-true}
+        VITE_GOOGLE_MAPS_KEY: ${VITE_GOOGLE_MAPS_KEY:-}
+        VITE_MAPTILER_KEY: ${VITE_MAPTILER_KEY:-}
+        VITE_WHATSAPP: ${VITE_WHATSAPP:-}
+    image: cas-plataforma-web
+    container_name: cas-web
+    restart: unless-stopped
+    environment:
+      TZ: America/Argentina/Buenos_Aires
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - npm_default
+
+  notify:
+    build: ./cas-notify
+    image: cas-plataforma-notify
+    container_name: cas-notify
+    restart: unless-stopped
+    profiles: ["notify"]
+    env_file: ./cas-notify/.env
+    environment:
+      TZ: America/Argentina/Buenos_Aires
+    networks:
+      - npm_default
+
+networks:
+  npm_default:
+    external: true
