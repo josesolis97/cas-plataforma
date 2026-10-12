@@ -18,6 +18,7 @@ import {
   useTestWhatsApp,
   type AlertGroup,
 } from './hooks'
+import { playAlertSound, useSoundPref } from './alertSound'
 import { normalizePhone } from './phone'
 
 /** Botón de la barra: push en este dispositivo y qué alertas recibir */
@@ -111,6 +112,7 @@ function DevicePush({ push }: { push: ReturnType<typeof usePush> }) {
                   : 'Enviar notificación de prueba'}
           </button>
         )}
+        <SoundToggle />
       </div>
       {toggle.isPending ? (
         <Spinner className="mt-1 size-4" />
@@ -123,6 +125,28 @@ function DevicePush({ push }: { push: ReturnType<typeof usePush> }) {
           />
         </div>
       )}
+    </div>
+  )
+}
+
+/** Sonido de aviso de la app en este dispositivo (en Windows las push llegan mudas) */
+function SoundToggle() {
+  const enabled = useSoundPref((s) => s.enabled)
+  const setEnabled = useSoundPref((s) => s.setEnabled)
+  return (
+    <div className="mt-2 flex items-center gap-2 text-[11px]">
+      <Switch
+        checked={enabled}
+        onChange={() => {
+          // El clic cuenta como interacción: desbloquea el audio del navegador
+          if (!enabled) playAlertSound()
+          setEnabled(!enabled)
+        }}
+      />
+      <span className="font-medium text-fg">Sonido en este dispositivo</span>
+      <button type="button" onClick={playAlertSound} className="font-medium text-brand hover:underline">
+        Probar
+      </button>
     </div>
   )
 }

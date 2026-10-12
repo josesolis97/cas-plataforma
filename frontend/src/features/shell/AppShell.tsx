@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { RETRY_UNREACHABLE_MS, useLogout, useSession } from '@/features/auth/hooks'
 import { useLiveConnection, useNow } from '@/features/live/useLiveConnection'
 import { NotificationsMenu } from '@/features/notifications/NotificationsMenu'
+import { useAlertSound } from '@/features/notifications/alertSound'
 import { usePushRefresh } from '@/features/notifications/hooks'
 import { dayjs } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -27,6 +28,7 @@ export function AppShell() {
   const logout = useLogout()
   const initial = useLiveConnection()
   usePushRefresh()
+  useAlertSound()
 
   return (
     <div className="flex h-full flex-col bg-bg">

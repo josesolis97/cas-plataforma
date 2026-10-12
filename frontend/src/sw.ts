@@ -33,6 +33,11 @@ function unitIdOf(data: Record<string, string> = {}): number | null {
   }
 }
 
+async function notifyWindows() {
+  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+  windows.forEach((w) => w.postMessage({ type: 'push-alert' }))
+}
+
 self.addEventListener('push', (event) => {
   let payload: FcmPayload = {}
   try {
@@ -44,14 +49,18 @@ self.addEventListener('push', (event) => {
   const unitId = unitIdOf(data)
 
   event.waitUntil(
-    self.registration.showNotification(payload.notification?.title || 'CAS GPS', {
-      body: payload.notification?.body ?? '',
-      icon: '/pwa-192x192.png',
-      badge: '/badge-96x96.png',
-      // Un aviso por evento; si FCM reintenta el mismo, lo reemplaza en vez de duplicarlo
-      tag: data.eventId ? `event-${data.eventId}` : undefined,
-      data: { url: unitId ? `/units/${unitId}` : '/' },
-    }),
+    Promise.all([
+      self.registration.showNotification(payload.notification?.title || 'CAS GPS', {
+        body: payload.notification?.body ?? '',
+        icon: '/pwa-192x192.png',
+        badge: '/badge-96x96.png',
+        // Un aviso por evento; si FCM reintenta el mismo, lo reemplaza en vez de duplicarlo
+        tag: data.eventId ? `event-${data.eventId}` : undefined,
+        data: { url: unitId ? `/units/${unitId}` : '/' },
+      }),
+      // Avisa a las pestañas abiertas para que la app toque su propio sonido (en Windows la push es muda)
+      notifyWindows(),
+    ]),
   )
 })
 
