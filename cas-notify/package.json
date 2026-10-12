@@ -1,0 +1,18 @@
+{
+  "name": "cas-notify",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bridge between Traccar's HTTP SMS notificator and WhatsApp Cloud API, with SMS fallback",
+  "type": "commonjs",
+  "main": "dist/main.js",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "tsc -p tsconfig.json && node --test .test-build/test/*.test.js",
+    "start": "node dist/main.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}
