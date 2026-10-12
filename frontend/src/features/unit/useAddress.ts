@@ -20,7 +20,7 @@ async function limited<T>(task: () => Promise<T>): Promise<T> {
 
 /**
  * Dirección de una posición. Usa la que manda Traccar y, si no vino (geocodificación a pedido),
- * la pide a /api/server/geocode. Cachea por coordenada redondeada a `precision` decimales
+ * la pide al Nominatim propio (/nominatim/reverse). Cachea por coordenada redondeada a `precision` decimales
  * (4 ≈ 11 m; la lista usa 3 ≈ 110 m para no pedir otra dirección cada pocos metros).
  */
 export function useAddress(position: Position | undefined, { enabled = true, precision = 4 } = {}) {

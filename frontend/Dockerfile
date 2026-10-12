@@ -1,5 +1,6 @@
 # Static build of the frontend served by nginx, which also proxies /api (HTTP + WebSocket)
-# to Traccar so the session cookie stays on the same origin.
+# to Traccar so the session cookie stays on the same origin, and /nominatim/reverse to the
+# self-hosted Nominatim for reverse geocoding.
 
 FROM node:24-alpine AS build
 WORKDIR /app

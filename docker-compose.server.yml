@@ -2,6 +2,7 @@
 #
 #   Browser ──HTTPS──▶ Nginx Proxy Manager (gps.castecnologia.com.ar) ──▶ cas-web:80
 #                                                                          ├─ /api/* ──▶ traccar-app:8082
+#                                                                          ├─ /nominatim/reverse ──▶ traccar-nominatim:8080
 #                                                                          └─ rest   ──▶ static frontend
 #
 # Production Traccar is not modified: its position/event forwarding is already used by
@@ -32,6 +33,8 @@ services:
       retries: 3
     networks:
       - npm_default
+      # Reaches traccar-nominatim for /nominatim/reverse (see frontend/nginx.conf)
+      - traccar-net
 
   notify:
     build: ./cas-notify
@@ -47,4 +50,7 @@ services:
 
 networks:
   npm_default:
+    external: true
+  traccar-net:
+    name: traccar-prod_traccar-net
     external: true

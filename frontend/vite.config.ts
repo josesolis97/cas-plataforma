@@ -57,6 +57,8 @@ export default defineConfig(({ mode }) => {
         })
       },
     },
+    // Geocodificación inversa: el mismo servidor publica el Nominatim propio en /nominatim/
+    '/nominatim': { target, agent, changeOrigin: true, secure: true },
   }
 
   return {

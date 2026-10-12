@@ -1,5 +1,5 @@
 import { ApiError, type AlertRule, type LiveHandlers, type PlatformApi, type ServerInfo } from '../types'
-import { formatAddress } from './address'
+import { reverseGeocode } from './nominatim'
 import {
   fromGeofenceInput,
   toEvent,
@@ -393,11 +393,7 @@ export const traccarApi: PlatformApi = {
     return rows.map((r) => ({ ...toSummary([r]), day: r.startTime }))
   },
 
-  async geocode(lat, lng) {
-    const q = new URLSearchParams({ latitude: String(lat), longitude: String(lng) })
-    const address = await request<string>(`/api/server/geocode?${q}`)
-    return formatAddress(address)
-  },
+  geocode: reverseGeocode,
 
   async getMedia(unit, from, to) {
     const q = rangeQuery(unit.id, from, to)
