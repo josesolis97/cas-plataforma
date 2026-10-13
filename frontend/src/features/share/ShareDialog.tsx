@@ -8,10 +8,10 @@ import { Input, Label } from '@/components/ui/input'
 import { GROUP_PREFIX, useGroupNames, useGroups } from '@/features/live/useCatalog'
 import { UnitSelect } from '@/features/live/UnitSelect'
 import { useUnitRows } from '@/features/live/useUnitRows'
-import { formatDateTime } from '@/lib/format'
+import { dayjs, formatDateTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useCreateShare } from './hooks'
-import { AlreadySharedError, DURATIONS, shareMessage, whatsappUrl, type CreatedShare, type ShareTarget } from './service'
+import { AlreadySharedError, CooldownError, DURATIONS, shareMessage, whatsappUrl, type CreatedShare, type ShareTarget } from './service'
 
 interface Props {
   /** Valor inicial del selector: id de unidad, "group:<id>" o vacío para elegir */
@@ -81,9 +81,11 @@ export function ShareDialog({ initialTarget = '', onClose }: Props) {
   const errorMessage =
     create.error instanceof AlreadySharedError
       ? `Ya está compartida hasta ${formatDateTime(create.error.activeUntil)}. Podés generar un link que venza antes o igual.`
-      : create.error instanceof ApiError
-        ? create.error.message
-        : 'No se pudo generar el link'
+      : create.error instanceof CooldownError
+        ? `El link anterior venció hace poco. Podés volver a compartir a partir de las ${dayjs(create.error.availableAt).format('HH:mm')}.`
+        : create.error instanceof ApiError
+          ? create.error.message
+          : 'No se pudo generar el link'
 
   return createPortal(
     <div

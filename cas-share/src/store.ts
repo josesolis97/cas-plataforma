@@ -118,6 +118,31 @@ export class ShareStore {
     return r?.m ?? null;
   }
 
+  /** Latest expiry among the user's non-revoked shares of this object that expired inside (since, now], or null. */
+  maxRecentlyExpired(userId: number, kind: ShareKind, objectId: number, sinceIso: string, nowIso: string): string | null {
+    const r = this.db
+      .prepare(
+        "SELECT MAX(expires_at) AS m FROM shares WHERE user_id = ? AND kind = ? AND object_id = ? AND revoked_at IS NULL AND expires_at > ? AND expires_at <= ?",
+      )
+      .get(userId, kind, objectId, sinceIso, nowIso) as { m: string | null } | undefined;
+    return r?.m ?? null;
+  }
+
+  /** Non-revoked, unexpired shares of (owner, object): the tokens that can still log somebody in. */
+  listOpenForObject(userId: number, kind: ShareKind, objectId: number, nowIso: string): Share[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM shares WHERE user_id = ? AND kind = ? AND object_id = ? AND revoked_at IS NULL AND expires_at > ?")
+        .all(userId, kind, objectId, nowIso) as unknown as Row[]
+    ).map(toShare);
+  }
+
+  /** Marks the given shares as revoked. */
+  markRevoked(ids: string[], nowIso: string): void {
+    const stmt = this.db.prepare("UPDATE shares SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL");
+    for (const id of ids) stmt.run(nowIso, id);
+  }
+
   /** Marks every open share of (owner, object) as revoked: deleting Traccar's temporary user kills them all. */
   markRevokedForObject(userId: number, kind: ShareKind, objectId: number, nowIso: string): void {
     this.db

@@ -27,6 +27,9 @@ function fakeTraccar() {
     groups: { owner: [{ id: 5, name: "Fleet" }], other: [] } as Record<string, unknown[]>,
     users: [] as Record<string, unknown>[],
     shareToken: "SECRET-TOKEN",
+    /** Tokens Traccar was asked to revoke, and which ones it refuses to. */
+    revoked: [] as string[],
+    failRevoke: false,
   };
   const fetchFn = (async (input: string, init: RequestInit = {}) => {
     const u = new URL(input);
@@ -36,6 +39,11 @@ function fakeTraccar() {
     calls.push({ method: init.method ?? "GET", path: u.pathname + u.search, cookie, body });
     const json = (s: number, b: unknown) => new Response(JSON.stringify(b), { status: s });
     const who = cookie ?? "";
+    if (u.pathname === "/api/session/token/revoke" && init.method === "POST") {
+      if (!state.sessions[who] || state.failRevoke) return new Response("", { status: state.failRevoke ? 500 : 401 });
+      state.revoked.push(new URLSearchParams(body).get("token") ?? "");
+      return new Response(null, { status: 204 });
+    }
     if (u.pathname === "/api/users") return state.sessions[who]?.administrator ? json(200, state.users) : new Response("", { status: 403 });
     if (u.pathname.startsWith("/api/users/") && init.method === "DELETE") {
       if (!state.sessions[who]?.administrator) return new Response("", { status: 403 });
@@ -170,12 +178,69 @@ test("re-share while active: longer -> 409 already_shared without calling Tracca
   });
 });
 
-test("re-share is allowed once the previous link expired, and objects are independent", async () => {
+const oldShare = (expiresAt: string, over: Record<string, unknown> = {}) => ({
+  id: "old", userId: 2, kind: "device" as const, objectId: 10, objectName: "Truck", uniqueId: "U1", ownerEmail: "owner@x.y", ownerName: "Owner",
+  token: "t", expiresAt, createdAt: iso(NOW.getTime() - 100 * H), ...over,
+});
+
+test("cooldown: re-share within 65 minutes after expiry -> 409 cooldown with availableAt, without calling Traccar", async () => {
+  await withApp({}, async (base, t, store) => {
+    const expired = NOW.getTime() - 5 * 60_000;
+    store.insert(oldShare(iso(expired)));
+    const res = await post(base, "owner", { deviceId: 10, durationHours: 168 });
+    assert.equal(res.status, 409);
+    assert.deepEqual(await res.json(), { error: "cooldown", availableAt: iso(expired + 65 * 60_000) });
+    assert.equal(shareCalls(t).length, 0);
+  });
+});
+
+test("cooldown boundaries: just expired and 1ms before the window end are blocked; exactly 65 minutes later is allowed", async () => {
+  const cases: [number, number][] = [
+    [0, 409], // expired right now (expires_at == now counts as expired)
+    [65 * 60_000 - 1, 409],
+    [65 * 60_000, 201],
+    [65 * 60_000 + 1, 201],
+  ];
+  for (const [ago, expected] of cases) {
+    await withApp({}, async (base, _t, store) => {
+      store.insert(oldShare(iso(NOW.getTime() - ago)));
+      assert.equal((await post(base, "owner", { deviceId: 10, durationHours: 1 })).status, expected, `expired ${ago}ms ago`);
+    });
+  }
+});
+
+test("cooldown uses the latest expiry, ignores revoked rows, and is scoped to owner and object", async () => {
   await withApp({}, async (base, _t, store) => {
-    store.insert({ id: "old", userId: 2, kind: "device", objectId: 10, objectName: "Truck", uniqueId: "U1", ownerEmail: "owner@x.y", ownerName: "Owner", token: "t", expiresAt: iso(NOW.getTime() - 1), createdAt: iso(NOW.getTime() - 5 * H) });
-    assert.equal((await post(base, "owner", { deviceId: 10, durationHours: 168 })).status, 201);
-    // the active device share does not constrain the group
+    store.insert(oldShare(iso(NOW.getTime() - 60 * 60_000), { id: "a" }));
+    store.insert(oldShare(iso(NOW.getTime() - 10 * 60_000), { id: "b" }));
+    const res = await post(base, "owner", { deviceId: 10, durationHours: 1 });
+    assert.deepEqual(await res.json(), { error: "cooldown", availableAt: iso(NOW.getTime() + 55 * 60_000) });
+    // another object of the same owner and the same object of another owner are not affected
+    assert.equal((await post(base, "owner", { groupId: 5, durationHours: 1 })).status, 201);
+    store.insert(oldShare(iso(NOW.getTime() - 60_000), { id: "c", userId: 3, ownerEmail: "other@x.y", objectId: 11, uniqueId: "U2" }));
+    assert.equal((await post(base, "owner", { deviceId: 10, durationHours: 1 })).status, 409);
+    assert.equal((await post(base, "other", { deviceId: 11, durationHours: 1 })).status, 409);
+  });
+  await withApp({}, async (base, _t, store) => {
+    store.insert(oldShare(iso(NOW.getTime() - 60_000), { id: "r" }));
+    store.markRevoked(["r"], NOW.toISOString());
+    assert.equal((await post(base, "owner", { deviceId: 10, durationHours: 1 })).status, 201);
+  });
+});
+
+test("objects are independent: an active device share does not constrain the group", async () => {
+  await withApp({}, async (base) => {
+    assert.equal((await post(base, "owner", { deviceId: 10, durationHours: 24 })).status, 201);
     assert.equal((await post(base, "owner", { groupId: 5, durationHours: 168 })).status, 201);
+  });
+});
+
+test("an active share takes precedence over the cooldown: equal or shorter is still allowed", async () => {
+  await withApp({}, async (base, _t, store) => {
+    await post(base, "owner", { deviceId: 10, durationHours: 24 });
+    store.insert(oldShare(iso(NOW.getTime() - 60_000)));
+    assert.equal((await post(base, "owner", { deviceId: 10, durationHours: 1 })).status, 201);
+    assert.equal((await post(base, "owner", { deviceId: 10, durationHours: 168 })).status, 409);
   });
 });
 
@@ -231,6 +296,8 @@ test("GET /share-api/all is admin-only and includes the owner", async () => {
     assert.equal(res.status, 200);
     const all = (await res.json()) as { ownerEmail: string; ownerName: string }[];
     assert.deepEqual(all.map((a) => a.ownerEmail).sort(), ["other@x.y", "owner@x.y"]);
+    assert.equal(JSON.stringify(all).includes("SECRET-TOKEN"), false);
+    assert.equal(all.some((a) => "url" in a || "token" in a), false);
   });
 });
 
@@ -244,45 +311,110 @@ test("normal users cannot revoke, not even their own: 403 and no Traccar call", 
   });
 });
 
-test("admin revoke deletes the temporary user with the admin's own cookie and closes all the owner's links for that object", async () => {
+test("admin revoke revokes every open token, then deletes the temporary user, all with the admin's cookie", async () => {
   await withApp({}, async (base, t, store) => {
+    t.state.shareToken = "T-A";
     const a = await shareOf(base, "owner", { deviceId: 10, durationHours: 24 });
-    await shareOf(base, "owner", { deviceId: 10, durationHours: 1 });
-    await shareOf(base, "owner", { groupId: 5, durationHours: 1 });
+    t.state.shareToken = "T-B";
+    const b = await shareOf(base, "owner", { deviceId: 10, durationHours: 1 });
+    t.state.shareToken = "T-G";
+    const g = await shareOf(base, "owner", { groupId: 5, durationHours: 1 });
     t.state.users = [
       { id: 50, temporary: true, administrator: false, email: "Owner@x.y:U1" },
       { id: 51, temporary: true, administrator: false, email: "owner@x.y:group:5" },
     ];
     const res = await del(base, "admin", a.id);
-    assert.equal(res.status, 204);
-    const d = t.calls.find((c) => c.method === "DELETE" && c.path.startsWith("/api/users"));
-    assert.equal(d?.path, "/api/users/50");
-    assert.equal(d?.cookie, "admin");
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { deletedUser: true, revokedTokens: 2 });
+    assert.deepEqual(t.state.revoked.sort(), ["T-A", "T-B"]);
+    const calls = t.calls.filter((c) => c.path === "/api/session/token/revoke" || c.method === "DELETE");
+    assert.deepEqual(calls.map((c) => [c.path, c.cookie]), [["/api/session/token/revoke", "admin"], ["/api/session/token/revoke", "admin"], ["/api/users/50", "admin"]]);
     assert.deepEqual(t.state.users.map((u) => u.id), [51]);
     assert.deepEqual((await mine(base, "owner")).map((m) => m.kind), ["group"]);
     assert.notEqual(store.get(a.id)?.revokedAt, null);
+    assert.notEqual(store.get(b.id)?.revokedAt, null);
+    assert.equal(store.get(g.id)?.revokedAt, null);
   });
 });
 
-test("admin revoke when the temporary user is already gone succeeds and closes the rows", async () => {
+test("admin revoke when the temporary user is gone still revokes the tokens and succeeds", async () => {
   await withApp({}, async (base, t) => {
     const { id } = await shareOf(base, "owner", { deviceId: 10, durationHours: 1 });
     t.state.users = [];
-    assert.equal((await del(base, "admin", id)).status, 204);
+    const res = await del(base, "admin", id);
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { deletedUser: false, revokedTokens: 1 });
+    assert.deepEqual(t.state.revoked, ["SECRET-TOKEN"]);
     assert.equal(t.calls.some((c) => c.method === "DELETE" && c.path.startsWith("/api/users")), false);
     assert.equal((await mine(base, "owner")).length, 0);
   });
 });
 
-test("a non-temporary or admin user matching the share email is never deleted (409)", async () => {
+test("admin revoke does not falsely succeed: token revoke fails and user not found -> 502, rows stay active", async () => {
+  await withApp({}, async (base, t, store) => {
+    const { id } = await shareOf(base, "owner", { deviceId: 10, durationHours: 1 });
+    t.state.users = [];
+    t.state.failRevoke = true;
+    const res = await del(base, "admin", id);
+    assert.equal(res.status, 502);
+    assert.equal(((await res.json()) as { error: string }).error, "revoke_failed");
+    assert.equal(store.get(id)?.revokedAt, null);
+    assert.equal((await mine(base, "owner")).length, 1);
+    // once Traccar recovers, retrying works
+    t.state.failRevoke = false;
+    assert.equal((await del(base, "admin", id)).status, 200);
+    assert.equal((await mine(base, "owner")).length, 0);
+  });
+});
+
+test("admin revoke: token revokes fail but the temporary user is deleted -> success, every row closed", async () => {
+  await withApp({}, async (base, t, store) => {
+    const { id } = await shareOf(base, "owner", { deviceId: 10, durationHours: 1 });
+    t.state.users = [{ id: 50, temporary: true, administrator: false, email: "owner@x.y:U1" }];
+    t.state.failRevoke = true;
+    const res = await del(base, "admin", id);
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { deletedUser: true, revokedTokens: 0 });
+    assert.notEqual(store.get(id)?.revokedAt, null);
+  });
+});
+
+test("admin revoke skips already expired tokens (nothing left to revoke)", async () => {
+  await withApp({}, async (base, t, store) => {
+    store.insert(oldShare(iso(NOW.getTime() - 1), { id: "exp" }));
+    const res = await del(base, "admin", "exp");
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { deletedUser: false, revokedTokens: 0 });
+    assert.equal(t.state.revoked.length, 0);
+  });
+});
+
+test("a non-temporary or admin user matching the share email is never deleted (409); tokens are still revoked", async () => {
   await withApp({}, async (base, t, store) => {
     const { id } = await shareOf(base, "owner", { deviceId: 10, durationHours: 1 });
     for (const extra of [{ temporary: false }, { temporary: true, administrator: true }, {}]) {
       t.state.users = [{ id: 70, email: "owner@x.y:U1", ...extra }];
-      assert.equal((await del(base, "admin", id)).status, 409);
+      const res = await del(base, "admin", id);
+      assert.equal(res.status, 409);
+      assert.equal(((await res.json()) as { error: string }).error, "identity_conflict");
     }
     assert.equal(t.calls.some((c) => c.method === "DELETE" && c.path.startsWith("/api/users")), false);
-    assert.equal(store.get(id)?.revokedAt, null);
+    assert.deepEqual(t.state.revoked, ["SECRET-TOKEN"]);
+    assert.notEqual(store.get(id)?.revokedAt, null);
+  });
+});
+
+test("error responses carry distinct codes", async () => {
+  await withApp({}, async (base, t) => {
+    t.state.devices["viewer"] = [{ id: 10, name: "Truck", uniqueId: "U1" }];
+    const code = async (r: Response) => ((await r.json()) as { error: string }).error;
+    assert.equal(await code(await post(base, "viewer", { deviceId: 10, durationHours: 1 })), "temporary_user");
+    const { id } = await shareOf(base, "owner", { deviceId: 10, durationHours: 1 });
+    assert.equal(await code(await del(base, "owner", id)), "admin_only");
+    assert.equal(await code(await fetch(base + "/share-api/all", { headers: { cookie: "owner" } })), "admin_only");
+    assert.equal(await code(await fetch(base + "/share-api/", { method: "POST", headers: { cookie: "owner", ...json, origin: "https://evil.example" }, body: "{}" })), "forbidden_origin");
+    assert.equal(await code(await fetch(base + "/share-api/", { method: "POST", headers: { cookie: "owner" }, body: "{}" })), "content_type");
+    assert.equal(await code(await post(base, "other", { deviceId: 10, durationHours: 1 })), "forbidden");
   });
 });
 
@@ -321,7 +453,9 @@ test("CSRF: POST and DELETE need JSON content-type (415) and a matching Origin (
 test("per-user throttle: the 11th creation in a minute is 429; another user is unaffected", async () => {
   await withApp({}, async (base) => {
     for (let i = 0; i < 10; i++) assert.equal((await post(base, "owner", { deviceId: 10, durationHours: 1 })).status, 201, `#${i}`);
-    assert.equal((await post(base, "owner", { deviceId: 10, durationHours: 1 })).status, 429);
+    const limited = await post(base, "owner", { deviceId: 10, durationHours: 1 });
+    assert.equal(limited.status, 429);
+    assert.equal(((await limited.json()) as { error: string }).error, "throttled");
     assert.equal((await post(base, "other", { deviceId: 11, durationHours: 1 })).status, 201);
   });
 });
@@ -339,4 +473,26 @@ test("tokens and cookies are never logged", async () => {
   assert.ok(lines.length > 0);
   const all = lines.join("\n");
   for (const secret of ["SECRET-TOKEN", "cookie"]) assert.equal(all.includes(secret), false, secret);
+});
+
+test("the per-user cap of active shares answers 429 too_many_active", async () => {
+  const t = fakeTraccar();
+  const store = new ShareStore(":memory:");
+  const config = { ...loadConfig({}), maxActivePerUser: 1 };
+  const server = createApp({
+    config, store, now: () => NOW, log: () => {},
+    traccar: createTraccarClient(t.fetchFn, config.traccarUrl),
+    resolveSession: createSessionResolver(t.fetchFn, config.traccarUrl),
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  try {
+    const b = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    assert.equal((await post(b, "owner", { deviceId: 10, durationHours: 1 })).status, 201);
+    const res = await post(b, "owner", { groupId: 5, durationHours: 1 });
+    assert.equal(res.status, 429);
+    assert.equal(((await res.json()) as { error: string }).error, "too_many_active");
+  } finally {
+    server.close();
+    store.close();
+  }
 });

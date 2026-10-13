@@ -15,7 +15,18 @@ export class HttpError extends Error {
   }
 }
 
+/**
+ * Known limitation: only shares created through this service are recorded. Links made elsewhere (e.g. geo-web
+ * calling Traccar's /api/share/* directly) are unknown to the already_shared/cooldown checks and to the admin
+ * list, even though they reuse the same Traccar temporary user.
+ */
 export const DURATIONS_HOURS = [1, 24, 168] as const;
+
+/**
+ * Traccar's cleanup task deletes expired temporary users hourly, so an expired user can linger up to ~60 minutes
+ * and would be reused (still expired) by a new share. Re-sharing is refused for this long after expiry.
+ */
+export const COOLDOWN_MS = 65 * 60_000;
 
 export interface ShareRequest {
   deviceId?: unknown;
@@ -39,6 +50,12 @@ export interface ShareView {
   url: string;
   expiresAt: string;
   createdAt: string;
+}
+
+/** Admin listing: same as ShareView without the link, so the token never leaves the owner's own listing. */
+export interface AdminShareView extends Omit<ShareView, "url"> {
+  ownerName: string;
+  ownerEmail: string;
 }
 
 const isId = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
@@ -69,9 +86,9 @@ export async function createShare(
   if (typeof hours !== "number" || !(DURATIONS_HOURS as readonly number[]).includes(hours)) {
     throw new HttpError(400, "durationHours must be 1, 24 or 168");
   }
-  if (caller.temporary) throw new HttpError(403, "forbidden");
+  if (caller.temporary) throw new HttpError(403, "temporary_user");
   if (store.listActive(caller.id, now().toISOString()).length >= config.maxActivePerUser) {
-    throw new HttpError(429, "too many active shares");
+    throw new HttpError(429, "too_many_active");
   }
 
   // Authorization uses the caller's own cookie: Traccar only returns what they can see.
@@ -103,12 +120,25 @@ export async function createShare(
   if (activeUntil !== null && expiration.getTime() > Date.parse(activeUntil)) {
     throw new HttpError(409, "already_shared", { activeUntil });
   }
+  if (activeUntil === null) {
+    const nowMs = now().getTime();
+    const lastExpiry = store.maxRecentlyExpired(
+      caller.id,
+      kind,
+      objectId,
+      new Date(nowMs - COOLDOWN_MS).toISOString(),
+      new Date(nowMs).toISOString(),
+    );
+    if (lastExpiry !== null) {
+      throw new HttpError(409, "cooldown", { availableAt: new Date(Date.parse(lastExpiry) + COOLDOWN_MS).toISOString() });
+    }
+  }
 
   let token: string;
   try {
     token = await traccar.share(cookie, kind, objectId, expiration.toISOString());
   } catch (err) {
-    if (err instanceof ForbiddenError) throw new HttpError(403, "sharing is not permitted for this account");
+    if (err instanceof ForbiddenError) throw new HttpError(403, "forbidden");
     throw err;
   }
 

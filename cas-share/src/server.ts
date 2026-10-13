@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { Config } from "./config";
 import type { LogFn } from "./log";
 import { UpstreamError, type SessionResolver } from "./session";
-import { createShare, HttpError, shareUrl, tempUserEmail, type ShareRequest, type ShareView } from "./share";
+import { createShare, HttpError, shareUrl, tempUserEmail, type AdminShareView, type ShareRequest, type ShareView } from "./share";
 import type { Share, ShareStore } from "./store";
 import { ForbiddenError, type TraccarClient } from "./traccar";
 
@@ -79,9 +79,9 @@ export function createApp(deps: AppDeps): Server {
       // CSRF: state-changing calls must be JSON (not sendable by a plain cross-site form) and same-origin
       if (req.method === "POST" || req.method === "DELETE") {
         const origin = firstHeader(req.headers.origin);
-        if (origin !== undefined && origin !== publicOrigin) return send(403, { error: "forbidden origin" });
+        if (origin !== undefined && origin !== publicOrigin) return send(403, { error: "forbidden_origin" });
         if (!/^application\/json\s*(;|$)/i.test(firstHeader(req.headers["content-type"]) ?? "")) {
-          return send(415, { error: "content-type must be application/json" });
+          return send(415, { error: "content_type" });
         }
       }
 
@@ -91,7 +91,7 @@ export function createApp(deps: AppDeps): Server {
       if (req.method === "POST" && path === "/share-api") {
         const body = (await readJson(req)) as ShareRequest | null;
         if (!body || typeof body !== "object") throw new HttpError(400, "invalid body");
-        if (throttled(session.id)) return send(429, { error: "too many requests" });
+        if (throttled(session.id)) return send(429, { error: "throttled" });
         const created = await createShare({ config, store, traccar, log, now }, session, cookie, body);
         log("info", "share_created", { userId: session.id, expiresAt: created.expiresAt });
         return send(201, created);
@@ -103,35 +103,69 @@ export function createApp(deps: AppDeps): Server {
       }
 
       if (req.method === "GET" && path === "/share-api/all") {
-        if (!session.administrator) return send(403, { error: "forbidden" });
-        return send(200, store.listAllActive(now().toISOString()).map((s) => ({ ...view(s), ownerName: s.ownerName, ownerEmail: s.ownerEmail })));
+        if (!session.administrator) return send(403, { error: "admin_only" });
+        // No url/token here: admins manage links, they do not need to be able to open someone else's
+        return send(
+          200,
+          store.listAllActive(now().toISOString()).map((s): AdminShareView => {
+            const { url: _url, ...rest } = view(s);
+            return { ...rest, ownerName: s.ownerName, ownerEmail: s.ownerEmail };
+          }),
+        );
       }
 
       // Normal users cannot revoke: only an administrator can, by deleting the share's temporary Traccar user.
       const del = /^\/share-api\/([A-Za-z0-9_-]{1,64})$/.exec(path);
       if (req.method === "DELETE" && del) {
-        if (!session.administrator) return send(403, { error: "forbidden" });
+        if (!session.administrator) return send(403, { error: "admin_only" });
         const share = store.get(del[1]!);
         if (!share) return send(404, { error: "not found" });
         const email = tempUserEmail(share.ownerEmail, share.kind, share.objectId, share.uniqueId);
+        const nowIso = now().toISOString();
+
+        // 1. Kill every token that can still log in. This works even when the temporary user cannot be found.
+        const open = store.listOpenForObject(share.userId, share.kind, share.objectId, nowIso);
+        const revokedIds: string[] = [];
+        for (const row of open) {
+          let ok = false;
+          try {
+            ok = await traccar.revoke(cookie, row.token);
+          } catch (err) {
+            if (!(err instanceof UpstreamError)) throw err;
+          }
+          if (ok) revokedIds.push(row.id);
+        }
+        store.markRevoked(revokedIds, nowIso);
+        const failedTokens = open.length - revokedIds.length;
+
+        // 2. Delete the temporary user (kills any link this service does not know about too).
+        let deletedUser = false;
+        let userFailed = false;
         try {
           const temp = await traccar.findUserByEmail(cookie, email);
           if (temp) {
             if (temp.temporary !== true || temp.administrator === true) {
               log("error", "revoke_not_temporary", { tempUserId: temp.id });
-              throw new HttpError(409, "a non-temporary user uses the share identity; not deleted");
+              throw new HttpError(409, "identity_conflict", { revokedTokens: revokedIds.length });
             }
             await traccar.deleteUser(cookie, temp, email);
+            deletedUser = true;
           }
         } catch (err) {
-          if (err instanceof ForbiddenError) return send(403, { error: "forbidden" });
-          throw err;
+          if (err instanceof ForbiddenError) return send(403, { error: "admin_only" });
+          if (!(err instanceof UpstreamError)) throw err;
+          userFailed = true;
         }
-        // The temporary user is gone, so every link of that owner for that object is dead
-        store.markRevokedForObject(share.userId, share.kind, share.objectId, now().toISOString());
-        log("info", "share_revoked", { adminId: session.id, shareId: share.id });
-        res.writeHead(204, { "cache-control": "no-store" });
-        return void res.end();
+
+        if (deletedUser) {
+          // The user is gone, so every link of that owner for that object is dead
+          store.markRevokedForObject(share.userId, share.kind, share.objectId, nowIso);
+        } else if (failedTokens > 0 || (userFailed && revokedIds.length === 0)) {
+          log("warn", "revoke_incomplete", { adminId: session.id, shareId: share.id, failedTokens, userFailed });
+          return send(502, { error: "revoke_failed", revokedTokens: revokedIds.length });
+        }
+        log("info", "share_revoked", { adminId: session.id, shareId: share.id, deletedUser, revokedTokens: revokedIds.length });
+        return send(200, { deletedUser, revokedTokens: revokedIds.length });
       }
 
       send(404, { error: "not found" });

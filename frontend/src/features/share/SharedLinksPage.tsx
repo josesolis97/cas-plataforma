@@ -87,7 +87,7 @@ function CopyButton({ url }: { url: string }) {
   )
 }
 
-function Row({ link, owner, action }: { link: SharedLink; owner?: string; action: React.ReactNode }) {
+function Row({ link, owner, action }: { link: Omit<SharedLink, 'url'>; owner?: string; action: React.ReactNode }) {
   return (
     <li className="glass flex items-center gap-3 rounded-2xl p-3 sm:p-4">
       <Link2 className="size-4 shrink-0 text-brand" />
@@ -143,13 +143,10 @@ function AllLinks() {
             link={s}
             owner={`${s.ownerName || s.ownerEmail} (${s.ownerEmail})`}
             action={
-              <>
-                <CopyButton url={s.url} />
-                <Button variant="outline" size="sm" onClick={() => setConfirming(s)}>
-                  <Trash2 />
-                  Revocar
-                </Button>
-              </>
+              <Button variant="outline" size="sm" onClick={() => setConfirming(s)}>
+                <Trash2 />
+                Revocar
+              </Button>
             }
           />
         ))}

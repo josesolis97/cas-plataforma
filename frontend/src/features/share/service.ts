@@ -21,8 +21,8 @@ export interface SharedLink {
   createdAt: string
 }
 
-/** Share of any user, as seen by administrators */
-export interface AdminSharedLink extends SharedLink {
+/** Share of any user, as seen by administrators (without the link itself: admins only manage them) */
+export interface AdminSharedLink extends Omit<SharedLink, 'url'> {
   ownerName: string
   ownerEmail: string
 }
@@ -33,6 +33,15 @@ export class AlreadySharedError extends ApiError {
   constructor(activeUntil: string) {
     super(409, 'server', 'Ya está compartida')
     this.activeUntil = activeUntil
+  }
+}
+
+/** 409 from the service: the previous link expired moments ago and Traccar may still hold its expired user */
+export class CooldownError extends ApiError {
+  readonly availableAt: string
+  constructor(availableAt: string) {
+    super(409, 'server', 'El link anterior venció hace poco')
+    this.availableAt = availableAt
   }
 }
 
@@ -55,18 +64,35 @@ async function call(path: string, init: RequestInit = {}): Promise<Response> {
     throw new ApiError(0, 'network', 'No se pudo conectar con el servicio de links compartidos')
   }
   if (res.status === 401) throw new ApiError(401, 'unauthorized', 'Sesión no válida')
-  if (res.status === 403) throw new ApiError(403, 'server', 'Tu usuario no puede compartir este elemento')
+  // The service answers JSON with an `error` code; nginx (rate limit) and proxies may answer with something else
+  const errorBody = async (): Promise<{ error?: string; activeUntil?: string; availableAt?: string }> =>
+    res.status === 403 || res.status === 409 || res.status === 429 ? await res.clone().json().catch(() => ({})) : {}
+  if (res.status === 403) {
+    const { error } = await errorBody()
+    if (error === 'temporary_user') throw new ApiError(403, 'server', 'Las cuentas de links compartidos no pueden compartir')
+    if (error === 'forbidden_origin') throw new ApiError(403, 'server', 'La solicitud fue rechazada. Recargá la página e intentá de nuevo')
+    if (error === 'admin_only') throw new ApiError(403, 'server', 'Solo un administrador puede hacer esto')
+    throw new ApiError(403, 'server', 'Tu usuario no puede compartir este elemento')
+  }
   if (res.status === 409) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string; activeUntil?: string }
+    const body = await errorBody()
     if (body.error === 'already_shared' && body.activeUntil) throw new AlreadySharedError(body.activeUntil)
-    throw new ApiError(409, 'server', 'Hay un usuario con la misma identidad en Traccar: no se eliminó nada')
+    if (body.error === 'cooldown' && body.availableAt) throw new CooldownError(body.availableAt)
+    if (body.error === 'identity_conflict') {
+      throw new ApiError(409, 'server', 'Hay un usuario con la misma identidad en Traccar: no se eliminó nada')
+    }
+    throw new ApiError(409, 'server', 'No se pudo completar la operación, probá de nuevo')
   }
   if (res.status === 404 && init.method !== 'DELETE') {
     throw new ApiError(404, 'unavailable', 'El servicio de links compartidos no responde')
   }
-  if (res.status === 429) throw new ApiError(429, 'server', 'Hay demasiados links activos: revocá alguno antes de crear otro')
+  if (res.status === 429) {
+    const { error } = await errorBody()
+    if (error === 'too_many_active') throw new ApiError(429, 'server', 'Hay demasiados links activos: revocá alguno antes de crear otro')
+    throw new ApiError(429, 'server', 'Demasiados intentos, probá en un minuto')
+  }
   if (res.status === 502 || res.status === 503 || res.status === 504) {
-    throw new ApiError(res.status, 'unavailable', 'No se pudo generar el link ahora, probá de nuevo en unos minutos')
+    throw new ApiError(res.status, 'unavailable', 'No se pudo completar la operación ahora, probá de nuevo en unos minutos')
   }
   if (!res.ok && res.status !== 404) throw new ApiError(res.status, 'server', `Error del servidor (${res.status})`)
   return res
