@@ -81,6 +81,19 @@ function parseDate(v: string | null): string | undefined | null {
 export function createApp(deps: AppDeps): Server {
   const { config, store, resolveSession, log } = deps;
   const now = deps.now ?? (() => new Date());
+  const publicOrigin = new URL(config.publicUrl).origin;
+  /** Visits per user inside the window (in-process; the service runs as a single instance). */
+  const recentVisits = new Map<number, number[]>();
+  const throttled = (userId: number): boolean => {
+    const t = now().getTime();
+    const recent = (recentVisits.get(userId) ?? []).filter((x) => t - x < config.throttleWindowMs);
+    if (recent.length >= config.throttleMax) {
+      recentVisits.set(userId, recent);
+      return true;
+    }
+    recentVisits.set(userId, [...recent, t]);
+    return false;
+  };
 
   return createServer(async (req, res) => {
     const send = (status: number, body: unknown) => {
@@ -95,8 +108,21 @@ export function createApp(deps: AppDeps): Server {
       if (req.method === "GET" && path === "/audit/health") return send(200, { status: "ok" });
 
       if (req.method === "POST" && path === "/audit/visit") {
+        // CSRF: JSON-only (not sendable by a plain cross-site form) and same-origin
+        const origin = firstHeader(req.headers.origin);
+        if (origin !== undefined && origin !== publicOrigin) return send(403, { error: "forbidden origin" });
+        if (!/^application\/json\s*(;|$)/i.test(firstHeader(req.headers["content-type"]) ?? "")) {
+          return send(415, { error: "content-type must be application/json" });
+        }
+
         const session = await resolveSession(cookie);
         if (!session) return send(401, { error: "unauthorized" });
+        // Share viewers are not staff: nothing to audit
+        if (session.temporary) {
+          res.writeHead(204, { "cache-control": "no-store" });
+          return void res.end();
+        }
+        if (throttled(session.id)) return send(429, { error: "too many requests" });
 
         const body = (await readJson(req)) as Record<string, unknown> | null;
         if (!body || typeof body !== "object") throw new HttpError(400, "invalid body");
@@ -148,7 +174,7 @@ export function createApp(deps: AppDeps): Server {
         log("warn", "traccar_unavailable", { error: err.message });
         return send(502, { error: "auth backend unavailable" });
       }
-      log("error", "unhandled", { error: String(err) });
+      log("error", "unhandled", { error: err instanceof Error ? err.name : "unknown" });
       send(500, { error: "internal error" });
     }
   });

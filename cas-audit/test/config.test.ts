@@ -13,3 +13,8 @@ test("overrides and invalid retention fall back", () => {
   assert.equal(loadConfig({ AUDIT_RETENTION_DAYS: "-5" }).retentionDays, 90);
   assert.equal(loadConfig({ AUDIT_RETENTION_DAYS: "abc" }).retentionDays, 90);
 });
+
+test("PUBLIC_URL defaults to the production origin and loses trailing slashes", () => {
+  assert.equal(loadConfig({}).publicUrl, "https://gps.castecnologia.com.ar");
+  assert.equal(loadConfig({ PUBLIC_URL: "https://x.test/" }).publicUrl, "https://x.test");
+});

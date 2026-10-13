@@ -15,7 +15,7 @@ function purge(): void {
     const removed = store.purgeBefore(retentionCutoff(new Date(), config.retentionDays));
     log("info", "purged", { removed, retentionDays: config.retentionDays });
   } catch (err) {
-    log("error", "purge_failed", { error: String(err) });
+    log("error", "purge_failed", { error: err instanceof Error ? err.name : "unknown" });
   }
 }
 purge();

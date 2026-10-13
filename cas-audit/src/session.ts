@@ -3,6 +3,8 @@ export interface TraccarSession {
   email: string;
   name: string;
   administrator: boolean;
+  /** Link-viewer accounts created by Traccar's share feature. */
+  temporary: boolean;
 }
 
 /** Thrown when Traccar cannot be reached or answers with something unexpected (not a 401/404). */
@@ -20,8 +22,8 @@ export function createSessionResolver(fetchFn: typeof fetch, traccarUrl: string)
         headers: { cookie, accept: "application/json" },
         signal: AbortSignal.timeout(5000),
       });
-    } catch (err) {
-      throw new UpstreamError(`traccar unreachable: ${String(err)}`);
+    } catch {
+      throw new UpstreamError("traccar unreachable");
     }
     // Traccar answers 404 (or 401) when there is no session
     if (res.status === 401 || res.status === 404) return null;
@@ -33,6 +35,7 @@ export function createSessionResolver(fetchFn: typeof fetch, traccarUrl: string)
       email: String(u.email ?? ""),
       name: String(u.name ?? ""),
       administrator: u.administrator === true,
+      temporary: u.temporary === true,
     };
   };
 }
