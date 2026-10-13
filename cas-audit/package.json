@@ -1,0 +1,18 @@
+{
+  "name": "cas-audit",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Visit audit for the CAS platform: records who opens the app, from which device, and serves it to admins",
+  "type": "commonjs",
+  "main": "dist/main.js",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "tsc -p tsconfig.json && node --test .test-build/test/*.test.js",
+    "start": "node dist/main.js"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.7.0"
+  }
+}
