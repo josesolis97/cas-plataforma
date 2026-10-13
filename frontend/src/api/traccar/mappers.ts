@@ -1,4 +1,5 @@
 import type {
+  AuditAction,
   ConnectionStatus,
   Geofence,
   GeofenceInput,
@@ -24,6 +25,7 @@ export interface TraccarUser {
   email: string
   administrator: boolean
   readonly: boolean
+  temporary?: boolean
   phone?: string | null
   attributes?: Record<string, unknown>
 }
@@ -78,6 +80,28 @@ const nonZero = (v: number | null | undefined) => (v ? v : null)
 const numeric = (v: unknown): number | null =>
   num(v) ?? (typeof v === 'string' && v.trim() !== '' ? num(Number(v.replace(',', '.'))) : null)
 
+export interface TraccarAction {
+  id: number
+  actionTime: string
+  address?: string | null
+  userId: number
+  userEmail?: string | null
+  actionType: string
+  objectType?: string | null
+  objectId?: number | null
+}
+
+export const toAuditAction = (a: TraccarAction): AuditAction => ({
+  id: a.id,
+  time: a.actionTime,
+  ip: a.address || null,
+  userId: a.userId,
+  userEmail: a.userEmail ?? '',
+  actionType: a.actionType,
+  objectType: a.objectType || null,
+  objectId: a.objectId ?? null,
+})
+
 export const toUser = (u: TraccarUser): User => ({
   id: u.id,
   name: u.name,
@@ -85,6 +109,7 @@ export const toUser = (u: TraccarUser): User => ({
   admin: u.administrator,
   readonly: u.readonly,
   phone: u.phone || null,
+  temporary: u.temporary === true,
 })
 
 export const toUnit = (d: TraccarDevice): Unit => ({

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { api, isUnreachable, type User } from '@/api'
+import { trackVisit } from '@/features/audit/track'
 import { disablePush } from '@/features/notifications/push'
 import { useLive } from '@/stores/live'
 
@@ -24,7 +25,10 @@ export function useLogin() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (v: { user: string; password: string; code?: string }) => api.login(v.user, v.password, v.code),
-    onSuccess: (user) => qc.setQueryData(['session'], user),
+    onSuccess: (user) => {
+      qc.setQueryData(['session'], user)
+      void trackVisit('login')
+    },
   })
 }
 

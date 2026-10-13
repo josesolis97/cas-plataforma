@@ -9,6 +9,22 @@ export interface User {
   readonly: boolean
   /** Celular para los avisos por WhatsApp, en formato internacional (+549…) */
   phone: string | null
+  /** Cuenta temporal que Traccar crea para quien abre un link compartido */
+  temporary: boolean
+}
+
+/** Acción registrada por Traccar en su auditoría (solo administradores) */
+export interface AuditAction {
+  id: number
+  time: string
+  /** IP de origen que registró Traccar */
+  ip: string | null
+  userId: number
+  userEmail: string
+  /** login, logout, report, edit, link, unlink, create, remove, command, denied… */
+  actionType: string
+  objectType: string | null
+  objectId: number | null
 }
 
 export interface ServerInfo {
@@ -246,6 +262,8 @@ export interface PlatformApi {
   /** Devuelve null si no hay sesión activa */
   getSession(): Promise<User | null>
   login(user: string, password: string, code?: string): Promise<User>
+  /** Abre una sesión de solo lectura con el token de un link compartido (reemplaza la sesión actual del navegador) */
+  loginWithToken(token: string): Promise<User>
   logout(): Promise<void>
   getUnits(): Promise<Unit[]>
   /** Cambia atributos de la unidad sin tocar los demás; null borra el atributo */
@@ -280,6 +298,8 @@ export interface PlatformApi {
   getEvents(unitId: number, from: Date, to: Date): Promise<UnitEvent[]>
   /** Eventos de varias unidades en el período, de los tipos pedidos, del más viejo al más nuevo */
   getFleetEvents(unitIds: number[], from: Date, to: Date, types: string[]): Promise<UnitEvent[]>
+  /** Auditoría de acciones del servidor; solo administradores */
+  getAuditActions(from: Date, to: Date): Promise<AuditAction[]>
   /** Resumen por día (solo los días con actividad), del más viejo al más nuevo */
   getDailySummary(unitId: number, from: Date, to: Date): Promise<DailySummary[]>
   geocode(lat: number, lng: number): Promise<string | null>

@@ -1,4 +1,4 @@
-import { ClipboardList, History, LogOut, Radio, WifiOff } from 'lucide-react'
+import { ClipboardList, History, Link2, LogOut, Radio, ShieldCheck, WifiOff } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet } from 'react-router'
 import { isUnreachable } from '@/api'
@@ -6,6 +6,7 @@ import { LogoMark } from '@/components/Logo'
 import { ServerDown } from '@/components/ServerDown'
 import { FullScreenSpinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
+import { trackVisit } from '@/features/audit/track'
 import { RETRY_UNREACHABLE_MS, useLogout, useSession } from '@/features/auth/hooks'
 import { useLiveConnection, useNow } from '@/features/live/useLiveConnection'
 import { NotificationsMenu } from '@/features/notifications/NotificationsMenu'
@@ -30,6 +31,12 @@ export function AppShell() {
   usePushRefresh()
   useAlertSound()
 
+  // Sesión que ya estaba iniciada al abrir la app (el ingreso con contraseña lo registra useLogin)
+  const userId = user?.id
+  useEffect(() => {
+    if (userId !== undefined) void trackVisit('open')
+  }, [userId])
+
   return (
     <div className="flex h-full flex-col bg-bg">
       <header className="relative z-30 flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface-solid/95 px-3 backdrop-blur sm:gap-5 sm:px-4">
@@ -47,6 +54,8 @@ export function AppShell() {
           <NavItem to="/" icon={<Radio />} label="En vivo" />
           <NavItem to="/history" icon={<History />} label="Historial" />
           <NavItem to="/reports" icon={<ClipboardList />} label="Reportes" />
+          <NavItem to="/shared" icon={<Link2 />} label="Compartidos" />
+          {user?.admin && <NavItem to="/audit" icon={<ShieldCheck />} label="Auditoría" />}
         </nav>
 
         <div className="ml-auto flex items-center gap-2 sm:gap-4">

@@ -1,12 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { ApiError } from '@/api'
+import { AuditPage } from '@/features/audit/AuditPage'
+import { RequireAdmin } from '@/features/audit/RequireAdmin'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { RequireAuth } from '@/features/auth/RequireAuth'
 import { HistoryPage } from '@/features/history/HistoryPage'
 import { LivePage } from '@/features/live/LivePage'
 import { GeofenceReportPage } from '@/features/reports/GeofenceReportPage'
 import { InputsReportPage } from '@/features/reports/InputsReportPage'
+import { SharedLinksPage } from '@/features/share/SharedLinksPage'
+import { SharePage } from '@/features/share/SharePage'
 import { AppShell } from '@/features/shell/AppShell'
 
 const queryClient = new QueryClient({
@@ -25,6 +29,8 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          {/* Pública: la abre quien recibe un link compartido, sin cuenta propia */}
+          <Route path="/share" element={<SharePage />} />
           <Route
             element={
               <RequireAuth>
@@ -37,6 +43,15 @@ export default function App() {
             <Route path="history" element={<HistoryPage />} />
             <Route path="reports" element={<GeofenceReportPage />} />
             <Route path="reports/inputs" element={<InputsReportPage />} />
+            <Route path="shared" element={<SharedLinksPage />} />
+            <Route
+              path="audit"
+              element={
+                <RequireAdmin>
+                  <AuditPage />
+                </RequireAdmin>
+              }
+            />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

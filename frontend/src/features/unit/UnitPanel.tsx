@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Activity, Crosshair, ExternalLink, History, KeyRound, MapPin, Pencil, X } from 'lucide-react'
+import { Activity, Crosshair, ExternalLink, History, KeyRound, MapPin, Pencil, Share2, X } from 'lucide-react'
 import { createElement, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { api, type DailySummary, type Position, type Unit, type UnitSummary } from '@/api'
@@ -22,6 +22,7 @@ import type { UnitState } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { useSession } from '@/features/auth/hooks'
 import { CameraSection } from '@/features/media/CameraSection'
+import { ShareDialog } from '@/features/share/ShareDialog'
 import {
   courseLabel,
   extraReading,
@@ -52,6 +53,7 @@ interface Props {
 
 export function UnitPanel({ unit, position, state, follow, onToggleFollow, onClose }: Props) {
   const category = toCategory(unit.category)
+  const [sharing, setSharing] = useState(false)
 
   return (
     <aside className="glass flex max-h-full animate-fade-in flex-col overflow-hidden rounded-2xl">
@@ -66,10 +68,14 @@ export function UnitPanel({ unit, position, state, follow, onToggleFollow, onClo
             </span>
           </div>
         </div>
+        <Button variant="ghost" size="icon-sm" onClick={() => setSharing(true)} title="Compartir ubicación">
+          <Share2 />
+        </Button>
         <Button variant="ghost" size="icon-sm" onClick={onClose} title="Cerrar">
           <X />
         </Button>
       </header>
+      {sharing && <ShareDialog initialTarget={String(unit.id)} onClose={() => setSharing(false)} />}
 
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
         {position ? (

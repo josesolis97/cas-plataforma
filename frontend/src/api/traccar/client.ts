@@ -2,6 +2,7 @@ import { ApiError, type AlertRule, type LiveHandlers, type PlatformApi, type Ser
 import { reverseGeocode } from './nominatim'
 import {
   fromGeofenceInput,
+  toAuditAction,
   toEvent,
   toGeofence,
   toGroup,
@@ -10,6 +11,7 @@ import {
   toSummary,
   toUnit,
   toUser,
+  type TraccarAction,
   type TraccarDevice,
   type TraccarEvent,
   type TraccarGeofence,
@@ -223,6 +225,10 @@ export const traccarApi: PlatformApi = {
     )
   },
 
+  async loginWithToken(token) {
+    return toUser(await request<TraccarUser>(`/api/session?token=${encodeURIComponent(token)}`))
+  },
+
   async logout() {
     await request('/api/session', { method: 'DELETE' })
   },
@@ -374,6 +380,12 @@ export const traccarApi: PlatformApi = {
       .flat()
       .map(toEvent)
       .sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
+  },
+
+  async getAuditActions(from, to) {
+    const q = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() })
+    const actions = (await request<TraccarAction[]>(`/api/audit?${q}`)).map(toAuditAction)
+    return actions.sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
   },
 
   async getRoute(unitId, from, to) {

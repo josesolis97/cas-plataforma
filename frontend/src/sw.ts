@@ -11,7 +11,7 @@ self.skipWaiting()
 clientsClaim()
 cleanupOutdatedCaches()
 precacheAndRoute(self.__WB_MANIFEST)
-registerRoute(new NavigationRoute(createHandlerBoundToURL('index.html'), { denylist: [/^\/api/, /^\/swagger/] }))
+registerRoute(new NavigationRoute(createHandlerBoundToURL('index.html'), { denylist: [/^\/api/, /^\/audit/, /^\/share-api/, /^\/swagger/] }))
 
 // --- Notificaciones push ---
 // Las manda Traccar por Firebase (notificador "firebase") a los tokens guardados en el usuario.
