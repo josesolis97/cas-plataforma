@@ -11,10 +11,12 @@ function valid(candidate: string): string | null {
 }
 
 /**
- * Real client IP. CF-Connecting-IP is set by Cloudflare itself (clients cannot spoof it through the
- * proxy), so it wins; then the FIRST X-Forwarded-For entry; finally the socket address.
+ * Client IP as asserted by our own nginx front (frontend/nginx.conf), which REPLACES X-Forwarded-For with the
+ * single trusted address (the real client behind Cloudflare, or the connecting peer otherwise). So only the first
+ * entry is read; CF-Connecting-IP is deliberately ignored because it is forgeable on direct requests. Falls back
+ * to the socket address.
  */
 export function clientIp(headers: Headers, socketAddress: string | undefined): string | null {
   const firstXff = first(headers["x-forwarded-for"]).split(",")[0]?.trim() ?? "";
-  return valid(first(headers["cf-connecting-ip"])) ?? valid(firstXff) ?? valid(socketAddress ?? "");
+  return valid(firstXff) ?? valid(socketAddress ?? "");
 }
