@@ -1,0 +1,18 @@
+{
+  "name": "cas-share",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Device/group link sharing for the CAS platform: wraps Traccar's share endpoints with ownership checks, expiry repair and revocation",
+  "type": "commonjs",
+  "main": "dist/main.js",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "tsc -p tsconfig.json && node --test .test-build/test/*.test.js",
+    "start": "node dist/main.js"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.7.0"
+  }
+}
