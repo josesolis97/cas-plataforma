@@ -3,6 +3,8 @@
 #   Browser ──HTTPS──▶ Nginx Proxy Manager (gps.castecnologia.com.ar) ──▶ cas-web:80
 #                                                                          ├─ /api/* ──▶ traccar-app:8082
 #                                                                          ├─ /nominatim/reverse ──▶ traccar-nominatim:8080
+#                                                                          ├─ /audit/* ──▶ cas-audit:3000
+#                                                                          ├─ /share-api/* ──▶ cas-share:3000
 #                                                                          └─ rest   ──▶ static frontend
 #
 # Production Traccar is not modified: its position/event forwarding is already used by
@@ -47,6 +49,46 @@ services:
       TZ: America/Argentina/Buenos_Aires
     networks:
       - npm_default
+
+  audit:
+    build: ./cas-audit
+    image: cas-plataforma-audit
+    container_name: cas-audit
+    restart: unless-stopped
+    environment:
+      TZ: America/Argentina/Buenos_Aires
+      TRACCAR_URL: http://traccar-app:8082
+      AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-90}
+    volumes:
+      - cas-audit-data:/data
+    networks:
+      - npm_default
+
+  share:
+    build: ./cas-share
+    image: cas-plataforma-share
+    container_name: cas-share
+    restart: unless-stopped
+    environment:
+      TZ: America/Argentina/Buenos_Aires
+      TRACCAR_URL: http://traccar-app:8082
+      PUBLIC_URL: ${SHARE_PUBLIC_URL:-https://gps.castecnologia.com.ar}
+    volumes:
+      - cas-share-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    pids_limit: 100
+    networks:
+      - npm_default
+
+volumes:
+  cas-audit-data:
+  cas-share-data:
 
 networks:
   npm_default:
