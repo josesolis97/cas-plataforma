@@ -26,7 +26,6 @@ export interface TraccarUser {
   administrator: boolean
   readonly: boolean
   temporary?: boolean
-  phone?: string | null
   attributes?: Record<string, unknown>
 }
 
@@ -108,7 +107,6 @@ export const toUser = (u: TraccarUser): User => ({
   email: u.email,
   admin: u.administrator,
   readonly: u.readonly,
-  phone: u.phone || null,
   temporary: u.temporary === true,
 })
 

@@ -71,14 +71,10 @@ const MANAGED_BY = 'plataforma-gps'
 /** Canales de las alertas: aviso en la app (WebSocket) y push por Firebase */
 const ALERT_CHANNELS = 'web,firebase'
 /**
- * Los avisos por WhatsApp salen por el canal SMS de Traccar, que llama por HTTP al servicio
- * puente (cas-notify) y este los manda por la API de WhatsApp. Van en una notificación aparte,
- * marcada con channel=whatsapp, para prenderlos y apagarlos sin tocar el aviso en la app.
+ * Notificaciones SMS que dejó la antigua función de avisos externos (attributes.channel = 'whatsapp'):
+ * no son alertas de la app ni de push, así que no se muestran ni se tocan.
  */
-const WHATSAPP_NOTIFICATOR = 'sms'
-const WHATSAPP = 'whatsapp'
-
-const isWhatsApp = (n: TraccarNotification) => n.attributes?.channel === WHATSAPP
+const isLegacyChannel = (n: TraccarNotification) => n.attributes?.channel === 'whatsapp'
 
 const listOf = (v: unknown) =>
   typeof v === 'string' && v ? v.split(',').map((s) => s.trim()).filter(Boolean) : []
@@ -97,16 +93,12 @@ function coversRule(n: TraccarNotification, rule: AlertRule) {
 const isManaged = (n: TraccarNotification, rule: AlertRule) =>
   n.type === rule.type &&
   n.attributes?.managedBy === MANAGED_BY &&
-  !isWhatsApp(n) &&
+  !isLegacyChannel(n) &&
   (n.attributes.alertKey === rule.key || (n.attributes.alertKey === undefined && !rule.alarms))
 
-/** El aviso por WhatsApp de esta alerta, creado desde esta plataforma */
-const isWhatsAppOf = (n: TraccarNotification, rule: AlertRule) =>
-  n.type === rule.type && n.attributes?.managedBy === MANAGED_BY && isWhatsApp(n) && n.attributes.alertKey === rule.key
-
 /** Atributos de una notificación creada desde esta plataforma */
-function managedAttributes(rule: AlertRule, extra?: Record<string, unknown>) {
-  const attributes: Record<string, unknown> = { managedBy: MANAGED_BY, alertKey: rule.key, ...extra }
+function managedAttributes(rule: AlertRule) {
+  const attributes: Record<string, unknown> = { managedBy: MANAGED_BY, alertKey: rule.key }
   if (rule.alarms) attributes.alarms = rule.alarms.join(',')
   return attributes
 }
@@ -301,7 +293,6 @@ export const traccarApi: PlatformApi = {
         enabled: matching.length > 0,
         managed: matching.length > 0 && matching.every((n) => isManaged(n, rule)),
         push: matching.some((n) => channelsOf(n).includes('firebase')),
-        whatsapp: all.some((n) => isWhatsAppOf(n, rule)),
       }
     })
   },
@@ -324,7 +315,7 @@ export const traccarApi: PlatformApi = {
   async upgradeAlertsToPush() {
     const all = await request<TraccarNotification[]>('/api/notifications')
     const old = all.filter(
-      (n) => n.attributes?.managedBy === MANAGED_BY && !isWhatsApp(n) && !channelsOf(n).includes('firebase'),
+      (n) => n.attributes?.managedBy === MANAGED_BY && !isLegacyChannel(n) && !channelsOf(n).includes('firebase'),
     )
     await Promise.all(
       old.map((n) => request(`/api/notifications/${n.id}`, sendJson('PUT', { ...n, notificators: ALERT_CHANNELS }))),
@@ -341,30 +332,6 @@ export const traccarApi: PlatformApi = {
 
   async sendTestPush() {
     await request('/api/notifications/test/firebase', { method: 'POST' })
-  },
-
-  async setWhatsAppAlert(rule, enabled) {
-    const all = await request<TraccarNotification[]>('/api/notifications')
-    const mine = all.filter((n) => isWhatsAppOf(n, rule))
-    if (enabled) {
-      if (mine.length) return
-      const attributes = managedAttributes(rule, { channel: WHATSAPP })
-      await request(
-        '/api/notifications',
-        sendJson('POST', { type: rule.type, always: true, notificators: WHATSAPP_NOTIFICATOR, attributes }),
-      )
-      return
-    }
-    await Promise.all(mine.map((n) => request(`/api/notifications/${n.id}`, { method: 'DELETE' })))
-  },
-
-  async updatePhone(phone) {
-    const user = await request<TraccarUser>('/api/session')
-    return toUser(await request<TraccarUser>(`/api/users/${user.id}`, sendJson('PUT', { ...user, phone })))
-  },
-
-  async sendTestWhatsApp() {
-    await request(`/api/notifications/test/${WHATSAPP_NOTIFICATOR}`, { method: 'POST' })
   },
 
   async getFleetEvents(unitIds, from, to, types) {

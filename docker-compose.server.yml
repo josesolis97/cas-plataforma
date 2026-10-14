@@ -22,7 +22,6 @@ services:
         VITE_THIRD_PARTY_TILES: ${VITE_THIRD_PARTY_TILES:-true}
         VITE_GOOGLE_MAPS_KEY: ${VITE_GOOGLE_MAPS_KEY:-}
         VITE_MAPTILER_KEY: ${VITE_MAPTILER_KEY:-}
-        VITE_WHATSAPP: ${VITE_WHATSAPP:-}
     image: cas-plataforma-web
     container_name: cas-web
     restart: unless-stopped
@@ -37,18 +36,6 @@ services:
       - npm_default
       # Reaches traccar-nominatim for /nominatim/reverse (see frontend/nginx.conf)
       - traccar-net
-
-  notify:
-    build: ./cas-notify
-    image: cas-plataforma-notify
-    container_name: cas-notify
-    restart: unless-stopped
-    profiles: ["notify"]
-    env_file: ./cas-notify/.env
-    environment:
-      TZ: America/Argentina/Buenos_Aires
-    networks:
-      - npm_default
 
   audit:
     build: ./cas-audit

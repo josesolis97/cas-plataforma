@@ -7,8 +7,6 @@ export interface User {
   email: string
   admin: boolean
   readonly: boolean
-  /** Celular para los avisos por WhatsApp, en formato internacional (+549…) */
-  phone: string | null
   /** Cuenta temporal que Traccar crea para quien abre un link compartido */
   temporary: boolean
 }
@@ -240,8 +238,6 @@ export interface WebAlert {
   managed: boolean
   /** También se manda como push a los dispositivos activados */
   push: boolean
-  /** También se manda por WhatsApp al celular del usuario (aviso creado desde esta plataforma) */
-  whatsapp: boolean
 }
 
 export interface LiveUpdate {
@@ -288,12 +284,6 @@ export interface PlatformApi {
   removePushToken(token: string): Promise<void>
   /** Traccar manda un push de prueba a los dispositivos activados del usuario */
   sendTestPush(): Promise<void>
-  /** Crea (o borra) el aviso por WhatsApp de la alerta, aparte del aviso en la app */
-  setWhatsAppAlert(rule: AlertRule, enabled: boolean): Promise<void>
-  /** Guarda el celular del usuario actual (null lo borra) y devuelve el usuario actualizado */
-  updatePhone(phone: string | null): Promise<User>
-  /** Manda un WhatsApp de prueba al celular del usuario */
-  sendTestWhatsApp(): Promise<void>
   getRoute(unitId: number, from: Date, to: Date): Promise<Position[]>
   getEvents(unitId: number, from: Date, to: Date): Promise<UnitEvent[]>
   /** Eventos de varias unidades en el período, de los tipos pedidos, del más viejo al más nuevo */

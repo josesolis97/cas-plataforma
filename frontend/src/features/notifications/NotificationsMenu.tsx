@@ -1,10 +1,7 @@
-import { Bell, BellOff, BellRing, MessageCircle, Smartphone } from 'lucide-react'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Bell, BellOff, BellRing, Smartphone } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { Spinner } from '@/components/Spinner'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import { WHATSAPP_ENABLED } from '@/config'
 import { useSession } from '@/features/auth/hooks'
 import { cn } from '@/lib/utils'
 import {
@@ -13,13 +10,9 @@ import {
   useAlerts,
   usePush,
   useSetAlertGroup,
-  useSetPhone,
-  useSetWhatsAppGroup,
-  useTestWhatsApp,
   type AlertGroup,
 } from './hooks'
 import { playAlertSound, useSoundPref } from './alertSound'
-import { normalizePhone } from './phone'
 
 /** Botón de la barra: push en este dispositivo y qué alertas recibir */
 export function NotificationsMenu() {
@@ -59,7 +52,6 @@ export function NotificationsMenu() {
       {open && (
         <div className="glass fixed inset-x-3 top-16 z-40 max-h-[calc(100dvh-5rem)] animate-fade-in overflow-y-auto rounded-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-11 sm:w-96">
           <DevicePush push={push} />
-          <WhatsAppPhone />
           <AlertList />
         </div>
       )}
@@ -151,116 +143,6 @@ function SoundToggle() {
   )
 }
 
-/** Celular del usuario: a dónde llegan los avisos por WhatsApp */
-function WhatsAppPhone() {
-  const user = useSession().data
-  const setPhone = useSetPhone()
-  const test = useTestWhatsApp()
-  const [editing, setEditing] = useState(false)
-  const [value, setValue] = useState('')
-  const [invalid, setInvalid] = useState(false)
-  if (!user) return null
-  const readonly = user.readonly
-
-  const startEdit = () => {
-    setValue(user.phone ?? '')
-    setInvalid(false)
-    setPhone.reset()
-    setEditing(true)
-  }
-
-  const save = (e: FormEvent) => {
-    e.preventDefault()
-    const phone = value.trim() ? normalizePhone(value) : null
-    if (value.trim() && !phone) return setInvalid(true)
-    setPhone.mutate(phone, { onSuccess: () => setEditing(false) })
-  }
-
-  const status = readonly
-    ? 'Tu usuario es de solo lectura: el celular lo carga un administrador.'
-    : !WHATSAPP_ENABLED
-      ? 'Cargá tu celular: los avisos por WhatsApp se habilitan próximamente.'
-      : user.phone
-        ? 'Elegí abajo qué alertas te llegan por WhatsApp.'
-        : 'Cargá tu celular para recibir alertas por WhatsApp.'
-
-  return (
-    <div className="flex items-start gap-3 border-b border-line p-3">
-      <span
-        className={cn(
-          'flex size-9 shrink-0 items-center justify-center rounded-lg',
-          user.phone ? 'bg-brand/15 text-brand' : 'bg-elevated text-faint',
-        )}
-      >
-        <MessageCircle className="size-4" />
-      </span>
-      <div className="min-w-0 flex-1 leading-tight">
-        <div className="flex items-baseline justify-between gap-2">
-          <p className="text-sm font-medium">WhatsApp</p>
-          {!editing && !readonly && (
-            <button onClick={startEdit} className="text-[11px] font-medium text-brand hover:underline">
-              {user.phone ? 'Cambiar' : 'Cargar celular'}
-            </button>
-          )}
-        </div>
-        {editing ? (
-          <form onSubmit={save} className="mt-2 space-y-2">
-            <Input
-              autoFocus
-              type="tel"
-              inputMode="tel"
-              autoComplete="tel"
-              placeholder="11 2345-6789"
-              value={value}
-              onChange={(e) => {
-                setValue(e.target.value)
-                setInvalid(false)
-              }}
-              aria-invalid={invalid}
-              className="h-8 text-[13px]"
-            />
-            <p className={cn('text-[11px]', invalid || setPhone.isError ? 'text-red-400' : 'text-muted')}>
-              {invalid
-                ? 'No parece un celular válido. Probá con el código de área, por ejemplo 11 2345-6789.'
-                : setPhone.isError
-                  ? `No se pudo guardar: ${setPhone.error.message}`
-                  : 'Con código de área. Si no es de Argentina, empezá con + y el código del país.'}
-            </p>
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(false)}>
-                Cancelar
-              </Button>
-              <Button type="submit" size="sm" disabled={setPhone.isPending}>
-                {setPhone.isPending ? 'Guardando…' : 'Guardar'}
-              </Button>
-            </div>
-          </form>
-        ) : (
-          <>
-            {user.phone && <p className="mt-1 font-mono text-[13px] tabular-nums">{user.phone}</p>}
-            <p className="mt-1 text-[11px] text-muted">{status}</p>
-            {WHATSAPP_ENABLED && user.phone && (
-              <button
-                onClick={() => test.mutate()}
-                disabled={test.isPending}
-                className="mt-2 text-[11px] font-medium text-brand hover:underline disabled:opacity-50"
-              >
-                {test.isPending
-                  ? 'Enviando…'
-                  : test.isSuccess
-                    ? 'Prueba enviada: debería llegar en unos segundos'
-                    : test.isError
-                      ? `No se pudo enviar (${test.error.message}). Reintentar`
-                      : 'Enviar WhatsApp de prueba'}
-              </button>
-            )}
-          </>
-        )}
-      </div>
-    </div>
-  )
-}
-
 function AlertList() {
   const readonly = useSession().data?.readonly ?? true
   const alerts = useAlerts()
@@ -269,14 +151,6 @@ function AlertList() {
     <div className="p-1.5">
       <div className="flex items-end gap-3 px-2 pb-1 pt-1.5">
         <p className="eyebrow flex-1">Alertas a recibir</p>
-        {WHATSAPP_ENABLED && (
-          <>
-            <span className="eyebrow w-9 text-center">App</span>
-            <span className="eyebrow w-9 text-center" title="WhatsApp">
-              <MessageCircle className="mx-auto size-3.5" />
-            </span>
-          </>
-        )}
       </div>
       {alerts.isPending ? (
         <div className="flex justify-center py-6">
@@ -289,7 +163,6 @@ function AlertList() {
       )}
       <p className="px-2 pb-1.5 pt-2 text-[11px] leading-snug text-faint">
         Se aplican a todas tus unidades: aviso en pantalla y, en los dispositivos activados, notificación push.
-        {WHATSAPP_ENABLED && ' Por WhatsApp solo las alertas importantes: las muy frecuentes no están disponibles.'}
       </p>
     </div>
   )
@@ -297,11 +170,9 @@ function AlertList() {
 
 function AlertRow({ group, readonly }: { group: AlertGroup; readonly: boolean }) {
   const alerts = useAlerts().data ?? []
-  const hasPhone = !!useSession().data?.phone
   const set = useSetAlertGroup()
-  const setWhatsApp = useSetWhatsAppGroup()
-  const { enabled, external, withoutPush, whatsapp } = groupState(group, alerts)
-  const error = set.error ?? setWhatsApp.error
+  const { enabled, external, withoutPush } = groupState(group, alerts)
+  const error = set.error
 
   const hint = error
     ? `No se pudo cambiar: ${error.message}`
@@ -329,32 +200,6 @@ function AlertRow({ group, readonly }: { group: AlertGroup; readonly: boolean })
           />
         )}
       </div>
-      {WHATSAPP_ENABLED && (
-        <div className="flex w-9 justify-center">
-          {!group.whatsapp ? (
-            <span className="text-xs text-faint" title="No disponible por WhatsApp: llegan demasiadas">
-              —
-            </span>
-          ) : setWhatsApp.isPending ? (
-            <Spinner className="size-4" />
-          ) : (
-            <Switch
-              checked={whatsapp}
-              disabled={readonly || (!hasPhone && !whatsapp)}
-              onChange={() => setWhatsApp.mutate({ group, enabled: !whatsapp, alerts })}
-              title={
-                readonly
-                  ? 'Tu usuario es de solo lectura'
-                  : !hasPhone && !whatsapp
-                    ? 'Primero cargá tu celular'
-                    : whatsapp
-                      ? 'Dejar de recibir por WhatsApp'
-                      : 'Recibir por WhatsApp'
-              }
-            />
-          )}
-        </div>
-      )}
     </div>
   )
 }
