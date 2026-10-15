@@ -22,6 +22,8 @@ import type { UnitState } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { useSession } from '@/features/auth/hooks'
 import { CameraSection } from '@/features/media/CameraSection'
+import { formatKm } from '@/features/odometer/partial'
+import { TripMeter } from '@/features/odometer/TripMeter'
 import { ShareDialog } from '@/features/share/ShareDialog'
 import {
   courseLabel,
@@ -308,9 +310,7 @@ function Mileage({ unit, position }: { unit: Unit; position: Position }) {
           <div className="min-w-0 flex-1 leading-tight">
             <div className="eyebrow">{odometer.label}</div>
             <div className="data text-2xl font-semibold tracking-tight">
-              {odometer.km !== null
-                ? `${odometer.km.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} km`
-                : '—'}
+              {odometer.km !== null ? formatKm(odometer.km) : '—'}
             </div>
           </div>
           {odometer.source && (
@@ -340,6 +340,8 @@ function Mileage({ unit, position }: { unit: Unit; position: Position }) {
             {today.spentFuelLiters !== null && <span>Combustible {today.spentFuelLiters.toFixed(1)} l</span>}
           </div>
         )}
+
+        <TripMeter deviceId={unitId} unitName={unit.name} />
       </div>
     </section>
   )
