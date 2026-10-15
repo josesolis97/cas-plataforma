@@ -91,7 +91,11 @@ services:
     image: cas-plataforma-odometer
     container_name: cas-odometer
     restart: unless-stopped
-    env_file: ./cas-odometer/.env
+    # Optional on purpose: a missing file must not break compose for every other service. Without a token the
+    # service starts with its scheduler disabled (see cas-odometer/README.md).
+    env_file:
+      - path: ./cas-odometer/.env
+        required: false
     environment:
       TZ: America/Argentina/Buenos_Aires
       TRACCAR_URL: http://traccar-app:8082
