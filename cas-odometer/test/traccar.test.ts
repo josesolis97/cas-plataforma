@@ -188,3 +188,33 @@ test("a caller abort (shutdown) is reported as aborted, not transient", async ()
   ctl.abort();
   assert.equal((await p).kind, "aborted");
 });
+
+test("summary sleeps between chunks (not before the first) and stops when the caller aborts", async () => {
+  const sleeps: number[] = [];
+  const ac = new AbortController();
+  const fake = (async () => json([])) as typeof fetch;
+  const t = createTraccarReader({
+    fetch: fake,
+    traccarUrl: "http://traccar.test",
+    token: "tok",
+    chunkGapMs: 123,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+    },
+    signal: ac.signal,
+  });
+  await t.summary(Array.from({ length: 120 }, (_, i) => i + 1), FROM, TO);
+  assert.deepEqual(sleeps, [123, 123]);
+
+  const aborting = createTraccarReader({
+    fetch: fake,
+    traccarUrl: "http://traccar.test",
+    token: "tok",
+    sleep: async () => ac.abort(),
+    signal: ac.signal,
+  });
+  await assert.rejects(
+    aborting.summary(Array.from({ length: 120 }, (_, i) => i + 1), FROM, TO),
+    (e: unknown) => e instanceof TraccarError && e.kind === "aborted",
+  );
+});
