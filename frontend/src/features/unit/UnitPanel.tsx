@@ -22,6 +22,7 @@ import type { UnitState } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { useSession } from '@/features/auth/hooks'
 import { CameraSection } from '@/features/media/CameraSection'
+import { TripMeter } from '@/features/odometer/TripMeter'
 import { ShareDialog } from '@/features/share/ShareDialog'
 import {
   courseLabel,
@@ -340,6 +341,8 @@ function Mileage({ unit, position }: { unit: Unit; position: Position }) {
             {today.spentFuelLiters !== null && <span>Combustible {today.spentFuelLiters.toFixed(1)} l</span>}
           </div>
         )}
+
+        <TripMeter deviceId={unitId} unitName={unit.name} />
       </div>
     </section>
   )
