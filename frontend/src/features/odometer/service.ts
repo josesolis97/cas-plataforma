@@ -37,6 +37,22 @@ export interface Trip {
   canEdit: boolean
 }
 
+export interface DailyRow {
+  deviceId: number
+  /** Local date YYYY-MM-DD */
+  date: string
+  km: number
+  /** "missing" and "none" mean there is no stored reading for that day */
+  source: string
+}
+
+export interface DailyReport {
+  devices: { id: number; name: string }[]
+  rows: DailyRow[]
+  /** Last day the report can cover (today is not included); null until the first day closes */
+  lastClosedDate: string | null
+}
+
 export interface ResetResult {
   trip: Trip
   meter: Meter
@@ -66,6 +82,10 @@ const MESSAGES: Record<string, string> = {
   content_type: 'La solicitud no es válida. Recargá la página e intentá de nuevo.',
   invalid_note: 'La nota no puede superar los 500 caracteres.',
   not_found: 'El viaje ya no existe.',
+  range_too_large: 'El rango es demasiado grande: hasta 31 días para todas las unidades y 366 para una sola.',
+  too_many_devices: 'Hay demasiadas unidades para consultarlas juntas. Elegí una sola unidad.',
+  invalid_range: 'Las fechas no son válidas.',
+  invalid_devices: 'La selección de unidades no es válida.',
 }
 
 async function call(path: string, init: RequestInit = {}): Promise<Response> {
@@ -125,8 +145,8 @@ export async function resetMeter(deviceId: number, expectedBaselineAt: string, n
 }
 
 /** Trips of the given devices between two local dates (YYYY-MM-DD, both included), newest first */
-export async function fetchTrips(deviceIds: number[], from: string, to: string): Promise<Trip[]> {
-  const q = new URLSearchParams({ deviceIds: deviceIds.join(','), from, to })
+export async function fetchTrips(deviceIds: number[] | 'all', from: string, to: string): Promise<Trip[]> {
+  const q = new URLSearchParams({ deviceIds: deviceIds === 'all' ? 'all' : deviceIds.join(','), from, to })
   return (await json<{ trips: Trip[] }>(await call(`trips?${q}`))).trips
 }
 
@@ -136,4 +156,10 @@ export async function updateTripNote(id: number, note: string | null): Promise<T
 
 export async function deleteTrip(id: number): Promise<void> {
   await call(`trips/${id}`, { method: 'DELETE' })
+}
+
+/** Km per device and closed day between two local dates (YYYY-MM-DD, both included) */
+export async function fetchDaily(deviceIds: number[] | 'all', from: string, to: string): Promise<DailyReport> {
+  const q = new URLSearchParams({ deviceIds: deviceIds === 'all' ? 'all' : deviceIds.join(','), from, to })
+  return json<DailyReport>(await call(`daily?${q}`))
 }

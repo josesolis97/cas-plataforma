@@ -27,6 +27,16 @@ export const xlsxDateTime = (iso: string): Cell => ({
   format: 'dd/mm/yyyy hh:mm:ss',
 })
 
+/** Calendar day (YYYY-MM-DD) as an Excel date, with no time */
+export const xlsxDate = (ymd: string): Cell => ({
+  value: new Date(ymd + 'T00:00:00Z'),
+  type: Date,
+  format: 'dd/mm/yyyy',
+})
+
+/** Km with two decimals, still a number so it can be summed */
+export const xlsxKm = (km: number): Cell => ({ value: km, type: Number, format: '#,##0.00' })
+
 /** Duración como tiempo de Excel ([h]:mm:ss): se puede sumar y filtrar */
 export const xlsxDuration = (ms: number): Cell => ({ value: ms / 86_400_000, type: Number, format: '[h]:mm:ss' })
 

@@ -1,4 +1,4 @@
-import { Download, FileSpreadsheet } from 'lucide-react'
+import { Download, FileSpreadsheet, FileText } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { NavLink } from 'react-router'
 import { Spinner } from '@/components/Spinner'
@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 const TABS = [
   { to: '/reports', label: 'Geocercas' },
   { to: '/reports/inputs', label: 'Entradas y salidas' },
+  { to: '/reports/km', label: 'Kilometraje' },
 ]
 
 export function ReportTabs() {
@@ -69,32 +70,48 @@ export function Empty({ children }: { children: ReactNode }) {
   return <div className="glass flex justify-center rounded-2xl p-8 text-center text-sm text-muted">{children}</div>
 }
 
-/** Botones para descargar el reporte en CSV y en Excel */
-export function ExportButtons({ onCsv, onXlsx }: { onCsv: () => void; onXlsx: () => Promise<void> }) {
-  const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
-  const xlsx = async () => {
-    setBusy(true)
-    setFailed(false)
+/** Botones para descargar el reporte en CSV, en Excel y, si la pantalla lo ofrece, en PDF */
+export function ExportButtons({
+  onCsv,
+  onXlsx,
+  onPdf,
+}: {
+  onCsv?: () => void
+  onXlsx: () => Promise<void>
+  onPdf?: () => Promise<void>
+}) {
+  const [busy, setBusy] = useState<'xlsx' | 'pdf' | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+  const run = (kind: 'xlsx' | 'pdf', fn: () => Promise<void>) => async () => {
+    setBusy(kind)
+    setFailed(null)
     try {
-      await onXlsx()
+      await fn()
     } catch {
-      setFailed(true)
+      setFailed(kind === 'xlsx' ? 'Excel' : 'PDF')
     } finally {
-      setBusy(false)
+      setBusy(null)
     }
   }
   return (
     <div className="flex items-center gap-2">
-      {failed && <span className="text-xs text-red-400">No se pudo generar el Excel</span>}
-      <Button variant="outline" size="sm" onClick={onCsv}>
-        <Download />
-        CSV
-      </Button>
-      <Button variant="outline" size="sm" onClick={xlsx} disabled={busy}>
-        {busy ? <Spinner className="size-4" /> : <FileSpreadsheet />}
+      {failed && <span className="text-xs text-red-400">No se pudo generar el {failed}</span>}
+      {onCsv && (
+        <Button variant="outline" size="sm" onClick={onCsv}>
+          <Download />
+          CSV
+        </Button>
+      )}
+      <Button variant="outline" size="sm" onClick={run('xlsx', onXlsx)} disabled={busy !== null}>
+        {busy === 'xlsx' ? <Spinner className="size-4" /> : <FileSpreadsheet />}
         Excel
       </Button>
+      {onPdf && (
+        <Button variant="outline" size="sm" onClick={run('pdf', onPdf)} disabled={busy !== null}>
+          {busy === 'pdf' ? <Spinner className="size-4" /> : <FileText />}
+          PDF
+        </Button>
+      )}
     </div>
   )
 }

@@ -9,6 +9,7 @@ import { HistoryPage } from '@/features/history/HistoryPage'
 import { LivePage } from '@/features/live/LivePage'
 import { GeofenceReportPage } from '@/features/reports/GeofenceReportPage'
 import { InputsReportPage } from '@/features/reports/InputsReportPage'
+import { KmReportPage } from '@/features/reports/KmReportPage'
 import { SharedLinksPage } from '@/features/share/SharedLinksPage'
 import { SharePage } from '@/features/share/SharePage'
 import { AppShell } from '@/features/shell/AppShell'
@@ -43,6 +44,7 @@ export default function App() {
             <Route path="history" element={<HistoryPage />} />
             <Route path="reports" element={<GeofenceReportPage />} />
             <Route path="reports/inputs" element={<InputsReportPage />} />
+            <Route path="reports/km" element={<KmReportPage />} />
             <Route path="shared" element={<SharedLinksPage />} />
             <Route
               path="audit"
