@@ -77,3 +77,10 @@ test("runtime: every request the reader makes is a GET with the Bearer token", a
     assert.equal(c.auth, "Bearer tok");
   }
 });
+
+test("static: session.ts, which forwards the user's cookie, can only send through the GET-only wrapper", () => {
+  const src = readFileSync(join(SRC, "session.ts"), "utf8");
+  assert.match(src, /getOnly\(deps\.fetch\)/);
+  // The raw injected fetch must never be called directly: every request goes through `send`.
+  assert.doesNotMatch(src, /deps\.fetch\s*\(/);
+});
