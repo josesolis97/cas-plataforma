@@ -90,8 +90,6 @@ export function UnitPanel({ unit, position, state, follow, onToggleFollow, onClo
 
             <Address position={position} />
 
-            <Sensors unit={unit} position={position} />
-
             <div className="flex gap-2">
               <Button variant={follow ? 'default' : 'outline'} size="sm" className="flex-1" onClick={onToggleFollow}>
                 <Crosshair />
@@ -105,6 +103,8 @@ export function UnitPanel({ unit, position, state, follow, onToggleFollow, onClo
                 Historial
               </Link>
             </div>
+
+            <Sensors unit={unit} position={position} />
           </>
         ) : (
           <p className="rounded-xl border border-line bg-elevated p-3 text-sm text-muted">
