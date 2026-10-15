@@ -5,13 +5,13 @@ import type { TripDraft } from "../src/meter";
 
 const T0 = "2026-03-10T10:00:00.000Z";
 const T1 = "2026-03-11T10:00:00.000Z";
-const draft: TripDraft = { startedAt: T0, endedAt: T1, startKm: 100, endKm: 130, km: 30, source: "device", sourceMismatch: false };
+const draft: TripDraft = { startedAt: T0, endedAt: T1, startKm: 100, endKm: 130, km: 30, source: "device", sourceMismatch: false, clamped: false, endedPositionAt: "2026-03-11T09:59:00.000Z" };
 const reset = (s: OdometerStore, expected = T0, over: Partial<TripDraft> = {}) =>
   s.resetMeter({
     deviceId: 1,
     expectedBaselineAt: expected,
     draft: { ...draft, ...over },
-    newBaseline: { km: 130, source: "device", positionId: 9 },
+    newBaseline: { km: 130, source: "device", positionId: 9, positionAt: "2026-03-11T09:59:00.000Z" },
     at: T1,
     user: { id: 7, name: "Ana" },
     note: "ida",
@@ -32,6 +32,9 @@ test("resetMeter stores the trip and moves the baseline atomically", () => {
   assert.equal(r.meter.baselineKm, 130);
   assert.equal(r.meter.baselineAt, T1);
   assert.equal(s.meter(1)!.baselineAt, T1);
+  assert.equal(s.meter(1)!.baselinePositionAt, "2026-03-11T09:59:00.000Z");
+  assert.equal(r.trip.endedPositionAt, "2026-03-11T09:59:00.000Z");
+  assert.equal(r.trip.clamped, false);
   assert.equal(s.trips([1], T0, "2026-03-12T00:00:00.000Z").length, 1);
 });
 
@@ -77,9 +80,13 @@ test("trips filters by device and ended_at range", () => {
 test("fillBaseline completes a meter seeded before the device had a position, once", () => {
   const s = new OdometerStore(":memory:");
   s.seedMeter(3, null, T0);
-  assert.equal(s.fillBaseline(3, { km: 5, source: "gps", positionId: 1 }), true);
-  assert.equal(s.fillBaseline(3, { km: 9, source: "gps", positionId: 2 }), false);
-  assert.equal(s.meter(3)!.baselineKm, 5);
+  assert.equal(s.fillBaseline(3, { km: 5, source: "gps", positionId: 1, positionAt: T0 }, T1), true);
+  assert.equal(s.fillBaseline(3, { km: 9, source: "gps", positionId: 2 }, "2026-03-12T00:00:00.000Z"), false);
+  const m = s.meter(3)!;
+  assert.equal(m.baselineKm, 5);
+  // The segment starts when the baseline is filled, not when the empty meter was seeded.
+  assert.equal(m.baselineAt, T1);
+  assert.equal(m.baselinePositionAt, T0);
 });
 
 test("dailyRowsFor scopes by device and lastCompletedDate reports the newest run", () => {
@@ -91,4 +98,23 @@ test("dailyRowsFor scopes by device and lastCompletedDate reports the newest run
   assert.deepEqual(s.dailyRowsFor([2], "2026-03-01", "2026-03-31").map((r) => r.km), [4]);
   assert.equal(s.dailyRowsFor([1, 2], "2026-03-10", "2026-03-10").length, 1);
   assert.deepEqual(s.dailyRowsFor([], "2026-03-01", "2026-03-31"), []);
+});
+
+test("a trip with no km (source change) and a clamped one round-trip through the store", () => {
+  const s = seeded();
+  const r = reset(s, T0, { km: null, sourceMismatch: true })!;
+  assert.equal(r.trip.km, null);
+  assert.equal(r.trip.sourceMismatch, true);
+  const c = s.resetMeter({
+    deviceId: 1,
+    expectedBaselineAt: T1,
+    draft: { ...draft, km: 0, clamped: true },
+    newBaseline: { km: 1, source: "device", positionId: 1 },
+    at: "2026-03-12T10:00:00.000Z",
+    user: { id: 7, name: "Ana" },
+    note: null,
+  })!;
+  assert.equal(c.trip.clamped, true);
+  assert.equal(c.trip.km, 0);
+  assert.equal(c.meter.baselinePositionAt, null);
 });

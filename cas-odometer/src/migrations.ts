@@ -48,6 +48,38 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX trips_device_end ON trips(device_id, ended_at) WHERE deleted_at IS NULL;
   `,
+  // v2: trips.km becomes nullable (a source change leaves no trustworthy number), plus the clamped flag and the fix
+  // time of the closing position; trip_meters remembers the fix time of its baseline. SQLite cannot drop NOT NULL, so
+  // trips is rebuilt (all rows and ids are preserved).
+  `
+  ALTER TABLE trip_meters ADD COLUMN baseline_position_at TEXT;
+
+  CREATE TABLE trips_v2 (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id INTEGER NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at TEXT NOT NULL,
+    start_km REAL,
+    end_km REAL,
+    km REAL,
+    source TEXT,
+    source_mismatch INTEGER NOT NULL DEFAULT 0,
+    user_id INTEGER,
+    user_name TEXT,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT,
+    deleted_at TEXT,
+    deleted_by INTEGER,
+    clamped INTEGER NOT NULL DEFAULT 0,
+    ended_position_at TEXT
+  );
+  INSERT INTO trips_v2(id, device_id, started_at, ended_at, start_km, end_km, km, source, source_mismatch, user_id, user_name, note, created_at, updated_at, deleted_at, deleted_by)
+    SELECT id, device_id, started_at, ended_at, start_km, end_km, km, source, source_mismatch, user_id, user_name, note, created_at, updated_at, deleted_at, deleted_by FROM trips;
+  DROP TABLE trips;
+  ALTER TABLE trips_v2 RENAME TO trips;
+  CREATE INDEX trips_device_end ON trips(device_id, ended_at) WHERE deleted_at IS NULL;
+  `,
 ];
 
 function userVersion(db: DatabaseSync): number {

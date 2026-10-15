@@ -51,10 +51,10 @@ test("summary with no devices makes no request", async () => {
 
 test("latestPosition maps odometer first (device) then totalDistance (gps), meters to km", async () => {
   let r = reader(() => json([{ id: 9, attributes: { odometer: 150_000, totalDistance: 1 } }]));
-  assert.deepEqual(await r.t.latestPosition(1), { km: 150, source: "device", positionId: 9 });
+  assert.deepEqual(await r.t.latestPosition(1), { km: 150, source: "device", positionId: 9, positionAt: null });
   assert.equal(r.urls[0]!.searchParams.get("deviceId"), "1");
   r = reader(() => json([{ id: 10, attributes: { totalDistance: 2_500 } }]));
-  assert.deepEqual(await r.t.latestPosition(1), { km: 2.5, source: "gps", positionId: 10 });
+  assert.deepEqual(await r.t.latestPosition(1), { km: 2.5, source: "gps", positionId: 10, positionAt: null });
 });
 
 test("latestPosition is null when the device has no position or no distance", async () => {
@@ -217,4 +217,11 @@ test("summary sleeps between chunks (not before the first) and stops when the ca
     aborting.summary(Array.from({ length: 120 }, (_, i) => i + 1), FROM, TO),
     (e: unknown) => e instanceof TraccarError && e.kind === "aborted",
   );
+});
+
+test("latestPosition exposes the fix time of the position", async () => {
+  const r = reader(() => json([{ id: 9, fixTime: "2026-03-10T12:00:00.000+00:00", attributes: { odometer: 1000 } }]));
+  assert.equal((await r.t.latestPosition(1))!.positionAt, "2026-03-10T12:00:00.000Z");
+  const bad = reader(() => json([{ id: 9, fixTime: "nonsense", attributes: { odometer: 1000 } }]));
+  assert.equal((await bad.t.latestPosition(1))!.positionAt, null);
 });

@@ -65,8 +65,8 @@ test("seedMeter inserts once and never overwrites; missingMeters lists the rest"
   s.seedMeter(1, { km: 500, source: "gps", positionId: 8 }, "2026-04-01T00:00:00.000Z");
   s.seedMeter(2, null, NOW);
   assert.deepEqual(s.missingMeters([1, 2, 3]), [3]);
-  assert.deepEqual(s.meter(1), { deviceId: 1, baselineKm: 100, baselineSource: "device", baselineAt: NOW, baselinePositionId: 7 });
-  assert.deepEqual(s.meter(2), { deviceId: 2, baselineKm: null, baselineSource: null, baselineAt: NOW, baselinePositionId: null });
+  assert.deepEqual(s.meter(1), { deviceId: 1, baselineKm: 100, baselineSource: "device", baselineAt: NOW, baselinePositionId: 7, baselinePositionAt: null });
+  assert.deepEqual(s.meter(2), { deviceId: 2, baselineKm: null, baselineSource: null, baselineAt: NOW, baselinePositionId: null, baselinePositionAt: null });
 });
 
 const version = (db: DatabaseSync): number => (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;

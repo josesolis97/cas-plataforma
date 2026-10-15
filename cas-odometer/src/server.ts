@@ -190,7 +190,7 @@ export function createApp(deps: AppDeps): Server {
         // Seeded before the device had a position: complete it now, but never fail a read over it.
         try {
           const pos = await latest(deviceId);
-          if (pos && store.fillBaseline(deviceId, pos)) meter = store.meter(deviceId)!;
+          if (pos && store.fillBaseline(deviceId, pos, now().toISOString())) meter = store.meter(deviceId)!;
         } catch (err) {
           if (!(err instanceof HttpError)) throw err;
         }

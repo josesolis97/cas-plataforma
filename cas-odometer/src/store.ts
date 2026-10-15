@@ -21,6 +21,8 @@ export interface Baseline {
   km: number;
   source: string;
   positionId: number | null;
+  /** Fix time of the position the baseline came from. */
+  positionAt?: string | null;
 }
 
 export interface Meter {
@@ -29,6 +31,7 @@ export interface Meter {
   baselineSource: string | null;
   baselineAt: string;
   baselinePositionId: number | null;
+  baselinePositionAt: string | null;
 }
 
 interface MeterRow {
@@ -37,6 +40,7 @@ interface MeterRow {
   baseline_source: string | null;
   baseline_at: string;
   baseline_position_id: number | null;
+  baseline_position_at: string | null;
 }
 
 export interface Trip extends TripDraft {
@@ -67,9 +71,11 @@ interface TripRow {
   ended_at: string;
   start_km: number;
   end_km: number;
-  km: number;
+  km: number | null;
   source: string;
   source_mismatch: number;
+  clamped: number;
+  ended_position_at: string | null;
   user_id: number | null;
   user_name: string | null;
   note: string | null;
@@ -78,7 +84,7 @@ interface TripRow {
 }
 
 const TRIP_COLUMNS =
-  "id, device_id, started_at, ended_at, start_km, end_km, km, source, source_mismatch, user_id, user_name, note, created_at, updated_at";
+  "id, device_id, started_at, ended_at, start_km, end_km, km, source, source_mismatch, clamped, ended_position_at, user_id, user_name, note, created_at, updated_at";
 
 const toTrip = (r: TripRow): Trip => ({
   id: r.id,
@@ -90,6 +96,8 @@ const toTrip = (r: TripRow): Trip => ({
   km: r.km,
   source: r.source,
   sourceMismatch: r.source_mismatch === 1,
+  clamped: r.clamped === 1,
+  endedPositionAt: r.ended_position_at,
   userId: r.user_id,
   userName: r.user_name,
   note: r.note,
@@ -191,9 +199,9 @@ export class OdometerStore {
   seedMeter(deviceId: number, baseline: Baseline | null, at: string): void {
     this.db
       .prepare(
-        "INSERT OR IGNORE INTO trip_meters(device_id, baseline_km, baseline_source, baseline_at, baseline_position_id) VALUES (?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO trip_meters(device_id, baseline_km, baseline_source, baseline_at, baseline_position_id, baseline_position_at) VALUES (?, ?, ?, ?, ?, ?)",
       )
-      .run(deviceId, baseline?.km ?? null, baseline?.source ?? null, at, baseline?.positionId ?? null);
+      .run(deviceId, baseline?.km ?? null, baseline?.source ?? null, at, baseline?.positionId ?? null, baseline?.positionAt ?? null);
   }
 
   missingMeters(deviceIds: number[]): number[] {
@@ -202,7 +210,7 @@ export class OdometerStore {
   }
 
   meter(deviceId: number): Meter | null {
-    const r = this.db.prepare("SELECT device_id, baseline_km, baseline_source, baseline_at, baseline_position_id FROM trip_meters WHERE device_id = ?").get(deviceId) as MeterRow | undefined;
+    const r = this.db.prepare("SELECT device_id, baseline_km, baseline_source, baseline_at, baseline_position_id, baseline_position_at FROM trip_meters WHERE device_id = ?").get(deviceId) as MeterRow | undefined;
     if (!r) return null;
     return {
       deviceId: r.device_id,
@@ -210,6 +218,7 @@ export class OdometerStore {
       baselineSource: r.baseline_source,
       baselineAt: r.baseline_at,
       baselinePositionId: r.baseline_position_id,
+      baselinePositionAt: r.baseline_position_at,
     };
   }
 
@@ -229,13 +238,17 @@ export class OdometerStore {
     return rows.map((r) => ({ deviceId: r.device_id, date: r.date, km: r.km, source: r.source }));
   }
 
-  /** Gives a baseline to a meter that was seeded before its device had any position. Only ever fills once. */
-  fillBaseline(deviceId: number, baseline: Baseline): boolean {
+  /**
+   * Gives a baseline to a meter that was seeded before its device had any position. Only ever fills once, and the
+   * segment starts at `at` (the fill time). That is safe for the reset compare-and-swap: no reset can run while
+   * `baseline_km` is null.
+   */
+  fillBaseline(deviceId: number, baseline: Baseline, at: string): boolean {
     const r = this.db
       .prepare(
-        "UPDATE trip_meters SET baseline_km = ?, baseline_source = ?, baseline_position_id = ? WHERE device_id = ? AND baseline_km IS NULL",
+        "UPDATE trip_meters SET baseline_km = ?, baseline_source = ?, baseline_position_id = ?, baseline_position_at = ?, baseline_at = ? WHERE device_id = ? AND baseline_km IS NULL",
       )
-      .run(baseline.km, baseline.source, baseline.positionId, deviceId);
+      .run(baseline.km, baseline.source, baseline.positionId, baseline.positionAt ?? null, at, deviceId);
     return Number(r.changes) === 1;
   }
 
@@ -250,18 +263,18 @@ export class OdometerStore {
     try {
       const moved = this.db
         .prepare(
-          "UPDATE trip_meters SET baseline_km = ?, baseline_source = ?, baseline_at = ?, baseline_position_id = ?, opened_by = ? WHERE device_id = ? AND baseline_at = ?",
+          "UPDATE trip_meters SET baseline_km = ?, baseline_source = ?, baseline_at = ?, baseline_position_id = ?, baseline_position_at = ?, opened_by = ? WHERE device_id = ? AND baseline_at = ?",
         )
-        .run(input.newBaseline.km, input.newBaseline.source, input.at, input.newBaseline.positionId, input.user.id, input.deviceId, input.expectedBaselineAt);
+        .run(input.newBaseline.km, input.newBaseline.source, input.at, input.newBaseline.positionId, input.newBaseline.positionAt ?? null, input.user.id, input.deviceId, input.expectedBaselineAt);
       if (Number(moved.changes) !== 1) {
         this.db.exec("ROLLBACK");
         return null;
       }
       const ins = this.db
         .prepare(
-          "INSERT INTO trips(device_id, started_at, ended_at, start_km, end_km, km, source, source_mismatch, user_id, user_name, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO trips(device_id, started_at, ended_at, start_km, end_km, km, source, source_mismatch, clamped, ended_position_at, user_id, user_name, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
-        .run(input.deviceId, d.startedAt, d.endedAt, d.startKm, d.endKm, d.km, d.source, d.sourceMismatch ? 1 : 0, input.user.id, input.user.name, input.note, input.at);
+        .run(input.deviceId, d.startedAt, d.endedAt, d.startKm, d.endKm, d.km, d.source, d.sourceMismatch ? 1 : 0, d.clamped ? 1 : 0, d.endedPositionAt, input.user.id, input.user.name, input.note, input.at);
       this.db.exec("COMMIT");
       return { trip: this.trip(Number(ins.lastInsertRowid))!, meter: this.meter(input.deviceId)! };
     } catch (err) {
