@@ -136,7 +136,7 @@ export function createApp(deps: AppDeps): Server {
       if (!(await user.canSeeDevice(cookie, requested[0]!))) throw new HttpError(403, "forbidden_device");
       return { ids: requested, from, to };
     }
-    const visible = await user.visibleDeviceIds(cookie);
+    const visible = (await user.visibleDevices(cookie)).map((d) => d.id);
     if (all) return { ids: visible, from, to };
     const allowed = new Set(visible);
     if (!requested.every((id) => allowed.has(id))) throw new HttpError(403, "forbidden_device");

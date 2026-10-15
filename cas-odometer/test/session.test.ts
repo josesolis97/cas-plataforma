@@ -4,13 +4,13 @@ import { createUserTraccar, UpstreamError } from "../src/session";
 
 type Call = { url: string; method: string | undefined; cookie: string | undefined };
 
-function fake(handler: (url: URL) => Response | Promise<Response>) {
+function fake(handler: (url: URL) => Response | Promise<Response>, extra: { now?: () => number; cacheTtlMs?: number; cacheMax?: number } = {}) {
   const calls: Call[] = [];
   const f = (async (url: string | URL, init?: RequestInit) => {
     calls.push({ url: String(url), method: init?.method, cookie: (init?.headers as Record<string, string>)?.cookie });
     return handler(new URL(String(url)));
   }) as typeof fetch;
-  return { calls, user: createUserTraccar({ fetch: f, traccarUrl: "http://traccar.test" }) };
+  return { calls, user: createUserTraccar({ fetch: f, traccarUrl: "http://traccar.test", ...extra }) };
 }
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
 
@@ -25,6 +25,10 @@ test("session: forwards the cookie to GET /api/session and maps the permission f
   assert.deepEqual(await user.session("JSESSIONID=abc"), { id: 3, name: "Ana", administrator: false, readonly: true, deviceReadonly: false });
   assert.equal(calls[0]!.url, "http://traccar.test/api/session");
   assert.equal(calls[0]!.cookie, "JSESSIONID=abc");
+});
+
+test("session: a 403 from /api/session is no session", async () => {
+  assert.equal(await fake(() => json({}, 403)).user.session("c"), null);
 });
 
 test("session: 401/404 or a malformed body is null, other failures are upstream errors", async () => {
@@ -50,9 +54,64 @@ test("canSeeDevice: 403/404 mean no access, an unexpected id in the answer does 
   await assert.rejects(fake(() => json({}, 502)).user.canSeeDevice("c", 1), UpstreamError);
 });
 
-test("visibleDeviceIds: one GET /api/devices", async () => {
+test("visibleDevices: ids and names", async () => {
+  const { user } = fake(() => json([{ id: 2, name: "B" }, { id: 1, name: "A" }, { id: 3 }]));
+  assert.deepEqual(await user.visibleDevices("c"), [{ id: 1, name: "A" }, { id: 2, name: "B" }, { id: 3, name: "" }]);
+});
+
+test("visibleDevices: one GET /api/devices", async () => {
   const { user, calls } = fake(() => json([{ id: 1 }, { id: 2 }, { name: "bad" }]));
-  assert.deepEqual(await user.visibleDeviceIds("c"), [1, 2]);
+  assert.deepEqual((await user.visibleDevices("c")).map((d) => d.id), [1, 2]);
   assert.equal(calls.length, 1);
   assert.equal(calls[0]!.url, "http://traccar.test/api/devices");
+});
+
+const sessionBody = { id: 3, name: "Ana", readonly: false };
+
+test("cache: the session and the device list are reused within the TTL, per cookie", async () => {
+  let t = 1000;
+  const { user, calls } = fake((u) => (u.pathname === "/api/session" ? json(sessionBody) : json([{ id: 1, name: "A" }])), { now: () => t });
+  await user.session("a");
+  await user.session("a");
+  await user.visibleDevices("a");
+  await user.visibleDevices("a");
+  assert.equal(await user.canSeeDevice("a", 1), true);
+  assert.equal(await user.canSeeDevice("a", 2), false);
+  assert.deepEqual(calls.map((c) => c.url), ["http://traccar.test/api/session", "http://traccar.test/api/devices"]);
+  await user.session("b");
+  assert.equal(calls.length, 3);
+  t += 9_999;
+  await user.session("a");
+  assert.equal(calls.length, 3);
+});
+
+test("cache: entries expire after 10 s", async () => {
+  let t = 1000;
+  const { user, calls } = fake(() => json(sessionBody), { now: () => t });
+  await user.session("a");
+  t += 10_000;
+  await user.session("a");
+  assert.equal(calls.length, 2);
+});
+
+test("cache: failed or missing sessions are never cached", async () => {
+  let status = 401;
+  const { user, calls } = fake(() => (status === 200 ? json(sessionBody) : json({}, status)));
+  assert.equal(await user.session("a"), null);
+  status = 200;
+  assert.notEqual(await user.session("a"), null);
+  assert.equal(calls.length, 2);
+});
+
+test("cache: bounded by max entries, oldest evicted first", async () => {
+  const { user, calls } = fake(() => json(sessionBody), { cacheMax: 2 });
+  await user.session("a");
+  await user.session("b");
+  await user.session("c");
+  assert.equal(calls.length, 3);
+  await user.session("c");
+  await user.session("b");
+  assert.equal(calls.length, 3);
+  await user.session("a");
+  assert.equal(calls.length, 4);
 });
