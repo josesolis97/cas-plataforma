@@ -11,19 +11,19 @@ import { TripsTable } from './TripsTable'
 /** Partial (trip) meter of a unit, with reset and its latest saved trips. Lives inside the "Kilometraje" card */
 export function TripMeter({ deviceId, unitName }: { deviceId: number; unitName: string }) {
   const meter = useMeter(deviceId)
-  const trips = useTrips(deviceId)
+  const trips = useTrips(deviceId, meter.isSuccess)
   const [resetting, setResetting] = useState(false)
-
-  // The service is optional infrastructure: when it fails the rest of the panel must work as always
-  if (meter.isError) {
-    return (
-      <p className="data mt-2.5 border-t border-line pt-2.5 text-[11px] text-faint">
-        El parcial no está disponible en este momento.
-      </p>
-    )
-  }
+  const [notice, setNotice] = useState<string | null>(null)
 
   if (!meter.data) {
+    // The service is optional infrastructure: when it fails the rest of the panel must work as always
+    if (meter.isError) {
+      return (
+        <p className="data mt-2.5 border-t border-line pt-2.5 text-[11px] text-faint">
+          El parcial no está disponible en este momento.
+        </p>
+      )
+    }
     return (
       <div className="mt-3 flex justify-center border-t border-line pt-3">
         <Spinner className="size-3.5" />
@@ -43,18 +43,23 @@ export function TripMeter({ deviceId, unitName }: { deviceId: number; unitName: 
           <div className="data mt-0.5 truncate text-lg font-semibold">{formatKmOrDash(d.partial)}</div>
           <div className="data text-[11px] text-faint">{d.since}</div>
         </div>
-        <div className="min-w-0 leading-tight">
-          <div className="eyebrow">Hoy · odómetro</div>
-          <div className="data mt-0.5 truncate text-sm font-semibold">{formatKmOrDash(d.today)}</div>
-        </div>
         {d.canReset && (
-          <Button variant="outline" size="sm" onClick={() => setResetting(true)}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setNotice(null)
+              setResetting(true)
+            }}
+          >
             <RotateCcw />
             Poner a cero
           </Button>
         )}
       </div>
 
+      {notice && <Hint icon={<TriangleAlert />} warn>{notice}</Hint>}
+      {meter.isError && <Hint icon={<WifiOff />}>No se pudo actualizar: se muestran los últimos valores conocidos.</Hint>}
       {d.offline && <Hint icon={<WifiOff />}>Sin conexión con el equipo: se muestran los últimos valores conocidos.</Hint>}
       {d.mismatch && (
         <Hint icon={<TriangleAlert />} warn>
@@ -74,7 +79,7 @@ export function TripMeter({ deviceId, unitName }: { deviceId: number; unitName: 
         </div>
       )}
 
-      {resetting && <ResetDialog unitName={unitName} meter={m} display={d} onClose={() => setResetting(false)} />}
+      {resetting && <ResetDialog unitName={unitName} meter={m} display={d} onClose={() => setResetting(false)} onStale={setNotice} />}
     </div>
   )
 }

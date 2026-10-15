@@ -57,7 +57,13 @@ const MESSAGES: Record<string, string> = {
   no_baseline: 'El parcial todavía no tiene un punto de partida, probá de nuevo en unos minutos.',
   readonly: 'Tu usuario es de solo lectura.',
   forbidden_device: 'Tu usuario no tiene acceso a esta unidad.',
-  forbidden_origin: 'La solicitud fue rechazada. Recargá la página e intentá de nuevo',
+  forbidden_origin: 'La solicitud fue rechazada. Recargá la página e intentá de nuevo.',
+  traccar_unavailable: 'No se pudo leer la posición del equipo. Probá de nuevo en unos minutos.',
+  technical_token_missing: 'El servicio de kilometraje no está configurado todavía. Avisá a un administrador.',
+  no_meter: 'Este parcial todavía no está listo. Recargá en unos minutos.',
+  invalid_body: 'La solicitud no es válida. Recargá la página e intentá de nuevo.',
+  body_too_large: 'La nota es demasiado larga.',
+  content_type: 'La solicitud no es válida. Recargá la página e intentá de nuevo.',
   invalid_note: 'La nota no puede superar los 500 caracteres.',
   not_found: 'El viaje ya no existe.',
 }
@@ -75,18 +81,34 @@ async function call(path: string, init: RequestInit = {}): Promise<Response> {
     throw new OdometerError(0, 'network', 'No se pudo conectar con el servicio de kilometraje', 'network')
   }
   if (res.status === 401) throw new ApiError(401, 'unauthorized', 'Sesión no válida')
-  if (res.ok) return res
+  if (res.ok) return res.status === 204 ? res : jsonOnly(res)
   // nginx (rate limit, missing service) and proxies may answer with something other than the service's JSON
   const body = (await res.json().catch(() => ({}))) as { error?: unknown }
   const reason = typeof body.error === 'string' ? body.error : ''
-  if (res.status === 502 || res.status === 503 || res.status === 504 || (res.status === 404 && !MESSAGES[reason])) {
+  if (MESSAGES[reason]) throw new OdometerError(res.status, reason, MESSAGES[reason])
+  if (res.status === 502 || res.status === 503 || res.status === 504 || res.status === 404) {
     throw new OdometerError(res.status, reason || 'unavailable', 'El servicio de kilometraje no responde ahora, probá de nuevo en unos minutos', 'unavailable')
   }
   if (res.status === 429) throw new OdometerError(429, 'rate_limited', 'Demasiados intentos, probá en un minuto')
-  throw new OdometerError(res.status, reason, MESSAGES[reason] ?? `Error del servidor (${res.status})`)
+  throw new OdometerError(res.status, reason, `Error del servidor (${res.status})`)
 }
 
-const json = async <T>(res: Response) => (await res.json()) as T
+const unavailable = () =>
+  new OdometerError(502, 'unavailable', 'El servicio de kilometraje no responde ahora, probá de nuevo en unos minutos', 'unavailable')
+
+/** nginx may answer 200 with the SPA's index.html when the service is not deployed: that is not an answer */
+function jsonOnly(res: Response): Response {
+  if (!res.headers.get('content-type')?.includes('application/json')) throw unavailable()
+  return res
+}
+
+const json = async <T>(res: Response) => {
+  try {
+    return (await res.json()) as T
+  } catch {
+    throw unavailable()
+  }
+}
 
 export async function fetchMeter(deviceId: number): Promise<Meter> {
   return json<Meter>(await call(`meter/${deviceId}`))

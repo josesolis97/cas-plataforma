@@ -6,8 +6,9 @@ import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useDeleteTrip, useUpdateTripNote } from './hooks'
-import { formatShort, NOTE_MAX, tripKm } from './partial'
+import { formatShort, noteLength, NOTE_MAX, tripKm } from './partial'
 import type { Trip } from './service'
+import { useModal } from './useModal'
 
 interface Props {
   trips: Trip[]
@@ -49,10 +50,10 @@ function TripRow({ trip, deviceName }: { trip: Trip; deviceName?: Props['deviceN
         </div>
         {trip.canEdit && !editing && (
           <div className="flex shrink-0 gap-0.5">
-            <Button variant="ghost" size="icon-sm" onClick={() => setEditing(true)} title="Editar la nota">
+            <Button variant="ghost" size="icon-sm" onClick={() => setEditing(true)} title="Editar la nota" aria-label="Editar la nota">
               <Pencil />
             </Button>
-            <Button variant="ghost" size="icon-sm" onClick={() => setConfirming(true)} title="Eliminar el viaje">
+            <Button variant="ghost" size="icon-sm" onClick={() => setConfirming(true)} title="Eliminar el viaje" aria-label="Eliminar el viaje">
               <Trash2 />
             </Button>
           </div>
@@ -71,7 +72,9 @@ function TripRow({ trip, deviceName }: { trip: Trip; deviceName?: Props['deviceN
 function NoteEditor({ trip, onDone }: { trip: Trip; onDone: () => void }) {
   const [note, setNote] = useState(trip.note ?? '')
   const update = useUpdateTripNote()
-  const save = () => update.mutate({ id: trip.id, note: note.trim() || null }, { onSuccess: onDone })
+  const save = () =>
+    !update.isPending && noteLength(note) <= NOTE_MAX &&
+    update.mutate({ id: trip.id, note: note.trim() || null }, { onSuccess: onDone })
 
   return (
     <form
@@ -81,13 +84,16 @@ function NoteEditor({ trip, onDone }: { trip: Trip; onDone: () => void }) {
         save()
       }}
     >
-      <Input value={note} maxLength={NOTE_MAX} placeholder="Nota" onChange={(e) => setNote(e.target.value)} autoFocus />
+      <Input value={note} aria-label="Nota" placeholder="Nota" onChange={(e) => setNote(e.target.value)} autoFocus />
+      <p className="data text-right text-[11px] text-faint">
+        {noteLength(note)}/{NOTE_MAX}
+      </p>
       {update.isError && <p className="text-xs text-red-400">{errorText(update.error, 'No se pudo guardar la nota')}</p>}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onDone}>
           Cancelar
         </Button>
-        <Button type="submit" size="sm" disabled={update.isPending}>
+        <Button type="submit" size="sm" disabled={update.isPending || noteLength(note) > NOTE_MAX}>
           {update.isPending && <Spinner />}
           Guardar
         </Button>
@@ -98,22 +104,35 @@ function NoteEditor({ trip, onDone }: { trip: Trip; onDone: () => void }) {
 
 function DeleteConfirm({ trip, onClose }: { trip: Trip; onClose: () => void }) {
   const remove = useDeleteTrip()
+  const busy = remove.isPending
+  const close = () => {
+    if (!busy) onClose()
+  }
+  const ref = useModal(close, busy)
   return createPortal(
     <div
       className="fixed inset-0 z-50 flex animate-fade-in items-center justify-center bg-black/60 p-3 backdrop-blur-sm"
-      onClick={onClose}
+      onClick={close}
     >
-      <div role="alertdialog" className="glass w-full max-w-sm space-y-4 rounded-2xl p-5" onClick={(e) => e.stopPropagation()}>
-        <h2 className="text-base font-semibold">Eliminar viaje</h2>
-        <p className="text-sm text-muted">
+      <div
+        ref={ref}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="delete-trip-title"
+        aria-describedby="delete-trip-desc"
+        className="glass w-full max-w-sm space-y-4 rounded-2xl p-5"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 id="delete-trip-title" className="text-base font-semibold">Eliminar viaje</h2>
+        <p id="delete-trip-desc" className="text-sm text-muted">
           Se elimina el viaje del {formatShort(trip.startedAt)} al {formatShort(trip.endedAt)}. El parcial actual no cambia.
         </p>
         {remove.isError && <p className="text-xs text-red-400">{errorText(remove.error, 'No se pudo eliminar el viaje')}</p>}
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={close} disabled={busy}>
             Cancelar
           </Button>
-          <Button disabled={remove.isPending} onClick={() => remove.mutate(trip.id, { onSuccess: onClose })}>
+          <Button disabled={busy} onClick={() => !busy && remove.mutate(trip.id, { onSuccess: onClose })}>
             {remove.isPending && <Spinner />}
             Eliminar
           </Button>

@@ -10,11 +10,12 @@ export const useMeter = (deviceId: number) =>
     queryKey: ['odometer', 'meter', deviceId],
     queryFn: () => fetchMeter(deviceId),
     staleTime: METER_REFRESH_MS,
-    refetchInterval: METER_REFRESH_MS,
+    // No polling while the last attempt failed (e.g. service not deployed)
+    refetchInterval: (q) => (q.state.status === 'error' ? false : METER_REFRESH_MS),
     retry: false,
   })
 
-export const useTrips = (deviceId: number) =>
+export const useTrips = (deviceId: number, enabled: boolean) =>
   useQuery({
     // The key carries the day so a panel left open overnight moves its window
     queryKey: ['odometer', 'trips', deviceId, tripsRange(TRIPS_DAYS).to],
@@ -24,6 +25,7 @@ export const useTrips = (deviceId: number) =>
     },
     staleTime: 60_000,
     retry: false,
+    enabled,
   })
 
 function useInvalidate() {
@@ -44,7 +46,7 @@ export function useUpdateTripNote() {
   const invalidate = useInvalidate()
   return useMutation({
     mutationFn: (v: { id: number; note: string | null }) => updateTripNote(v.id, v.note),
-    onSuccess: () => void invalidate(),
+    onSettled: () => void invalidate(),
   })
 }
 

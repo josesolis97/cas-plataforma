@@ -10,14 +10,14 @@ export const TRIPS_SHOWN = 5
 export const formatKm = (km: number) =>
   `${km.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} km`
 
+export const noteLength = (note: string) => note.trim().length
+
 export const formatKmOrDash = (km: number | null) => (km === null ? '—' : formatKm(km))
 
 /** "DD/MM HH:mm" */
 export const formatShort = (iso: string) => dayjs(iso).format('DD/MM HH:mm')
 
 export interface MeterDisplay {
-  /** Today's km, null until the live reading arrives */
-  today: number | null
   partial: number | null
   /** "desde DD/MM HH:mm" */
   since: string
@@ -33,7 +33,6 @@ export interface MeterDisplay {
 
 export function meterDisplay(meter: Meter): MeterDisplay {
   return {
-    today: meter.todayKm,
     partial: meter.partialKm,
     since: `desde ${formatShort(meter.baselineAt)}`,
     offline: meter.liveError === 'traccar_unavailable' || meter.liveError === 'technical_token_missing',
