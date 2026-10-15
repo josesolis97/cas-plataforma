@@ -7,8 +7,10 @@ export const TRIPS_DAYS = 31
 export const TRIPS_SHOWN = 5
 
 /** Same formatting as the odometer line of the unit panel */
-export const formatKm = (km: number) =>
-  `${km.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} km`
+export const formatNum = (km: number) =>
+  km.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+export const formatKm = (km: number) => `${formatNum(km)} km`
 
 export const noteLength = (note: string) => note.trim().length
 

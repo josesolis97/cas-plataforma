@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { tripsRange, TRIPS_DAYS } from './partial'
-import { deleteTrip, fetchMeter, fetchTrips, resetMeter, updateTripNote } from './service'
+import { deleteTrip, fetchDaily, fetchMeter, fetchTrips, resetMeter, updateTripNote } from './service'
 
 /** The service caches the live reading for 30 s, so polling faster would not show anything new */
 const METER_REFRESH_MS = 30_000
@@ -26,6 +26,33 @@ export const useTrips = (deviceId: number, enabled: boolean) =>
     staleTime: 60_000,
     retry: false,
     enabled,
+  })
+
+export interface KmQuery {
+  /** Device id, or "all" for the fleet */
+  target: string
+  from: string
+  to: string
+}
+
+const ids = (q: KmQuery) => (q.target === 'all' ? 'all' : [Number(q.target)])
+
+export const useDailyReport = (q: KmQuery | null) =>
+  useQuery({
+    queryKey: ['odometer', 'daily', q],
+    queryFn: () => fetchDaily(ids(q!), q!.from, q!.to),
+    staleTime: 60_000,
+    retry: false,
+    enabled: !!q,
+  })
+
+export const useReportTrips = (q: KmQuery | null) =>
+  useQuery({
+    queryKey: ['odometer', 'report-trips', q],
+    queryFn: () => fetchTrips(ids(q!), q!.from, q!.to),
+    staleTime: 60_000,
+    retry: false,
+    enabled: !!q,
   })
 
 function useInvalidate() {
