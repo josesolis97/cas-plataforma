@@ -50,16 +50,35 @@ export const MIGRATIONS: string[] = [
   `,
 ];
 
-export function migrate(db: DatabaseSync): void {
-  const current = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-  for (let v = current; v < MIGRATIONS.length; v++) {
-    db.exec("BEGIN");
+function userVersion(db: DatabaseSync): number {
+  return (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+}
+
+/**
+ * Applies pending steps one transaction each. `BEGIN IMMEDIATE` takes the write lock first and the version is
+ * re-read inside it, so two processes starting together cannot both apply the same step.
+ */
+export function migrate(db: DatabaseSync, migrations: string[] = MIGRATIONS): void {
+  for (;;) {
+    db.exec("BEGIN IMMEDIATE");
     try {
-      db.exec(MIGRATIONS[v]!);
+      const v = userVersion(db);
+      if (v > migrations.length) {
+        throw new Error(`Database schema v${v} is newer than this build knows (v${migrations.length})`);
+      }
+      if (v === migrations.length) {
+        db.exec("COMMIT");
+        return;
+      }
+      db.exec(migrations[v]!);
       db.exec(`PRAGMA user_version = ${v + 1}`);
       db.exec("COMMIT");
     } catch (err) {
-      db.exec("ROLLBACK");
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        // keep the original error
+      }
       throw err;
     }
   }

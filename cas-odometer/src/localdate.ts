@@ -2,6 +2,11 @@
 
 const DATE_RE = /^\d{4}-\d\d-\d\d$/;
 
+/** Throws unless `date` is a real `YYYY-MM-DD` calendar date. */
+export function assertLocalDate(date: string): void {
+  parseDate(date);
+}
+
 /** Parses a `YYYY-MM-DD` string, rejecting malformed input and impossible calendar dates (e.g. 2026-02-30). */
 function parseDate(date: string): [number, number, number] {
   if (!DATE_RE.test(date)) throw new Error(`Invalid date: ${JSON.stringify(date)}`);
