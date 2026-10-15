@@ -17,9 +17,9 @@ export interface ShutdownDeps {
  * Graceful shutdown: abort in-flight Traccar calls, stop timers, stop accepting connections, wait for the running
  * job to notice the abort, then close the database. A second signal is a no-op and a stalled shutdown is force-exited.
  */
-export function createShutdown(deps: ShutdownDeps): (signal: string) => Promise<void> {
+export function createShutdown(deps: ShutdownDeps): (signal: string, exitCode?: number) => Promise<void> {
   let shuttingDown = false;
-  return async (signal) => {
+  return async (signal, exitCode = 0) => {
     if (shuttingDown) return;
     shuttingDown = true;
     deps.log("info", "odometer.shutdown", { signal });
@@ -33,7 +33,7 @@ export function createShutdown(deps: ShutdownDeps): (signal: string) => Promise<
       await new Promise<void>((resolve, reject) => deps.server.close((err) => (err ? reject(err) : resolve())));
       await deps.scheduler.idle();
       deps.store.close();
-      deps.exit(0);
+      deps.exit(exitCode);
     } catch (error) {
       deps.log("error", "odometer.shutdown.failed", { error });
       deps.exit(1);

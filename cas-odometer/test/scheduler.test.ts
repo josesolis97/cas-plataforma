@@ -142,13 +142,44 @@ test("an empty device list records nothing and is retried", async () => {
   assert.equal(s.status().lastErrorKind, "transient");
 });
 
+const allMissing = (ids: number[]) => new Map(ids.map((id) => [id, { km: 0, source: "missing" } as DaySummary]));
+const withData = (ids: number[]) => new Map(ids.map((id) => [id, { km: 1, source: "summary" } as DaySummary]));
+
+test("an OLD all-missing date (before devices existed) is recorded as missing and does not block newer dates or seeding", async () => {
+  const h = harness({ ids: [1, 2] });
+  h.behavior.summary = (date, ids) => (date === "2026-03-07" ? allMissing(ids) : withData(ids));
+  const s = createScheduler(h.deps);
+  await s.runOnce();
+  assert.deepEqual(doneDates(h), ["2026-03-07", "2026-03-08", "2026-03-09"]);
+  assert.deepEqual(h.store.dailyRows("2026-03-07", "2026-03-07").map((r) => [r.km, r.source]), [[0, "missing"], [0, "missing"]]);
+  assert.equal(h.store.meter(1)?.baselineKm, 1000);
+  assert.equal(events(h, "odometer.run.empty_day").length, 1);
+  assert.equal(events(h, "odometer.run.empty_day")[0]!.level, "info");
+  assert.equal(events(h, "odometer.run.done")[0]!.fields?.missingCount, 2);
+  assert.equal(s.status().lastErrorKind, null);
+});
+
+test("a RECENT all-missing date is retried and gets recorded once it ages past the window", async () => {
+  const h = harness({ ids: [1, 2], backfillDays: 3 });
+  h.behavior.summary = (date, ids) => (date === "2026-03-09" ? allMissing(ids) : withData(ids));
+  const s = createScheduler(h.deps);
+  await s.runOnce();
+  assert.equal(doneDates(h).includes("2026-03-09"), false);
+  assert.equal(h.timers.active()[0]!.ms, RETRY_DELAYS_MS[0]);
+  // Two days later 2026-03-09 is older than the 2-day window
+  h.clock.t = new Date("2026-03-12T15:00:00Z");
+  await s.runOnce();
+  assert.equal(doneDates(h).includes("2026-03-09"), true);
+  assert.deepEqual(h.store.dailyRows("2026-03-09", "2026-03-09").map((r) => r.source), ["missing", "missing"]);
+});
+
 test("100% 'missing' devices for a date is not recorded and is retried as transient", async () => {
   const h = harness();
   h.behavior.summary = (_d, ids) => new Map(ids.map((id) => [id, { km: 0, source: "missing" } as DaySummary]));
   const s = createScheduler(h.deps);
   await s.runOnce();
-  assert.deepEqual(doneDates(h), []);
-  assert.equal(h.store.dailyRows("2026-03-01", "2026-03-31").length, 0);
+  // 03-07 is outside the recent window and is recorded as missing; 03-08 (recent) stops the run unrecorded
+  assert.deepEqual(doneDates(h), ["2026-03-07"]);
   assert.equal(events(h, "odometer.run.retry").length, 1);
   assert.equal(h.timers.active()[0]!.ms, RETRY_DELAYS_MS[0]);
   assert.equal(s.status().lastErrorKind, "transient");
@@ -274,6 +305,38 @@ for (const kind of ["protocol", "transient"] as const) {
     assert.equal(s.status().lastSuccessAt, NOW.toISOString());
   });
 }
+
+test("an auth error while seeding surfaces as a failed run but keeps the recorded days", async () => {
+  const h = harness({ ids: [1, 2] });
+  h.position.error = () => new TraccarError("auth", "denied", "/api/positions", 401);
+  const s = createScheduler(h.deps);
+  await s.runOnce();
+  assert.equal(doneDates(h).length, 3);
+  const st = s.status();
+  assert.equal(st.lastErrorKind, "auth");
+  assert.equal(st.lastErrorAt, NOW.toISOString());
+  assert.equal(st.lastSuccessAt, null);
+  assert.equal(st.consecutiveFailures, 1);
+  assert.equal(events(h, "odometer.seed.failed")[0]!.level, "error");
+  assert.equal(h.calls.filter((c) => c.startsWith("latestPosition")).length, 1, "stops seeding after auth");
+  assert.equal(h.timers.active()[0]!.ms, NIGHTLY_FROM_NOON);
+});
+
+test("failedDates is reset at the start of every run", async () => {
+  const h = harness();
+  h.behavior.summary = (date, ids) => {
+    if (date === "2026-03-08") throw new TraccarError("protocol", "bad", "/api/reports/summary");
+    return withData(ids);
+  };
+  const s = createScheduler(h.deps);
+  await s.runOnce();
+  assert.deepEqual(s.status().failedDates, ["2026-03-08"]);
+  h.failNext.error = new TraccarError("transient", "down", "/api/devices");
+  h.failNext.times = 1;
+  await s.runOnce();
+  assert.deepEqual(s.status().failedDates, []);
+  assert.equal(s.status().lastErrorKind, "transient");
+});
 
 test("an abort while seeding stops the run silently", async () => {
   const h = harness({ ids: [1, 2] });

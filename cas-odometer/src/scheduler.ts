@@ -12,6 +12,12 @@ const NIGHTLY_OFFSET_MS = 5 * 60_000;
 const DEFAULT_THROTTLE_MS = 250;
 /** After the short retries are exhausted, keep trying this often until the nightly run. */
 const LONG_OUTAGE_RETRY_MS = 60 * 60_000;
+/**
+ * Only dates this recent are retried when Traccar returns nothing for every device (it may simply not be ready).
+ * Older all-missing dates genuinely have no data (before the devices existed, or beyond Traccar's retention) and are
+ * recorded as such; otherwise the oldest-first backfill would be stuck on them forever.
+ */
+const RECENT_WINDOW_DAYS = 2;
 
 export interface SchedulerStatus {
   enabled: boolean;
@@ -56,6 +62,11 @@ export interface SchedulerDeps {
   throttleMs?: number;
   /** Shutdown signal; once aborted no new work starts. */
   signal?: AbortSignal;
+}
+
+interface SeedResult {
+  /** First `auth` failure; seeding stops there because every further call would fail the same way. */
+  authError: TraccarError | null;
 }
 
 interface CatchUpResult {
@@ -116,7 +127,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   };
 
   /** Seeds the shared trip meter of devices that have none. No trip is created; a device without position is skipped. */
-  async function seedMeters(ids: number[]): Promise<void> {
+  async function seedMeters(ids: number[]): Promise<SeedResult> {
     let first = true;
     for (const id of store.missingMeters(ids)) {
       throwIfAborted();
@@ -128,9 +139,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       } catch (error) {
         // One device must not block the others (or the daily km that is already stored); the next run retries it.
         if (error instanceof TraccarError && error.kind === "aborted") throw error;
+        if (error instanceof TraccarError && error.kind === "auth") {
+          log("error", "odometer.seed.failed", { deviceId: id, error });
+          return { authError: error };
+        }
         log("warn", "odometer.seed.failed", { deviceId: id, error });
       }
     }
+    return { authError: null };
   }
 
   /**
@@ -141,6 +157,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const today = localDate(now(), tz);
     const from = addDays(today, -deps.backfillDays);
     const to = addDays(today, -1);
+    const recentFrom = addDays(today, -RECENT_WINDOW_DAYS);
     const completed = new Set(store.completedDates(from, to));
     const out: CatchUpResult = { recorded: 0, missing: 0, clamped: 0, failed: [] };
     let fetched = false;
@@ -157,10 +174,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         const rows = [...(await reader.summaryFor(wanted, range.from, range.to))];
         throwIfAborted();
         const missing = rows.filter(([, r]) => r.source === "missing").length;
-        // Nothing at all for a whole fleet means Traccar was not ready, not that nobody moved. A top-up is exempt:
-        // a newly added device legitimately has no data yet.
+        // Nothing at all for a whole fleet on a recent date means Traccar was not ready, not that nobody moved.
+        // A top-up is exempt: a device added later keeps a permanent "missing" row for the older dates, by design.
         if (!topUp && missing === rows.length) {
-          throw new TraccarError("transient", `Traccar returned no data for any device on ${date}`, "/api/reports/summary");
+          if (date >= recentFrom) {
+            throw new TraccarError("transient", `Traccar returned no data for any device on ${date}`, "/api/reports/summary");
+          }
+          log("info", "odometer.run.empty_day", { date, devices: rows.length });
         }
         const { clamped } = store.recordDay(date, rows.map(([deviceId, r]) => ({ deviceId, km: r.km, source: r.source })), now().toISOString());
         out.recorded++;
@@ -179,6 +199,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   async function execute(): Promise<void> {
     disarm();
     if (stopped) return;
+    failedDates = [];
     const startedAt = now().getTime();
     try {
       throwIfAborted();
@@ -188,7 +209,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (ids.length === 0) throw new TraccarError("transient", "Traccar returned no devices", "/api/devices");
       // Daily km first: it is the irreplaceable data. Meters can always be seeded later.
       const res = await catchUp(ids);
-      await seedMeters(ids);
+      const seeded = await seedMeters(ids);
       failedDates = res.failed.map((f) => f.date);
       log("info", "odometer.run.done", {
         devices: ids.length,
@@ -198,8 +219,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         failedDates,
         durationMs: now().getTime() - startedAt,
       });
-      if (res.failed.length > 0) {
-        lastErrorKind = res.failed.at(-1)!.kind;
+      if (res.failed.length > 0 || seeded.authError) {
+        lastErrorKind = seeded.authError ? "auth" : res.failed.at(-1)!.kind;
         lastErrorAt = now().toISOString();
         consecutiveFailures++;
       } else {

@@ -15,7 +15,13 @@ function fatal(event: string, error: unknown): never {
   process.exit(1);
 }
 
-process.on("unhandledRejection", (error) => fatal("odometer.unhandled_rejection", error));
+// Once the app is running a rejection takes the normal shutdown path (exit code 1); before that there is nothing to close.
+let shutdown: ((signal: string, exitCode?: number) => Promise<void>) | null = null;
+process.on("unhandledRejection", (error) => {
+  if (!shutdown) return fatal("odometer.unhandled_rejection", error);
+  log("error", "odometer.unhandled_rejection", { error });
+  void shutdown("unhandledRejection", 1);
+});
 
 let config: ReturnType<typeof loadConfig>;
 let store: OdometerStore;
@@ -54,7 +60,7 @@ app.listen(config.port, () => {
   scheduler.start();
 });
 
-const shutdown = createShutdown({
+shutdown = createShutdown({
   abort: () => stopSignal.abort(),
   scheduler,
   server: app,
@@ -64,4 +70,4 @@ const shutdown = createShutdown({
   setTimer: (fn, ms) => setTimeout(fn, ms).unref(),
   forceExitMs: FORCE_EXIT_MS,
 });
-for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => void shutdown(signal));
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => void shutdown?.(signal));

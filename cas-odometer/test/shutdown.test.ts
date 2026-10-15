@@ -59,3 +59,10 @@ test("an error in the shutdown chain logs and exits 1", async () => {
   assert.deepEqual(s.exits, [1]);
   assert.ok(s.logs.includes("odometer.shutdown.failed"));
 });
+
+test("a fatal error goes through the same path and exits 1 after closing the store", async () => {
+  const s = setup();
+  await s.shutdown("unhandledRejection", 1);
+  assert.deepEqual(s.order, ["abort", "stop", "server.close", "idle", "store.close"]);
+  assert.deepEqual(s.exits, [1]);
+});
