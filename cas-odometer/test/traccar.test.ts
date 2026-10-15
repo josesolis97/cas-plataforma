@@ -1,0 +1,190 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { TraccarError, createTraccarReader, getOnly } from "../src/traccar";
+
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+const reader = (handler: (url: URL) => Response) => {
+  const urls: URL[] = [];
+  const fake = (async (u: string | URL) => {
+    const url = new URL(String(u));
+    urls.push(url);
+    return handler(url);
+  }) as typeof fetch;
+  return { urls, t: createTraccarReader({ fetch: fake, traccarUrl: "http://traccar.test", token: "tok" }) };
+};
+
+const FROM = new Date("2026-03-10T03:00:00Z");
+const TO = new Date("2026-03-11T03:00:00Z");
+
+test("listDevices returns ids", async () => {
+  const { t } = reader(() => json([{ id: 1, name: "A" }, { id: 2, name: "B" }, { name: "bad" }]));
+  assert.deepEqual(await t.listDevices(), [1, 2]);
+});
+
+test("summary sends one explicit range with daily=false and converts meters to km", async () => {
+  const { t, urls } = reader(() => json([{ deviceId: 1, distance: 12_345.6 }, { deviceId: 2, distance: -50 }]));
+  const out = await t.summary([1, 2], FROM, TO);
+  assert.equal(urls.length, 1);
+  assert.equal(urls[0]!.pathname, "/api/reports/summary");
+  assert.deepEqual(urls[0]!.searchParams.getAll("deviceId"), ["1", "2"]);
+  assert.equal(urls[0]!.searchParams.get("daily"), "false");
+  assert.equal(urls[0]!.searchParams.get("from"), FROM.toISOString());
+  assert.equal(urls[0]!.searchParams.get("to"), TO.toISOString());
+  assert.ok(Math.abs(out.get(1)! - 12.3456) < 1e-9);
+  assert.ok(Math.abs(out.get(2)! + 0.05) < 1e-9); // clamping is the store's job
+});
+
+test("summary chunks device ids by 50", async () => {
+  const ids = Array.from({ length: 120 }, (_, i) => i + 1);
+  const { t, urls } = reader(() => json([]));
+  await t.summary(ids, FROM, TO);
+  assert.deepEqual(urls.map((u) => u.searchParams.getAll("deviceId").length), [50, 50, 20]);
+});
+
+test("summary with no devices makes no request", async () => {
+  const { t, urls } = reader(() => json([]));
+  assert.equal((await t.summary([], FROM, TO)).size, 0);
+  assert.equal(urls.length, 0);
+});
+
+test("latestPosition maps odometer first (device) then totalDistance (gps), meters to km", async () => {
+  let r = reader(() => json([{ id: 9, attributes: { odometer: 150_000, totalDistance: 1 } }]));
+  assert.deepEqual(await r.t.latestPosition(1), { km: 150, source: "device", positionId: 9 });
+  assert.equal(r.urls[0]!.searchParams.get("deviceId"), "1");
+  r = reader(() => json([{ id: 10, attributes: { totalDistance: 2_500 } }]));
+  assert.deepEqual(await r.t.latestPosition(1), { km: 2.5, source: "gps", positionId: 10 });
+});
+
+test("latestPosition is null when the device has no position or no distance", async () => {
+  assert.equal(await reader(() => json([])).t.latestPosition(1), null);
+  assert.equal(await reader(() => json([{ id: 1, attributes: {} }])).t.latestPosition(1), null);
+});
+
+test("non-2xx or malformed payloads throw", async () => {
+  await assert.rejects(reader(() => json({}, 500)).t.listDevices());
+  await assert.rejects(reader(() => json({ not: "array" })).t.listDevices());
+  await assert.rejects(reader(() => json({ not: "array" })).t.summary([1], FROM, TO));
+});
+
+test("summaryFor returns an entry for EVERY requested id; absent ones are missing with 0 km", async () => {
+  const { t } = reader(() => json([{ deviceId: 1, distance: 2000 }]));
+  const out = await t.summaryFor([1, 2, 3], FROM, TO);
+  assert.deepEqual([...out.entries()], [
+    [1, { km: 2, source: "summary" }],
+    [2, { km: 0, source: "missing" }],
+    [3, { km: 0, source: "missing" }],
+  ]);
+});
+
+test("summary throws with no partial result when a later chunk fails", async () => {
+  const ids = Array.from({ length: 120 }, (_, i) => i + 1);
+  let n = 0;
+  const { t } = reader(() => (++n === 2 ? json({}, 503) : json([{ deviceId: 1, distance: 1000 }])));
+  await assert.rejects(t.summary(ids, FROM, TO), (e: unknown) => e instanceof TraccarError && e.kind === "transient");
+  n = 0;
+  await assert.rejects(t.summaryFor(ids, FROM, TO), TraccarError);
+});
+
+const kindOf = async (p: Promise<unknown>): Promise<TraccarError> => {
+  try {
+    await p;
+  } catch (e) {
+    assert.ok(e instanceof TraccarError, String(e));
+    return e;
+  }
+  throw new Error("expected a rejection");
+};
+
+test("HTTP statuses map to error kinds", async () => {
+  for (const [status, kind] of [[500, "transient"], [503, "transient"], [408, "transient"], [429, "transient"], [401, "auth"], [403, "auth"], [404, "protocol"], [400, "protocol"]] as const) {
+    const e = await kindOf(reader(() => json({}, status)).t.listDevices());
+    assert.equal(e.kind, kind, String(status));
+    assert.equal(e.status, status);
+    assert.equal(e.path, "/api/devices");
+  }
+});
+
+test("network failures, timeouts and aborts are transient and keep the cause", async () => {
+  const mk = (err: unknown) =>
+    createTraccarReader({ fetch: (async () => { throw err; }) as unknown as typeof fetch, traccarUrl: "http://t.test", token: "tok" });
+  const net = new TypeError("fetch failed");
+  const e1 = await kindOf(mk(net).listDevices());
+  assert.equal(e1.kind, "transient");
+  assert.equal(e1.cause, net);
+  assert.equal((await kindOf(mk(new DOMException("t", "TimeoutError")).listDevices())).kind, "transient");
+  assert.equal((await kindOf(mk(new DOMException("a", "AbortError")).listDevices())).kind, "transient");
+});
+
+test("a redirect is a protocol error, not a retryable network blip", async () => {
+  const f = (async () => { throw new TypeError("fetch failed", { cause: new Error("unexpected redirect") }); }) as unknown as typeof fetch;
+  const t = createTraccarReader({ fetch: f, traccarUrl: "http://t.test", token: "tok" });
+  assert.equal((await kindOf(t.listDevices())).kind, "protocol");
+});
+
+test("invalid JSON and wrong shapes are protocol errors", async () => {
+  const bad = createTraccarReader({
+    fetch: (async () => new Response("<html>", { status: 200 })) as typeof fetch,
+    traccarUrl: "http://t.test",
+    token: "tok",
+  });
+  const e = await kindOf(bad.listDevices());
+  assert.equal(e.kind, "protocol");
+  assert.ok(e.cause instanceof SyntaxError);
+  assert.equal((await kindOf(reader(() => json({ x: 1 })).t.listDevices())).kind, "protocol");
+});
+
+test("the token must be non-empty and free of whitespace and control characters", () => {
+  for (const token of ["", " ", "a b", "ab\n", "a\r\nX-Evil: 1", "\tabc"]) {
+    assert.throws(() => createTraccarReader({ fetch, traccarUrl: "http://t.test", token }), /token/i, JSON.stringify(token));
+  }
+});
+
+test("every request refuses redirects and carries a signal; the timeout is configurable", async () => {
+  const seen: RequestInit[] = [];
+  const f = (async (_u: string | URL, init?: RequestInit) => {
+    seen.push(init!);
+    return json([]);
+  }) as typeof fetch;
+  const t = createTraccarReader({ fetch: f, traccarUrl: "http://t.test", token: "tok", timeoutMs: 1234 });
+  await t.listDevices();
+  assert.equal(seen[0]!.redirect, "error");
+  assert.ok(seen[0]!.signal instanceof AbortSignal);
+});
+
+test("a configured timeout aborts a hanging request as a transient error", async () => {
+  const hang = ((_u: string | URL, init?: RequestInit) =>
+    new Promise((_res, rej) => init!.signal!.addEventListener("abort", () => rej(init!.signal!.reason)))) as unknown as typeof fetch;
+  const t = createTraccarReader({ fetch: hang, traccarUrl: "http://t.test", token: "tok", timeoutMs: 20 });
+  assert.equal((await kindOf(t.listDevices())).kind, "transient");
+});
+
+test("a caller AbortSignal is combined with the timeout", async () => {
+  const ctl = new AbortController();
+  const hang = ((_u: string | URL, init?: RequestInit) =>
+    new Promise((_res, rej) => init!.signal!.addEventListener("abort", () => rej(init!.signal!.reason)))) as unknown as typeof fetch;
+  const t = createTraccarReader({ fetch: hang, traccarUrl: "http://t.test", token: "tok", timeoutMs: 60_000, signal: ctl.signal });
+  const p = kindOf(t.listDevices());
+  ctl.abort();
+  assert.equal((await p).kind, "aborted");
+});
+
+test("getOnly refuses any method other than GET", async () => {
+  const guarded = getOnly((async () => json([])) as typeof fetch);
+  await guarded("http://t.test/x", { method: "GET" });
+  await guarded("http://t.test/x");
+  for (const method of ["POST", "PUT", "DELETE", "PATCH", "get"]) {
+    await assert.rejects(async () => guarded("http://t.test/x", { method }), /GET/, method);
+  }
+});
+
+test("a caller abort (shutdown) is reported as aborted, not transient", async () => {
+  const ctl = new AbortController();
+  const hang = ((_u: string | URL, init?: RequestInit) =>
+    new Promise((_res, rej) => init!.signal!.addEventListener("abort", () => rej(init!.signal!.reason)))) as unknown as typeof fetch;
+  const t = createTraccarReader({ fetch: hang, traccarUrl: "http://t.test", token: "tok", timeoutMs: 60_000, signal: ctl.signal });
+  const p = kindOf(t.listDevices());
+  ctl.abort();
+  assert.equal((await p).kind, "aborted");
+});
