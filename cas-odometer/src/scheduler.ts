@@ -1,23 +1,33 @@
 import { addDays, dateRange, dayRange, localDate, nextLocalMidnight } from "./localdate";
 import type { LogFn } from "./log";
 import type { OdometerStore } from "./store";
+import { abortableSleep } from "./sleep";
 import { TraccarError, type TraccarReader } from "./traccar";
 
 /** Waits before retrying after a transient failure; once exhausted the next nightly run is the retry. */
 export const RETRY_DELAYS_MS = [1 * 60_000, 5 * 60_000, 15 * 60_000] as const;
 /** The nightly run starts a few minutes after midnight so Traccar has closed the previous day. */
 const NIGHTLY_OFFSET_MS = 5 * 60_000;
-/** Pause between two backfilled dates so a 90-day first launch does not hammer Traccar. */
-const BACKFILL_GAP_MS = 250;
+/** Pause between two dates (and two meter seeds) so a 90-day first launch does not hammer Traccar. */
+const DEFAULT_THROTTLE_MS = 250;
+/** After the short retries are exhausted, keep trying this often until the nightly run. */
+const LONG_OUTAGE_RETRY_MS = 60 * 60_000;
 
 export interface SchedulerStatus {
   enabled: boolean;
   reason?: string;
   running: boolean;
-  /** ISO time of the last run that finished without errors. */
+  /** ISO time of the last run that finished with no failed dates. */
   lastSuccessAt: string | null;
   /** Kind of the last failed run (`transient|auth|protocol|unexpected`), cleared by the next success. */
   lastErrorKind: string | null;
+  lastErrorAt: string | null;
+  /** ISO time of the next armed run, null when none is armed. */
+  nextRunAt: string | null;
+  /** Failed runs since the last success. */
+  consecutiveFailures: number;
+  /** Dates the last run could not record because of a non-retryable error. */
+  failedDates: string[];
 }
 
 export interface Scheduler {
@@ -40,9 +50,19 @@ export interface SchedulerDeps {
   now?: () => Date;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
+  /** Pause used between dates and between meter seeds. The default wakes up early on shutdown. */
   sleep?: (ms: number) => Promise<void>;
+  /** Length of that pause. Default 250 ms. */
+  throttleMs?: number;
   /** Shutdown signal; once aborted no new work starts. */
   signal?: AbortSignal;
+}
+
+interface CatchUpResult {
+  recorded: number;
+  missing: number;
+  clamped: number;
+  failed: { date: string; kind: string }[];
 }
 
 export function createScheduler(deps: SchedulerDeps): Scheduler {
@@ -56,91 +76,168 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       return t;
     });
   const clearTimer = deps.clearTimer ?? ((h) => clearTimeout(h as NodeJS.Timeout));
-  const sleep = deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms).unref()));
+  const sleep = deps.sleep ?? ((ms) => abortableSleep(ms, deps.signal));
+  const throttleMs = deps.throttleMs ?? DEFAULT_THROTTLE_MS;
 
   let current: Promise<void> | null = null;
   let timer: unknown = null;
+  let nextRunAt: Date | null = null;
   let stopped = false;
-  let failures = 0;
+  let retryCount = 0;
+  let consecutiveFailures = 0;
   let lastSuccessAt: string | null = null;
   let lastErrorKind: string | null = null;
+  let lastErrorAt: string | null = null;
+  let failedDates: string[] = [];
 
-  const arm = (ms: number): void => {
+  const disarm = (): void => {
     if (timer !== null) clearTimer(timer);
-    timer = stopped ? null : setTimer(() => void runOnce(), ms);
+    timer = null;
+    nextRunAt = null;
   };
+  const arm = (ms: number): void => {
+    disarm();
+    if (stopped) return;
+    nextRunAt = new Date(now().getTime() + ms);
+    timer = setTimer(() => void runOnce(), ms);
+  };
+  const nightlyAt = (): number => nextLocalMidnight(now(), tz).getTime() + NIGHTLY_OFFSET_MS;
   const armNightly = (): void => {
-    failures = 0;
-    arm(nextLocalMidnight(now(), tz).getTime() + NIGHTLY_OFFSET_MS - now().getTime());
+    retryCount = 0;
+    arm(nightlyAt() - now().getTime());
   };
 
   const throwIfAborted = (): void => {
-    if (deps.signal?.aborted) throw new TraccarError("aborted", "scheduler stopped", "");
+    if (deps.signal?.aborted || stopped) throw new TraccarError("aborted", "scheduler stopped", "");
+  };
+  const pause = async (): Promise<void> => {
+    await sleep(throttleMs);
+    throwIfAborted();
   };
 
   /** Seeds the shared trip meter of devices that have none. No trip is created; a device without position is skipped. */
   async function seedMeters(ids: number[]): Promise<void> {
+    let first = true;
     for (const id of store.missingMeters(ids)) {
       throwIfAborted();
-      const pos = await reader.latestPosition(id);
-      if (pos) store.seedMeter(id, { km: pos.km, source: pos.source, positionId: pos.positionId }, now().toISOString());
+      if (!first) await pause();
+      first = false;
+      try {
+        const pos = await reader.latestPosition(id);
+        if (pos) store.seedMeter(id, { km: pos.km, source: pos.source, positionId: pos.positionId }, now().toISOString());
+      } catch (error) {
+        // One device must not block the others (or the daily km that is already stored); the next run retries it.
+        if (error instanceof TraccarError && error.kind === "aborted") throw error;
+        log("warn", "odometer.seed.failed", { deviceId: id, error });
+      }
     }
   }
 
-  /** Fills every date in [today - backfill, yesterday]; completed dates are only topped up for new devices. */
-  async function catchUp(ids: number[]): Promise<number> {
+  /**
+   * Fills every date in [today - backfill, yesterday]; completed dates are only topped up for new devices.
+   * transient/auth errors stop the run; any other error is isolated to its date and reported at the end.
+   */
+  async function catchUp(ids: number[]): Promise<CatchUpResult> {
     const today = localDate(now(), tz);
     const from = addDays(today, -deps.backfillDays);
     const to = addDays(today, -1);
     const completed = new Set(store.completedDates(from, to));
-    let recorded = 0;
+    const out: CatchUpResult = { recorded: 0, missing: 0, clamped: 0, failed: [] };
     let fetched = false;
     for (const date of dateRange(from, to)) {
-      const wanted = completed.has(date) ? store.missingDevices(date, ids) : ids;
+      const topUp = completed.has(date);
+      const wanted = topUp ? store.missingDevices(date, ids) : ids;
       if (wanted.length === 0) continue;
       throwIfAborted();
-      if (fetched) await sleep(BACKFILL_GAP_MS);
+      if (fetched) await pause();
       fetched = true;
-      const range = dayRange(date, tz);
-      // summaryFor throws if any chunk fails, so a day is only recorded (and marked complete) when all chunks arrived.
-      const rows = await reader.summaryFor(wanted, range.from, range.to);
-      store.recordDay(date, [...rows].map(([deviceId, r]) => ({ deviceId, km: r.km, source: r.source })), now().toISOString());
-      recorded++;
+      try {
+        const range = dayRange(date, tz);
+        // summaryFor throws if any chunk fails, so a day is only recorded (and marked complete) when all chunks arrived.
+        const rows = [...(await reader.summaryFor(wanted, range.from, range.to))];
+        throwIfAborted();
+        const missing = rows.filter(([, r]) => r.source === "missing").length;
+        // Nothing at all for a whole fleet means Traccar was not ready, not that nobody moved. A top-up is exempt:
+        // a newly added device legitimately has no data yet.
+        if (!topUp && missing === rows.length) {
+          throw new TraccarError("transient", `Traccar returned no data for any device on ${date}`, "/api/reports/summary");
+        }
+        const { clamped } = store.recordDay(date, rows.map(([deviceId, r]) => ({ deviceId, km: r.km, source: r.source })), now().toISOString());
+        out.recorded++;
+        out.missing += missing;
+        out.clamped += clamped;
+      } catch (error) {
+        if (error instanceof TraccarError && (error.kind === "aborted" || error.kind === "transient" || error.kind === "auth")) throw error;
+        const kind = error instanceof TraccarError ? error.kind : "unexpected";
+        out.failed.push({ date, kind });
+        log("error", "odometer.run.date_failed", { date, kind, error });
+      }
     }
-    return recorded;
+    return out;
   }
 
   async function execute(): Promise<void> {
-    if (timer !== null) clearTimer(timer);
-    timer = null;
+    disarm();
+    if (stopped) return;
+    const startedAt = now().getTime();
     try {
       throwIfAborted();
+      log("info", "odometer.run.start", { backfillDays: deps.backfillDays });
       const ids = await reader.listDevices();
       // An empty list would "complete" every day with nothing; treat it as a failed read instead.
       if (ids.length === 0) throw new TraccarError("transient", "Traccar returned no devices", "/api/devices");
+      // Daily km first: it is the irreplaceable data. Meters can always be seeded later.
+      const res = await catchUp(ids);
       await seedMeters(ids);
-      const days = await catchUp(ids);
-      lastSuccessAt = now().toISOString();
-      lastErrorKind = null;
-      log("info", "odometer.run.done", { devices: ids.length, daysRecorded: days });
+      failedDates = res.failed.map((f) => f.date);
+      log("info", "odometer.run.done", {
+        devices: ids.length,
+        daysRecorded: res.recorded,
+        missingCount: res.missing,
+        clamped: res.clamped,
+        failedDates,
+        durationMs: now().getTime() - startedAt,
+      });
+      if (res.failed.length > 0) {
+        lastErrorKind = res.failed.at(-1)!.kind;
+        lastErrorAt = now().toISOString();
+        consecutiveFailures++;
+      } else {
+        lastSuccessAt = now().toISOString();
+        lastErrorKind = null;
+        consecutiveFailures = 0;
+      }
       armNightly();
     } catch (err) {
       if (err instanceof TraccarError && err.kind === "aborted") return;
       const kind = err instanceof TraccarError ? err.kind : "unexpected";
       lastErrorKind = kind;
-      if (kind === "transient" && failures < RETRY_DELAYS_MS.length) {
-        const delay = RETRY_DELAYS_MS[failures++]!;
+      lastErrorAt = now().toISOString();
+      consecutiveFailures++;
+      if (kind !== "transient") {
+        // auth/protocol/unexpected need a human or a code fix: do not hot-loop, wait for the next nightly run.
+        log("error", "odometer.run.failed", { error: err, kind });
+        armNightly();
+        return;
+      }
+      if (retryCount < RETRY_DELAYS_MS.length) {
+        const delay = RETRY_DELAYS_MS[retryCount++]!;
         log("warn", "odometer.run.retry", { error: err, retryInMs: delay });
         arm(delay);
         return;
       }
-      // auth/protocol/unexpected need a human or a code fix: do not hot-loop, wait for the next nightly run.
-      log(kind === "transient" ? "warn" : "error", "odometer.run.failed", { error: err, kind });
-      armNightly();
+      if (retryCount === RETRY_DELAYS_MS.length) {
+        retryCount++;
+        log("error", "odometer.run.retries_exhausted", { error: err, consecutiveFailures, nextRetry: "hourly" });
+      }
+      // Long outage: keep trying hourly, but never later than the nightly run (which then takes over).
+      if (now().getTime() + LONG_OUTAGE_RETRY_MS < nightlyAt()) arm(LONG_OUTAGE_RETRY_MS);
+      else armNightly();
     }
   }
 
   function runOnce(): Promise<void> {
+    if (stopped) return Promise.resolve();
     if (!current) {
       current = execute().finally(() => {
         current = null;
@@ -157,10 +254,18 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     idle: () => current ?? Promise.resolve(),
     stop() {
       stopped = true;
-      if (timer !== null) clearTimer(timer);
-      timer = null;
+      disarm();
     },
-    status: () => ({ enabled: true, running: current !== null, lastSuccessAt, lastErrorKind }),
+    status: () => ({
+      enabled: true,
+      running: current !== null,
+      lastSuccessAt,
+      lastErrorKind,
+      lastErrorAt,
+      nextRunAt: nextRunAt?.toISOString() ?? null,
+      consecutiveFailures,
+      failedDates: [...failedDates],
+    }),
   };
 }
 
@@ -171,6 +276,16 @@ export function disabledScheduler(reason: string, log: LogFn): Scheduler {
     runOnce: () => Promise.resolve(),
     idle: () => Promise.resolve(),
     stop: () => {},
-    status: () => ({ enabled: false, reason, running: false, lastSuccessAt: null, lastErrorKind: null }),
+    status: () => ({
+      enabled: false,
+      reason,
+      running: false,
+      lastSuccessAt: null,
+      lastErrorKind: null,
+      lastErrorAt: null,
+      nextRunAt: null,
+      consecutiveFailures: 0,
+      failedDates: [],
+    }),
   };
 }

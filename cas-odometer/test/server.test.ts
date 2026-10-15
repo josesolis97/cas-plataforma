@@ -23,7 +23,17 @@ test("GET /odometer-api/health reports liveness, db and scheduler state", async 
     const body = (await res.json()) as Record<string, unknown>;
     assert.equal(body.status, "ok");
     assert.equal(body.db, "ok");
-    assert.deepEqual(body.scheduler, { enabled: false, reason: "no_token", running: false, lastSuccessAt: null, lastErrorKind: null });
+    assert.deepEqual(body.scheduler, {
+      enabled: false,
+      reason: "no_token",
+      running: false,
+      lastSuccessAt: null,
+      lastErrorKind: null,
+      lastErrorAt: null,
+      nextRunAt: null,
+      consecutiveFailures: 0,
+      failedDates: [],
+    });
   });
 });
 

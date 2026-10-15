@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createScheduler } from "../src/scheduler";
 import { OdometerStore } from "../src/store";
 import { createTraccarReader } from "../src/traccar";
+import { fakeTimers } from "./helpers";
 
 const TZ = "America/Argentina/Buenos_Aires";
 const NOW = new Date("2026-03-10T15:00:00Z");
@@ -26,8 +27,8 @@ function setup(deviceCount: number) {
     }
     return json([], 404);
   }) as typeof fetch;
-  const reader = createTraccarReader({ fetch: fake, traccarUrl: "http://traccar.test", token: "tok" });
-  const timers: { ms: number; fn: () => void }[] = [];
+  const reader = createTraccarReader({ fetch: fake, traccarUrl: "http://traccar.test", token: "tok", sleep: async () => {} });
+  const timers = fakeTimers();
   const scheduler = createScheduler({
     reader,
     store,
@@ -35,12 +36,8 @@ function setup(deviceCount: number) {
     backfillDays: 1,
     log: () => {},
     now: () => NOW,
-    setTimer: (fn, ms) => {
-      const t = { ms, fn };
-      timers.push(t);
-      return t;
-    },
-    clearTimer: () => {},
+    setTimer: timers.setTimer,
+    clearTimer: timers.clearTimer,
     sleep: async () => {},
   });
   return { store, state, scheduler, timers };
@@ -55,7 +52,7 @@ test("a date is complete only after every chunk succeeds; the retry then fills i
   assert.equal(scheduler.status().lastErrorKind, "transient");
 
   state.failSummaryChunk = -1;
-  timers.at(-1)!.fn();
+  timers.active().at(-1)!.fn();
   await scheduler.idle();
   assert.deepEqual(store.completedDates("2026-03-01", "2026-03-31"), ["2026-03-09"]);
   assert.equal(store.dailyRows("2026-03-09", "2026-03-09").length, 60);
