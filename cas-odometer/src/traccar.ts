@@ -1,9 +1,12 @@
+import { abortableSleep } from "./sleep";
+
 const DEFAULT_TIMEOUT_MS = 15_000;
 /**
  * Device ids per summary request. Each id becomes a `deviceId=` query parameter, so this keeps the URL far below
  * typical 8 KB request-line limits of proxies and Traccar's embedded server, even for large fleets.
  */
 const CHUNK = 50;
+const DEFAULT_CHUNK_GAP_MS = 250;
 
 export type TraccarErrorKind = "transient" | "auth" | "protocol" | "aborted";
 
@@ -42,6 +45,10 @@ export interface TraccarReaderDeps {
   timeoutMs?: number;
   /** Optional caller signal (e.g. shutdown); combined with the timeout. */
   signal?: AbortSignal;
+  /** Pause between the chunks of one summary call, to spread the load on Traccar. Default 250 ms. */
+  chunkGapMs?: number;
+  /** Replaceable for tests; the default wakes up early when `signal` aborts. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export interface DaySummary {
@@ -94,6 +101,8 @@ export function createTraccarReader(deps: TraccarReaderDeps): TraccarReader {
   }
   const send = getOnly(deps.fetch);
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const chunkGapMs = deps.chunkGapMs ?? DEFAULT_CHUNK_GAP_MS;
+  const sleep = deps.sleep ?? ((ms: number) => abortableSleep(ms, deps.signal));
 
   async function get(path: string, params: [string, string][] = []): Promise<unknown[]> {
     const qs = new URLSearchParams(params).toString();
@@ -135,6 +144,10 @@ export function createTraccarReader(deps: TraccarReaderDeps): TraccarReader {
     async summary(deviceIds, from, to) {
       const out = new Map<number, number>();
       for (let i = 0; i < deviceIds.length; i += CHUNK) {
+        if (i > 0) {
+          await sleep(chunkGapMs);
+          if (deps.signal?.aborted) throw new TraccarError("aborted", "Traccar summary aborted by caller", "/api/reports/summary");
+        }
         const params: [string, string][] = deviceIds.slice(i, i + CHUNK).map((id) => ["deviceId", String(id)]);
         params.push(["from", from.toISOString()], ["to", to.toISOString()], ["daily", "false"]);
         for (const row of (await get("/api/reports/summary", params)) as Record<string, unknown>[]) {

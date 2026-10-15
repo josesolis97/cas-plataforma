@@ -51,3 +51,9 @@ test("TRACCAR_URL must be a valid http(s) URL", () => {
   assert.throws(() => loadConfig({ TRACCAR_URL: "traccar-app:8082" }), /TRACCAR_URL/);
   assert.equal(loadConfig({ TRACCAR_URL: "https://t.test/" }).traccarUrl, "https://t.test");
 });
+
+test("Traccar request timeout: default 15000, configurable, invalid values fall back", () => {
+  assert.equal(loadConfig({}).traccarTimeoutMs, 15_000);
+  assert.equal(loadConfig({ ODOMETER_TRACCAR_TIMEOUT_MS: "30000" }).traccarTimeoutMs, 30_000);
+  for (const bad of ["0", "-5", "abc", "1.5"]) assert.equal(loadConfig({ ODOMETER_TRACCAR_TIMEOUT_MS: bad }).traccarTimeoutMs, 15_000, bad);
+});

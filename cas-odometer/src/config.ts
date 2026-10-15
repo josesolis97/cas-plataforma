@@ -9,6 +9,8 @@ export interface Config {
   backfillDays: number;
   /** IANA zone that defines a "day". */
   tz: string;
+  /** Per-request timeout against Traccar. */
+  traccarTimeoutMs: number;
 }
 
 type Env = Record<string, string | undefined>;
@@ -18,6 +20,7 @@ const DEFAULT_TRACCAR_URL = "http://traccar-app:8082";
 const DEFAULT_DB_PATH = "/data/odometer.db";
 const DEFAULT_PUBLIC_URL = "https://gps.castecnologia.com.ar";
 const DEFAULT_BACKFILL_DAYS = 90;
+const DEFAULT_TRACCAR_TIMEOUT_MS = 15_000;
 const DEFAULT_TZ = "America/Argentina/Buenos_Aires";
 
 /**
@@ -62,6 +65,7 @@ export function loadConfig(env: Env): Config {
     publicUrl: (get("ODOMETER_PUBLIC_URL") || get("PUBLIC_URL", DEFAULT_PUBLIC_URL)).replace(/\/+$/, ""),
     token: get("ODOMETER_TRACCAR_TOKEN"),
     backfillDays: positiveInt(get("ODOMETER_BACKFILL_DAYS"), DEFAULT_BACKFILL_DAYS),
+    traccarTimeoutMs: positiveInt(get("ODOMETER_TRACCAR_TIMEOUT_MS"), DEFAULT_TRACCAR_TIMEOUT_MS),
     tz: timeZone("ODOMETER_TZ", get("ODOMETER_TZ", DEFAULT_TZ)),
   };
 }
