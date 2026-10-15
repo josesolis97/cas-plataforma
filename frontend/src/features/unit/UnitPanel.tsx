@@ -88,9 +88,9 @@ export function UnitPanel({ unit, position, state, follow, onToggleFollow, onClo
 
             <Mileage unit={unit} position={position} />
 
-            <Sensors unit={unit} position={position} />
-
             <Address position={position} />
+
+            <Sensors unit={unit} position={position} />
 
             <div className="flex gap-2">
               <Button variant={follow ? 'default' : 'outline'} size="sm" className="flex-1" onClick={onToggleFollow}>
