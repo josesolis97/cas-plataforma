@@ -105,7 +105,14 @@ const toTrip = (r: TripRow): Trip => ({
   updatedAt: r.updated_at,
 });
 
-const placeholders = (n: number): string => Array.from({ length: n }, () => "?").join(",");
+/** Ceiling of any `IN (...)` list; callers (the API) refuse larger scopes before getting here. */
+export const MAX_IN_IDS = 500;
+
+const placeholders = (n: number): string => {
+  if (n > MAX_IN_IDS) throw new Error(`Refusing an IN list of ${n} ids (max ${MAX_IN_IDS})`);
+  return placeholdersOf(n);
+};
+const placeholdersOf = (n: number): string => Array.from({ length: n }, () => "?").join(",");
 
 const BUSY_TIMEOUT_MS = 5000;
 const READABLE_PRAGMAS = new Set(["journal_mode", "busy_timeout", "synchronous"]);

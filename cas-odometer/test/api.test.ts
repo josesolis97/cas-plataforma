@@ -22,6 +22,7 @@ const USERS: Record<string, FakeUser> = {
   ro: { id: 2, name: "Ro", devices: [1, 2], readonly: true },
   dro: { id: 3, name: "Dro", devices: [1, 2], deviceReadonly: true },
   one: { id: 4, name: "One", devices: [1] },
+  big: { id: 5, name: "Big", devices: Array.from({ length: 501 }, (_, i) => i + 1) },
 };
 
 /** Fake Traccar for the USER's cookie: only /api/session and /api/devices exist. */
@@ -699,4 +700,69 @@ test("trips by local day in a DST zone: 23:59:59.999, 00:00:00.000 and 00:00:00.
     assert.deepEqual(await day("2026-09-07"), ends.slice(4));
     assert.deepEqual(await day("2026-09-05"), ends.slice(0, 1));
   }, { tz: "America/Santiago" });
+});
+
+test("writes re-resolve the session fresh: a revoked session gets 401 even if it is cached", async () => {
+  await withApi(async (h) => {
+    assert.equal((await call(h, "/meter/1", { cookie: "ana" })).status, 200); // caches the session
+    delete USERS.ghost;
+    USERS.ghost = { id: 9, name: "Ghost", devices: [1, 2] };
+    try {
+      const daily = () => call(h, "/daily?deviceIds=all&from=2026-03-01&to=2026-03-02", { cookie: "ghost" });
+      assert.equal((await daily()).status, 200); // caches session and device list
+      delete USERS.ghost; // revoked in Traccar
+      assert.equal((await daily()).status, 200, "reads may use the cache");
+      assert.equal((await reset(h, "ghost")).status, 401);
+      assert.equal((await daily()).status, 401, "the failed fresh check evicted the cache");
+    } finally {
+      delete USERS.ghost;
+    }
+    assert.equal(h.store.trips([1], "2000-01-01T00:00:00.000Z", "2100-01-01T00:00:00.000Z").length, 0);
+  });
+});
+
+test("writes re-check readonly and device access fresh", async () => {
+  await withApi(async (h) => {
+    const u: FakeUser = { id: 8, name: "Flip", devices: [1, 2] };
+    USERS.flip = u;
+    try {
+      const id = (await reset(h, "flip")).body.trip.id as number;
+      await call(h, "/meter/1", { cookie: "flip" }); // cached as writable
+      u.readonly = true;
+      const baselineAt = h.store.meter(1)!.baselineAt;
+      assert.equal((await reset(h, "flip", baselineAt)).status, 403);
+      u.readonly = false;
+      assert.equal((await call(h, `/trips/${id}`, { cookie: "flip", method: "PATCH", body: { note: "x" } })).status, 200);
+      u.devices = [2]; // lost device 1 while the list is cached
+      assert.equal((await call(h, `/trips/${id}`, { cookie: "flip", method: "DELETE" })).status, 404);
+      assert.equal((await reset(h, "flip", baselineAt)).status, 403);
+    } finally {
+      delete USERS.flip;
+    }
+  });
+});
+
+test("a reset invalidates the live cache: the next GET meter does not use the stale position", async () => {
+  await withApi(async (h) => {
+    h.clock.step = 0;
+    h.position.current = { km: 100, source: "device", positionId: 5, positionAt: null };
+    assert.equal((await call(h, "/meter/1", { cookie: "ana" })).body.currentKm, 100); // cached at 100
+    h.position.current = { km: 130, source: "device", positionId: 6, positionAt: null };
+    const r = await reset(h);
+    assert.equal(r.status, 201);
+    const m = (await call(h, "/meter/1", { cookie: "ana" })).body;
+    assert.equal(m.currentKm, 130);
+    assert.equal(m.partialKm, 0);
+    assert.equal(m.clamped, false);
+  });
+});
+
+test("deviceIds=all is capped at 500 visible devices", async () => {
+  await withApi(async (h) => {
+    const r = await call(h, "/daily?deviceIds=all&from=2026-03-01&to=2026-03-02", { cookie: "big" });
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error, "too_many_devices");
+    assert.equal((await call(h, "/trips?deviceIds=all&from=2026-03-01&to=2026-03-02", { cookie: "big" })).status, 400);
+    assert.equal((await call(h, "/daily?deviceIds=1,2&from=2026-03-01&to=2026-03-02", { cookie: "big" })).status, 200);
+  });
 });

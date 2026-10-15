@@ -62,7 +62,8 @@ After the first start the scheduler backfills the last 90 days (about one reques
 
 All answers carry `cache-control: no-store`. Errors are `{ "error": "<code>" }`; UI text is the frontend's job.
 The user's own Traccar session (cookie) is used only for `GET /api/session` and `GET /api/devices`; a resolved
-session and device list are reused for 10 seconds. `/odometer-api/health` is for the container healthcheck and is
+session and device list are reused for 10 seconds (keyed by the `JSESSIONID` value only). Writes (reset, PATCH,
+DELETE) always re-check the session and device access fresh, so revocations apply at once. `/odometer-api/health` is for the container healthcheck and is
 answered 404 by nginx (it only matches the exact path, never a trailing slash).
 
 ### GET /meter/:deviceId
@@ -140,6 +141,9 @@ Trips are listed by the local day their `endedAt` falls in, newest first; soft-d
 PATCH takes exactly `{ "note": "text" | null }` and answers `200` with the trip. DELETE is a soft delete (`204`).
 A trip on a device the user cannot see answers 404, like a missing trip.
 
+`deviceIds=all` is refused with 400 `too_many_devices` when the user sees more than 500 devices; an explicit list takes
+at most 200 ids.
+
 Ranges: up to 31 days for several devices or `all`, 366 days for a single device.
 
 ### Error codes
@@ -149,6 +153,7 @@ Ranges: up to 31 days for several devices or `all`, 366 days for a single device
 | 400 | `{"error":"invalid_range"}` | `from`/`to` missing, not a real date, or `from` after `to` |
 | 400 | `{"error":"range_too_large"}` | More than 31 days (fleet or several devices) or 366 (single device) |
 | 400 | `{"error":"invalid_devices"}` | `deviceIds` missing, malformed or more than 200 ids |
+| 400 | `{"error":"too_many_devices"}` | `deviceIds=all` and the user sees more than 500 devices |
 | 400 | `{"error":"invalid_id"}` | Non-numeric device or trip id |
 | 400 | `{"error":"invalid_body"}` | Bad JSON, missing `expectedBaselineAt`, or extra keys on PATCH |
 | 400 | `{"error":"invalid_note"}` | Note not a string or over 500 characters after trim |

@@ -115,3 +115,43 @@ test("cache: bounded by max entries, oldest evicted first", async () => {
   await user.session("a");
   assert.equal(calls.length, 4);
 });
+
+test("cache key is the JSESSIONID value only: junk cookies do not create new entries", async () => {
+  const { user, calls } = fake(() => json(sessionBody));
+  await user.session("JSESSIONID=abc; _ga=1");
+  await user.session("_ga=2; JSESSIONID=abc; theme=dark");
+  await user.session("JSESSIONID=abc");
+  assert.equal(calls.length, 1);
+  await user.session("JSESSIONID=other; _ga=1");
+  assert.equal(calls.length, 2);
+  // Without a JSESSIONID the full header is the key.
+  await user.session("a=1");
+  await user.session("a=1");
+  await user.session("a=2");
+  assert.equal(calls.length, 4);
+});
+
+test("fresh session bypasses the cache, refreshes it on success and evicts it when revoked", async () => {
+  let status = 200;
+  const { user, calls } = fake(() => (status === 200 ? json(sessionBody) : json({}, status)));
+  await user.session("c");
+  await user.session("c", { fresh: true });
+  assert.equal(calls.length, 2);
+  await user.session("c");
+  assert.equal(calls.length, 2);
+  status = 401;
+  assert.equal(await user.session("c", { fresh: true }), null);
+  assert.equal(await user.session("c"), null);
+  assert.equal(calls.length, 4);
+});
+
+test("fresh canSeeDevice ignores the cached device list", async () => {
+  let visible = [1];
+  const { user, calls } = fake((u) => (u.pathname === "/api/session" ? json(sessionBody) : json(visible.map((id) => ({ id })))));
+  await user.session("c");
+  await user.visibleDevices("c");
+  visible = [];
+  assert.equal(await user.canSeeDevice("c", 1), true);
+  assert.equal(await user.canSeeDevice("c", 1, { fresh: true }), false);
+  assert.equal(calls.at(-1)!.url, "http://traccar.test/api/devices?id=1");
+});

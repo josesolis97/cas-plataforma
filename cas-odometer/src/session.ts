@@ -14,11 +14,16 @@ export interface UserSession {
 /** Thrown when Traccar cannot be reached or answers with something unexpected (not a 401/403/404). */
 export class UpstreamError extends Error {}
 
+/** `fresh` skips the cache (writes must see revocations at once); a fresh success may refresh the cache. */
+export interface Fresh {
+  fresh?: boolean;
+}
+
 export interface UserTraccar {
   /** Resolves the caller by forwarding their cookie to GET /api/session; null when there is no valid session. */
-  session(cookie: string | undefined): Promise<UserSession | null>;
+  session(cookie: string | undefined, opts?: Fresh): Promise<UserSession | null>;
   /** Whether the user can see the device, asked with the USER's cookie (GET /api/devices?id=). */
-  canSeeDevice(cookie: string, deviceId: number): Promise<boolean>;
+  canSeeDevice(cookie: string, deviceId: number, opts?: Fresh): Promise<boolean>;
   /** Every device the user can see (GET /api/devices), sorted by id. */
   visibleDevices(cookie: string): Promise<{ id: number; name: string }[]>;
 }
@@ -54,7 +59,11 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
   // Keyed by a hash so the raw session cookie is never held as a map key. Only successful sessions are cached, for
   // a short time: a revoked session or a changed `readonly` flag takes at most one TTL to show up.
   const cache = new Map<string, CacheEntry>();
-  const keyOf = (cookie: string): string => createHash("sha256").update(cookie).digest("hex");
+  // Only the JSESSIONID value identifies the session: other cookies (analytics, theme) must not create new entries.
+  const keyOf = (cookie: string): string => {
+    const id = /(?:^|;\s*)JSESSIONID=([^;]*)/.exec(cookie)?.[1];
+    return createHash("sha256").update(id ?? cookie).digest("hex");
+  };
   const cached = (cookie: string): CacheEntry | null => {
     const k = keyOf(cookie);
     const e = cache.get(k);
@@ -104,12 +113,15 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
   }
 
   return {
-    async session(cookie) {
+    async session(cookie, opts) {
       if (!cookie) return null;
-      const hit = cached(cookie);
+      const hit = opts?.fresh ? null : cached(cookie);
       if (hit) return hit.session;
       const res = await get("/api/session", cookie);
-      if (res.status === 401 || res.status === 403 || res.status === 404) return null;
+      if (res.status === 401 || res.status === 403 || res.status === 404) {
+        cache.delete(keyOf(cookie));
+        return null;
+      }
       if (!res.ok) throw new UpstreamError(`traccar answered ${res.status}`);
       const u = (await res.json().catch(() => null)) as Partial<UserSession> | null;
       if (!u || typeof u.id !== "number") return null;
@@ -124,8 +136,8 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
       return session;
     },
 
-    async canSeeDevice(cookie, deviceId) {
-      const hit = cached(cookie);
+    async canSeeDevice(cookie, deviceId, opts) {
+      const hit = opts?.fresh ? null : cached(cookie);
       if (hit?.devices) return hit.devices.some((d) => d.id === deviceId);
       return ((await devices(`/api/devices?id=${deviceId}`, cookie)) ?? []).some((d) => d.id === deviceId);
     },

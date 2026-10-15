@@ -25,6 +25,8 @@ const PREFIX = "/odometer-api";
 const MAX_NOTE = 500;
 const MAX_BODY_BYTES = 8 * 1024;
 const MAX_DEVICE_IDS = 200;
+/** `deviceIds=all` beyond this many visible devices is refused (also the store's IN-list ceiling). */
+const MAX_ALL_DEVICES = 500;
 const FLEET_MAX_DAYS = 31;
 const SINGLE_MAX_DAYS = 366;
 /** How long the current position and today km of a device are reused, so polling does not hammer Traccar. */
@@ -204,6 +206,7 @@ export function createApp(deps: AppDeps): Server {
     if (days > (single ? SINGLE_MAX_DAYS : FLEET_MAX_DAYS)) throw new HttpError(400, "range_too_large");
 
     const visible = await user.visibleDevices(cookie);
+    if (all && visible.length > MAX_ALL_DEVICES) throw new HttpError(400, "too_many_devices");
     const byId = new Map(visible.map((d) => [d.id, d]));
     if (!all && !requested.every((id) => byId.has(id))) throw new HttpError(403, "forbidden_device");
     const devices = (all ? visible : requested.map((id) => byId.get(id)!)).sort((a, b) => a.id - b.id);
@@ -240,7 +243,9 @@ export function createApp(deps: AppDeps): Server {
     }
 
     const cookie = firstHeader(req.headers.cookie);
-    const session = await user.session(cookie);
+    // Writes never trust the cache: a revoked session, a readonly flip or a lost device apply at once.
+    const fresh = { fresh: method !== "GET" };
+    const session = await user.session(cookie, fresh);
     if (!session || !cookie) return send(401, { error: "unauthorized" });
     const writable = canWrite(session);
 
@@ -295,7 +300,7 @@ export function createApp(deps: AppDeps): Server {
     const trip = store.trip(id);
     if (!trip) return send(404, { error: "not_found" });
     // Same answer as a missing trip, so ids cannot be probed for devices the user cannot see.
-    if (!(await user.canSeeDevice(cookie, trip.deviceId))) return send(404, { error: "not_found" });
+    if (!(await user.canSeeDevice(cookie, trip.deviceId, fresh))) return send(404, { error: "not_found" });
     if (method === "DELETE") {
       if (!store.softDelete(id, session.id, now().toISOString())) return send(404, { error: "not_found" });
       log("info", "odometer.trip.deleted", { tripId: id, deviceId: trip.deviceId, userId: session.id });
@@ -312,7 +317,7 @@ export function createApp(deps: AppDeps): Server {
     if (!isObject(body) || typeof body.expectedBaselineAt !== "string" || !body.expectedBaselineAt) throw new HttpError(400, "invalid_body");
     const expected = body.expectedBaselineAt;
     const note = parseNote(body.note);
-    if (!(await user.canSeeDevice(cookie, deviceId))) return send(403, { error: "forbidden_device" });
+    if (!(await user.canSeeDevice(cookie, deviceId, { fresh: true }))) return send(403, { error: "forbidden_device" });
 
     const meter = store.meter(deviceId);
     if (!meter) return send(404, { error: "no_meter" });
@@ -333,6 +338,7 @@ export function createApp(deps: AppDeps): Server {
       note,
     });
     if (!result) return send(409, { error: "stale_meter" });
+    liveCache.delete(deviceId);
     log("info", "odometer.meter.reset", { deviceId, userId: session.id, tripId: result.trip.id, km: result.trip.km });
     const fresh: Live = { pos, todayKm: null, liveError: null };
     return send(201, { trip: tripView(result.trip, session), meter: meterView(result.meter, session, fresh) });

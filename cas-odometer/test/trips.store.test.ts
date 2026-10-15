@@ -118,3 +118,11 @@ test("a trip with no km (source change) and a clamped one round-trip through the
   assert.equal(c.trip.km, 0);
   assert.equal(c.meter.baselinePositionAt, null);
 });
+
+test("the IN lists are capped at 500 devices", () => {
+  const s = new OdometerStore(":memory:");
+  const ids = Array.from({ length: 501 }, (_, i) => i + 1);
+  assert.throws(() => s.dailyRowsFor(ids, "2026-03-01", "2026-03-02"), /500/);
+  assert.throws(() => s.trips(ids, T0, T1), /500/);
+  assert.deepEqual(s.trips(ids.slice(0, 500), T0, T1), []);
+});
