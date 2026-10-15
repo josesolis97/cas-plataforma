@@ -1,11 +1,11 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { addDays, assertLocalDate, localMidnight } from "./localdate";
+import { addDays, assertLocalDate, dateRange, localDate, localMidnight } from "./localdate";
 import { log } from "./log";
-import { closeSegment } from "./meter";
+import { closeSegment, partial, round3 } from "./meter";
 import type { Scheduler } from "./scheduler";
 import { UpstreamError, type UserSession, type UserTraccar } from "./session";
-import type { Baseline, Meter, OdometerStore, Trip } from "./store";
-import { TraccarError, type TraccarReader } from "./traccar";
+import type { Meter, OdometerStore, Trip } from "./store";
+import { TraccarError, type LatestPosition, type TraccarReader } from "./traccar";
 
 export interface AppDeps {
   store: OdometerStore;
@@ -13,7 +13,7 @@ export interface AppDeps {
   /** Calls made with the USER's cookie (session and device access). */
   user: UserTraccar;
   /** Technical-token reader; null when the token is not configured. */
-  reader: Pick<TraccarReader, "latestPosition"> | null;
+  reader: Pick<TraccarReader, "latestPosition" | "summaryFor"> | null;
   /** Public site URL; browsers must send an Origin/Referer that matches it on writes. */
   publicUrl: string;
   /** IANA zone that defines a "day". */
@@ -27,6 +27,10 @@ const MAX_BODY_BYTES = 8 * 1024;
 const MAX_DEVICE_IDS = 200;
 const FLEET_MAX_DAYS = 31;
 const SINGLE_MAX_DAYS = 366;
+/** How long the current position and today km of a device are reused, so polling does not hammer Traccar. */
+const LIVE_TTL_MS = 30_000;
+const REQUEST_TIMEOUT_MS = 30_000;
+const HEADERS_TIMEOUT_MS = 15_000;
 
 class HttpError extends Error {
   constructor(
@@ -39,20 +43,36 @@ class HttpError extends Error {
 
 const firstHeader = (v: string | string[] | undefined): string | undefined => (Array.isArray(v) ? v[0] : v);
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length;
-    if (size > MAX_BODY_BYTES) throw new HttpError(413, "body_too_large");
-    chunks.push(chunk as Buffer);
-  }
-  if (size === 0) return undefined;
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } catch {
-    throw new HttpError(400, "invalid_body");
-  }
+/**
+ * Reads a small JSON body. Past the limit it stops buffering, keeps discarding the rest (bounded by the server's
+ * requestTimeout) so the 413 can still be delivered, and fails.
+ */
+function readJson(req: IncomingMessage): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let tooLarge = false;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        if (!tooLarge) reject(new HttpError(413, "body_too_large"));
+        tooLarge = true;
+        chunks.length = 0;
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("error", reject);
+    req.on("end", () => {
+      if (tooLarge) return;
+      if (size === 0) return resolve(undefined);
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      } catch {
+        reject(new HttpError(400, "invalid_body"));
+      }
+    });
+  });
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -60,8 +80,10 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 /** Optional note: trimmed, empty becomes null, at most MAX_NOTE characters. */
 function parseNote(v: unknown): string | null {
   if (v === undefined || v === null) return null;
-  if (typeof v !== "string" || v.length > MAX_NOTE) throw new HttpError(400, "invalid_note");
-  return v.trim() || null;
+  if (typeof v !== "string") throw new HttpError(400, "invalid_note");
+  const note = v.trim();
+  if (note.length > MAX_NOTE) throw new HttpError(400, "invalid_note");
+  return note || null;
 }
 
 function parseId(raw: string): number {
@@ -72,13 +94,32 @@ function parseId(raw: string): number {
 
 const canWrite = (s: UserSession): boolean => !s.readonly && !s.deviceReadonly;
 
-const meterView = (m: Meter, session: UserSession) => ({
-  deviceId: m.deviceId,
-  baselineKm: m.baselineKm,
-  baselineSource: m.baselineSource,
-  baselineAt: m.baselineAt,
-  canReset: canWrite(session),
-});
+/** Live readings of a device, from the technical token. `pos` null = unknown (see `liveError`). */
+interface Live {
+  pos: LatestPosition | null;
+  todayKm: number | null;
+  liveError: "technical_token_missing" | "traccar_unavailable" | "no_position" | null;
+}
+
+const meterView = (m: Meter, session: UserSession, live: Live) => {
+  const cur = live.pos ? { km: live.pos.km, source: live.pos.source } : null;
+  const p = partial(m.baselineKm, m.baselineSource, cur);
+  return {
+    deviceId: m.deviceId,
+    baselineKm: m.baselineKm,
+    baselineSource: m.baselineSource,
+    baselineAt: m.baselineAt,
+    canReset: canWrite(session),
+    currentKm: live.pos ? round3(live.pos.km) : null,
+    currentSource: live.pos?.source ?? null,
+    positionAt: live.pos?.positionAt ?? null,
+    partialKm: p.partialKm,
+    sourceMismatch: p.sourceMismatch,
+    clamped: p.clamped,
+    todayKm: live.todayKm,
+    liveError: live.liveError,
+  };
+};
 
 const tripView = (t: Trip, session: UserSession) => ({
   id: t.id,
@@ -88,6 +129,7 @@ const tripView = (t: Trip, session: UserSession) => ({
   km: t.km,
   source: t.source,
   sourceMismatch: t.sourceMismatch,
+  clamped: t.clamped,
   userName: t.userName,
   note: t.note,
   canEdit: canWrite(session),
@@ -98,7 +140,7 @@ export function createApp(deps: AppDeps): Server {
   const now = deps.now ?? (() => new Date());
   const publicOrigin = new URL(deps.publicUrl).origin;
 
-  async function latest(deviceId: number): Promise<Baseline | null> {
+  async function latest(deviceId: number): Promise<LatestPosition | null> {
     if (!reader) throw new HttpError(503, "technical_token_missing");
     try {
       return await reader.latestPosition(deviceId);
@@ -108,8 +150,37 @@ export function createApp(deps: AppDeps): Server {
     }
   }
 
+  const liveCache = new Map<number, { at: number; value: Live }>();
+
+  /** Current position plus today's km (local midnight until now) of a device. Only complete answers are cached. */
+  async function live(deviceId: number): Promise<Live> {
+    const at = now();
+    const hit = liveCache.get(deviceId);
+    if (hit && at.getTime() - hit.at < LIVE_TTL_MS) return hit.value;
+    if (!reader) return { pos: null, todayKm: null, liveError: "technical_token_missing" };
+    let pos: LatestPosition | null;
+    try {
+      pos = await reader.latestPosition(deviceId);
+    } catch (err) {
+      if (err instanceof TraccarError) return { pos: null, todayKm: null, liveError: "traccar_unavailable" };
+      throw err;
+    }
+    let todayKm: number | null = null;
+    let liveError: Live["liveError"] = pos ? null : "no_position";
+    try {
+      const today = await reader.summaryFor([deviceId], localMidnight(localDate(at, tz), tz), at);
+      todayKm = round3(today.get(deviceId)?.km ?? 0);
+    } catch (err) {
+      if (!(err instanceof TraccarError)) throw err;
+      liveError = "traccar_unavailable";
+    }
+    const value: Live = { pos, todayKm, liveError };
+    if (!liveError) liveCache.set(deviceId, { at: at.getTime(), value });
+    return value;
+  }
+
   /** Query `deviceIds` (`all` or a comma list) plus `from`/`to`, checked against the user's visible devices. */
-  async function selection(url: URL, cookie: string): Promise<{ ids: number[]; from: string; to: string }> {
+  async function selection(url: URL, cookie: string): Promise<{ ids: number[]; devices: { id: number; name: string }[]; from: string; to: string }> {
     const from = url.searchParams.get("from") ?? "";
     const to = url.searchParams.get("to") ?? "";
     try {
@@ -132,15 +203,11 @@ export function createApp(deps: AppDeps): Server {
     const single = !all && requested.length === 1;
     if (days > (single ? SINGLE_MAX_DAYS : FLEET_MAX_DAYS)) throw new HttpError(400, "range_too_large");
 
-    if (single) {
-      if (!(await user.canSeeDevice(cookie, requested[0]!))) throw new HttpError(403, "forbidden_device");
-      return { ids: requested, from, to };
-    }
-    const visible = (await user.visibleDevices(cookie)).map((d) => d.id);
-    if (all) return { ids: visible, from, to };
-    const allowed = new Set(visible);
-    if (!requested.every((id) => allowed.has(id))) throw new HttpError(403, "forbidden_device");
-    return { ids: requested, from, to };
+    const visible = await user.visibleDevices(cookie);
+    const byId = new Map(visible.map((d) => [d.id, d]));
+    if (!all && !requested.every((id) => byId.has(id))) throw new HttpError(403, "forbidden_device");
+    const devices = (all ? visible : requested.map((id) => byId.get(id)!)).sort((a, b) => a.id - b.id);
+    return { ids: devices.map((d) => d.id), devices, from, to };
   }
 
   async function route(req: IncomingMessage, path: string, url: URL, send: (status: number, body: unknown) => void) {
@@ -186,21 +253,27 @@ export function createApp(deps: AppDeps): Server {
         const pos = await latest(deviceId);
         store.seedMeter(deviceId, pos, now().toISOString());
         meter = store.meter(deviceId)!;
-      } else if (meter.baselineKm === null && reader) {
-        // Seeded before the device had a position: complete it now, but never fail a read over it.
-        try {
-          const pos = await latest(deviceId);
-          if (pos && store.fillBaseline(deviceId, pos, now().toISOString())) meter = store.meter(deviceId)!;
-        } catch (err) {
-          if (!(err instanceof HttpError)) throw err;
-        }
       }
-      return send(200, meterView(meter, session));
+      const lv = await live(deviceId);
+      if (meter.baselineKm === null && lv.pos && store.fillBaseline(deviceId, lv.pos, now().toISOString())) {
+        // Seeded before the device had a position: it starts counting now.
+        meter = store.meter(deviceId)!;
+      }
+      return send(200, meterView(meter, session, lv));
     }
 
     if (rest === "/daily") {
       const sel = await selection(url, cookie);
-      return send(200, { rows: store.dailyRowsFor(sel.ids, sel.from, sel.to), lastClosedDate: store.lastCompletedDate() });
+      // Zero-filled: every device x every closed day, so "no data" and "0 km" read the same way in tables and exports.
+      const last = store.lastCompletedDate();
+      const stored = new Map(store.dailyRowsFor(sel.ids, sel.from, sel.to).map((r) => [`${r.date}|${r.deviceId}`, r]));
+      const rows = [];
+      if (last) {
+        for (const date of dateRange(sel.from, last < sel.to ? last : sel.to)) {
+          for (const id of sel.ids) rows.push(stored.get(`${date}|${id}`) ?? { deviceId: id, date, km: 0, source: "none" });
+        }
+      }
+      return send(200, { devices: sel.devices, rows, lastClosedDate: last });
     }
 
     if (rest === "/trips") {
@@ -221,7 +294,8 @@ export function createApp(deps: AppDeps): Server {
     }
     const trip = store.trip(id);
     if (!trip) return send(404, { error: "not_found" });
-    if (!(await user.canSeeDevice(cookie, trip.deviceId))) return send(403, { error: "forbidden_device" });
+    // Same answer as a missing trip, so ids cannot be probed for devices the user cannot see.
+    if (!(await user.canSeeDevice(cookie, trip.deviceId))) return send(404, { error: "not_found" });
     if (method === "DELETE") {
       if (!store.softDelete(id, session.id, now().toISOString())) return send(404, { error: "not_found" });
       log("info", "odometer.trip.deleted", { tripId: id, deviceId: trip.deviceId, userId: session.id });
@@ -260,10 +334,11 @@ export function createApp(deps: AppDeps): Server {
     });
     if (!result) return send(409, { error: "stale_meter" });
     log("info", "odometer.meter.reset", { deviceId, userId: session.id, tripId: result.trip.id, km: result.trip.km });
-    return send(201, { trip: tripView(result.trip, session), meter: meterView(result.meter, session) });
+    const fresh: Live = { pos, todayKm: null, liveError: null };
+    return send(201, { trip: tripView(result.trip, session), meter: meterView(result.meter, session, fresh) });
   }
 
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     const send = (status: number, body: unknown) => {
       if (status === 204) {
         res.writeHead(204, { "cache-control": "no-store" });
@@ -275,7 +350,8 @@ export function createApp(deps: AppDeps): Server {
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
       const path = url.pathname.replace(/\/+$/, "") || "/";
-      if (req.method === "GET" && path === `${PREFIX}/health`) {
+      // Exact path only: a trailing slash is not health, so a proxy rule matching "/health" cannot be bypassed.
+      if (req.method === "GET" && url.pathname === `${PREFIX}/health`) {
         let db: "ok" | "error" = "ok";
         try {
           store.pragma("journal_mode");
@@ -288,10 +364,17 @@ export function createApp(deps: AppDeps): Server {
       if (!path.startsWith(`${PREFIX}/`)) return send(404, { error: "not_found" });
       await route(req, path, url, send);
     } catch (err) {
-      if (err instanceof HttpError) return send(err.status, { error: err.code });
+      if (err instanceof HttpError) {
+        // The unread rest of an oversized body is being discarded; do not reuse the connection afterwards.
+        if (err.status === 413) res.setHeader("connection", "close");
+        return send(err.status, { error: err.code });
+      }
       if (err instanceof UpstreamError) return send(503, { error: "traccar_unavailable" });
       log("error", "odometer.request.failed", { error: err });
       send(500, { error: "internal" });
     }
   });
+  server.requestTimeout = REQUEST_TIMEOUT_MS;
+  server.headersTimeout = HEADERS_TIMEOUT_MS;
+  return server;
 }
