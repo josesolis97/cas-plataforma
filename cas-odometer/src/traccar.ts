@@ -62,6 +62,8 @@ export interface LatestPosition {
   /** `device` = hardware odometer, `gps` = Traccar's accumulated totalDistance. */
   source: "device" | "gps";
   positionId: number;
+  /** Fix time of the position (ISO), or null when Traccar did not report a valid one. */
+  positionAt?: string | null;
 }
 
 /**
@@ -178,7 +180,9 @@ export function createTraccarReader(deps: TraccarReaderDeps): TraccarReader {
       const odometer = num(attrs.odometer);
       const meters = odometer ?? num(attrs.totalDistance);
       if (meters === null) return null;
-      return { km: meters / 1000, source: odometer !== null ? "device" : "gps", positionId: id };
+      const fix = typeof p?.fixTime === "string" ? new Date(p.fixTime) : null;
+      const positionAt = fix && !Number.isNaN(fix.getTime()) ? fix.toISOString() : null;
+      return { km: meters / 1000, source: odometer !== null ? "device" : "gps", positionId: id, positionAt };
     },
   };
 }

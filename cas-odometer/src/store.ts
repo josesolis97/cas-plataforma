@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { log } from "./log";
 import { assertLocalDate } from "./localdate";
 import { migrate } from "./migrations";
+import type { TripDraft } from "./meter";
 
 export interface DailyRow {
   deviceId: number;
@@ -20,6 +21,8 @@ export interface Baseline {
   km: number;
   source: string;
   positionId: number | null;
+  /** Fix time of the position the baseline came from. */
+  positionAt?: string | null;
 }
 
 export interface Meter {
@@ -28,6 +31,7 @@ export interface Meter {
   baselineSource: string | null;
   baselineAt: string;
   baselinePositionId: number | null;
+  baselinePositionAt: string | null;
 }
 
 interface MeterRow {
@@ -36,7 +40,79 @@ interface MeterRow {
   baseline_source: string | null;
   baseline_at: string;
   baseline_position_id: number | null;
+  baseline_position_at: string | null;
 }
+
+export interface Trip extends TripDraft {
+  id: number;
+  deviceId: number;
+  userId: number | null;
+  userName: string | null;
+  note: string | null;
+  createdAt: string;
+  updatedAt: string | null;
+}
+
+export interface ResetInput {
+  deviceId: number;
+  /** Compare-and-swap token: the `baselineAt` the caller saw. */
+  expectedBaselineAt: string;
+  draft: TripDraft;
+  newBaseline: Baseline;
+  at: string;
+  user: { id: number; name: string };
+  note: string | null;
+}
+
+interface TripRow {
+  id: number;
+  device_id: number;
+  started_at: string;
+  ended_at: string;
+  start_km: number;
+  end_km: number;
+  km: number | null;
+  source: string;
+  source_mismatch: number;
+  clamped: number;
+  ended_position_at: string | null;
+  user_id: number | null;
+  user_name: string | null;
+  note: string | null;
+  created_at: string;
+  updated_at: string | null;
+}
+
+const TRIP_COLUMNS =
+  "id, device_id, started_at, ended_at, start_km, end_km, km, source, source_mismatch, clamped, ended_position_at, user_id, user_name, note, created_at, updated_at";
+
+const toTrip = (r: TripRow): Trip => ({
+  id: r.id,
+  deviceId: r.device_id,
+  startedAt: r.started_at,
+  endedAt: r.ended_at,
+  startKm: r.start_km,
+  endKm: r.end_km,
+  km: r.km,
+  source: r.source,
+  sourceMismatch: r.source_mismatch === 1,
+  clamped: r.clamped === 1,
+  endedPositionAt: r.ended_position_at,
+  userId: r.user_id,
+  userName: r.user_name,
+  note: r.note,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+/** Ceiling of any `IN (...)` list; callers (the API) refuse larger scopes before getting here. */
+export const MAX_IN_IDS = 500;
+
+const placeholders = (n: number): string => {
+  if (n > MAX_IN_IDS) throw new Error(`Refusing an IN list of ${n} ids (max ${MAX_IN_IDS})`);
+  return placeholdersOf(n);
+};
+const placeholdersOf = (n: number): string => Array.from({ length: n }, () => "?").join(",");
 
 const BUSY_TIMEOUT_MS = 5000;
 const READABLE_PRAGMAS = new Set(["journal_mode", "busy_timeout", "synchronous"]);
@@ -130,9 +206,9 @@ export class OdometerStore {
   seedMeter(deviceId: number, baseline: Baseline | null, at: string): void {
     this.db
       .prepare(
-        "INSERT OR IGNORE INTO trip_meters(device_id, baseline_km, baseline_source, baseline_at, baseline_position_id) VALUES (?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO trip_meters(device_id, baseline_km, baseline_source, baseline_at, baseline_position_id, baseline_position_at) VALUES (?, ?, ?, ?, ?, ?)",
       )
-      .run(deviceId, baseline?.km ?? null, baseline?.source ?? null, at, baseline?.positionId ?? null);
+      .run(deviceId, baseline?.km ?? null, baseline?.source ?? null, at, baseline?.positionId ?? null, baseline?.positionAt ?? null);
   }
 
   missingMeters(deviceIds: number[]): number[] {
@@ -141,7 +217,7 @@ export class OdometerStore {
   }
 
   meter(deviceId: number): Meter | null {
-    const r = this.db.prepare("SELECT device_id, baseline_km, baseline_source, baseline_at, baseline_position_id FROM trip_meters WHERE device_id = ?").get(deviceId) as MeterRow | undefined;
+    const r = this.db.prepare("SELECT device_id, baseline_km, baseline_source, baseline_at, baseline_position_id, baseline_position_at FROM trip_meters WHERE device_id = ?").get(deviceId) as MeterRow | undefined;
     if (!r) return null;
     return {
       deviceId: r.device_id,
@@ -149,6 +225,100 @@ export class OdometerStore {
       baselineSource: r.baseline_source,
       baselineAt: r.baseline_at,
       baselinePositionId: r.baseline_position_id,
+      baselinePositionAt: r.baseline_position_at,
     };
+  }
+
+  /** Newest local date with a completed run, or null when none ran yet. */
+  lastCompletedDate(): string | null {
+    const r = this.db.prepare("SELECT MAX(date) AS d FROM daily_runs").get() as { d: string | null };
+    return r.d;
+  }
+
+  dailyRowsFor(deviceIds: number[], from: string, to: string): DailyRow[] {
+    if (deviceIds.length === 0) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT device_id, date, km, source FROM daily_km WHERE date BETWEEN ? AND ? AND device_id IN (${placeholders(deviceIds.length)}) ORDER BY date, device_id`,
+      )
+      .all(from, to, ...deviceIds) as { device_id: number; date: string; km: number; source: string }[];
+    return rows.map((r) => ({ deviceId: r.device_id, date: r.date, km: r.km, source: r.source }));
+  }
+
+  /**
+   * Gives a baseline to a meter that was seeded before its device had any position. Only ever fills once, and the
+   * segment starts at `at` (the fill time). That is safe for the reset compare-and-swap: no reset can run while
+   * `baseline_km` is null.
+   */
+  fillBaseline(deviceId: number, baseline: Baseline, at: string): boolean {
+    const r = this.db
+      .prepare(
+        "UPDATE trip_meters SET baseline_km = ?, baseline_source = ?, baseline_position_id = ?, baseline_position_at = ?, baseline_at = ? WHERE device_id = ? AND baseline_km IS NULL",
+      )
+      .run(baseline.km, baseline.source, baseline.positionId, baseline.positionAt ?? null, at, deviceId);
+    return Number(r.changes) === 1;
+  }
+
+  /**
+   * Closes the open segment as a trip and opens the new baseline, in one write transaction. The meter row is moved
+   * with `WHERE baseline_at = expected`: if another reset got there first it matches no row and nothing is written
+   * (returns null), so concurrent resets cannot create duplicate trips.
+   */
+  resetMeter(input: ResetInput): { trip: Trip; meter: Meter } | null {
+    const d = input.draft;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const moved = this.db
+        .prepare(
+          "UPDATE trip_meters SET baseline_km = ?, baseline_source = ?, baseline_at = ?, baseline_position_id = ?, baseline_position_at = ?, opened_by = ? WHERE device_id = ? AND baseline_at = ?",
+        )
+        .run(input.newBaseline.km, input.newBaseline.source, input.at, input.newBaseline.positionId, input.newBaseline.positionAt ?? null, input.user.id, input.deviceId, input.expectedBaselineAt);
+      if (Number(moved.changes) !== 1) {
+        this.db.exec("ROLLBACK");
+        return null;
+      }
+      const ins = this.db
+        .prepare(
+          "INSERT INTO trips(device_id, started_at, ended_at, start_km, end_km, km, source, source_mismatch, clamped, ended_position_at, user_id, user_name, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run(input.deviceId, d.startedAt, d.endedAt, d.startKm, d.endKm, d.km, d.source, d.sourceMismatch ? 1 : 0, d.clamped ? 1 : 0, d.endedPositionAt, input.user.id, input.user.name, input.note, input.at);
+      this.db.exec("COMMIT");
+      return { trip: this.trip(Number(ins.lastInsertRowid))!, meter: this.meter(input.deviceId)! };
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // keep the original error
+      }
+      throw err;
+    }
+  }
+
+  /** A live (not soft-deleted) trip. */
+  trip(id: number): Trip | null {
+    const r = this.db.prepare(`SELECT ${TRIP_COLUMNS} FROM trips WHERE id = ? AND deleted_at IS NULL`).get(id) as TripRow | undefined;
+    return r ? toTrip(r) : null;
+  }
+
+  /** Live trips of the devices that ended in `[fromIso, toIso)`, newest first. */
+  trips(deviceIds: number[], fromIso: string, toIso: string): Trip[] {
+    if (deviceIds.length === 0) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT ${TRIP_COLUMNS} FROM trips WHERE deleted_at IS NULL AND ended_at >= ? AND ended_at < ? AND device_id IN (${placeholders(deviceIds.length)}) ORDER BY ended_at DESC, id DESC`,
+      )
+      .all(fromIso, toIso, ...deviceIds) as unknown as TripRow[];
+    return rows.map(toTrip);
+  }
+
+  setNote(id: number, note: string | null, at: string): Trip | null {
+    const r = this.db.prepare("UPDATE trips SET note = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL").run(note, at, id);
+    return Number(r.changes) === 1 ? this.trip(id) : null;
+  }
+
+  /** Soft delete: the row stays for audit, daily km is untouched. */
+  softDelete(id: number, userId: number, at: string): boolean {
+    const r = this.db.prepare("UPDATE trips SET deleted_at = ?, deleted_by = ? WHERE id = ? AND deleted_at IS NULL").run(at, userId, id);
+    return Number(r.changes) === 1;
   }
 }

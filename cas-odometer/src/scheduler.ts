@@ -135,7 +135,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       first = false;
       try {
         const pos = await reader.latestPosition(id);
-        if (pos) store.seedMeter(id, { km: pos.km, source: pos.source, positionId: pos.positionId }, now().toISOString());
+        if (pos) store.seedMeter(id, { km: pos.km, source: pos.source, positionId: pos.positionId, positionAt: pos.positionAt }, now().toISOString());
       } catch (error) {
         // One device must not block the others (or the daily km that is already stored); the next run retries it.
         if (error instanceof TraccarError && error.kind === "aborted") throw error;

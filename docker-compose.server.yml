@@ -5,6 +5,7 @@
 #                                                                          ├─ /nominatim/reverse ──▶ traccar-nominatim:8080
 #                                                                          ├─ /audit/* ──▶ cas-audit:3000
 #                                                                          ├─ /share-api/* ──▶ cas-share:3000
+#                                                                          ├─ /odometer-api/* ──▶ cas-odometer:3000 (health is not public)
 #                                                                          └─ rest   ──▶ static frontend
 #
 # Production Traccar is not modified: its position/event forwarding is already used by
@@ -82,9 +83,47 @@ services:
     networks:
       - npm_default
 
+  # Daily km snapshots and shared trip meter. Internal only: no published port, nginx proxies /odometer-api/.
+  # Secrets (ODOMETER_TRACCAR_TOKEN) live in cas-odometer/.env. Deploy it alone, never with a bare `up -d`:
+  #   docker compose -f docker-compose.server.yml up -d --no-deps odometer
+  odometer:
+    build: ./cas-odometer
+    image: cas-plataforma-odometer
+    container_name: cas-odometer
+    restart: unless-stopped
+    # Optional on purpose: a missing file must not break compose for every other service. Without a token the
+    # service starts with its scheduler disabled (see cas-odometer/README.md).
+    env_file:
+      - path: ./cas-odometer/.env
+        required: false
+    environment:
+      TZ: America/Argentina/Buenos_Aires
+      TRACCAR_URL: http://traccar-app:8082
+      NODE_OPTIONS: --max-old-space-size=80
+      ODOMETER_PUBLIC_URL: ${ODOMETER_PUBLIC_URL:-https://gps.castecnologia.com.ar}
+    volumes:
+      - cas-odometer-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    pids_limit: 100
+    stop_grace_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    networks:
+      - npm_default
+
 volumes:
   cas-audit-data:
   cas-share-data:
+  cas-odometer-data:
 
 networks:
   npm_default:

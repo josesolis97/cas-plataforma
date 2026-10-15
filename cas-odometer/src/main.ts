@@ -4,6 +4,7 @@ import { loadConfig } from "./config";
 import { log } from "./log";
 import { createScheduler, disabledScheduler } from "./scheduler";
 import { createApp } from "./server";
+import { createUserTraccar } from "./session";
 import { createShutdown } from "./shutdown";
 import { OdometerStore } from "./store";
 import { createTraccarReader } from "./traccar";
@@ -35,15 +36,19 @@ try {
 
 const stopSignal = new AbortController();
 
-const scheduler = config.token
+const reader = config.token
+  ? createTraccarReader({
+      fetch,
+      traccarUrl: config.traccarUrl,
+      token: config.token,
+      timeoutMs: config.traccarTimeoutMs,
+      signal: stopSignal.signal,
+    })
+  : null;
+
+const scheduler = reader
   ? createScheduler({
-      reader: createTraccarReader({
-        fetch,
-        traccarUrl: config.traccarUrl,
-        token: config.token,
-        timeoutMs: config.traccarTimeoutMs,
-        signal: stopSignal.signal,
-      }),
+      reader,
       store,
       tz: config.tz,
       backfillDays: config.backfillDays,
@@ -52,7 +57,14 @@ const scheduler = config.token
     })
   : disabledScheduler("no_token", log);
 
-const app = createApp({ store, scheduler });
+const app = createApp({
+  store,
+  scheduler,
+  user: createUserTraccar({ fetch, traccarUrl: config.traccarUrl }),
+  reader,
+  publicUrl: config.publicUrl,
+  tz: config.tz,
+});
 app.on("error", (error) => fatal("odometer.server.failed", error));
 
 app.listen(config.port, () => {
