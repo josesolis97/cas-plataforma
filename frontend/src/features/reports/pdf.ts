@@ -1,5 +1,5 @@
 import { dayjs, formatDateTime } from '@/lib/format'
-import { cellText, dailyGrid, formatDay, TRIP_HEAD, tripGrid, tripsTotal, type DailyMatrix } from '@/features/odometer/kmRows'
+import { cellText, dailyGrid, periodText, TRIP_HEAD, tripGrid, tripsTotal, type DailyMatrix } from '@/features/odometer/kmRows'
 import { formatKm } from '@/features/odometer/partial'
 import type { Trip } from '@/features/odometer/service'
 
@@ -7,8 +7,6 @@ import type { Trip } from '@/features/odometer/service'
 
 export interface KmPdfInput {
   scopeName: string
-  from: string
-  to: string
   fleet: boolean
   matrix: DailyMatrix
   trips: Trip[]
@@ -33,7 +31,7 @@ export async function downloadKmPdf(input: KmPdfInput) {
   doc.text(
     [
       `${input.fleet ? 'Flota' : 'Unidad'}: ${input.scopeName}`,
-      `Período: ${formatDay(input.from)} al ${formatDay(input.to)}`,
+      `Período: ${periodText(input.matrix)}${input.matrix.cut ? ' (hasta el último día cerrado)' : ''}`,
       `Generado: ${dayjs().format('DD/MM/YYYY HH:mm')}`,
     ],
     MARGIN,
@@ -43,27 +41,33 @@ export async function downloadKmPdf(input: KmPdfInput) {
   const style = {
     styles: { fontSize: input.fleet ? 6 : 8, cellPadding: input.fleet ? 0.8 : 1.5 },
     headStyles: { fillColor: HEAD_FILL, textColor: 20, fontStyle: 'bold' as const },
-    footStyles: { fillColor: HEAD_FILL, textColor: 20, fontStyle: 'bold' as const },
     margin: { left: MARGIN, right: MARGIN },
   }
   const grid = dailyGrid(input.matrix, input.fleet)
-  const numeric = input.fleet ? grid.head.map((_, i) => i) : [1]
+  // Totals go in as a last body row: a foot row can be dropped when the table splits across pages sideways
+  const lastRow = grid.body.length
   autoTable(doc, {
     ...style,
     startY: 38,
     head: [grid.head],
-    body: grid.body.map((r) => r.map(cellText)),
-    foot: [grid.foot.map(cellText)],
-    showFoot: 'lastPage',
+    body: [...grid.body, grid.foot].map((r) => r.map(cellText)),
     horizontalPageBreak: true,
     horizontalPageBreakRepeat: 0,
-    columnStyles: Object.fromEntries(
-      numeric.filter((i) => i > 0 || !input.fleet).map((i) => [i, { halign: 'right' as const }]),
-    ),
+    columnStyles: Object.fromEntries(grid.head.map((_, i) => [i, { halign: i > 0 ? ('right' as const) : ('left' as const) }])),
+    didParseCell: (d) => {
+      if (d.section === 'body' && d.row.index === lastRow) {
+        d.cell.styles.fontStyle = 'bold'
+        d.cell.styles.fillColor = HEAD_FILL
+      }
+    },
   })
 
   // The trips table follows the daily one, on a new page when there is no room
-  const afterDaily = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 38
+  let afterDaily = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 38
+  if (afterDaily > doc.internal.pageSize.getHeight() - 40) {
+    doc.addPage()
+    afterDaily = MARGIN
+  }
   doc.setFontSize(11)
   doc.setTextColor(40)
   doc.text(`Viajes · ${formatKm(tripsTotal(input.trips))}`, MARGIN, afterDaily + 10)

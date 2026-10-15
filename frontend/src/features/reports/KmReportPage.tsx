@@ -1,3 +1,4 @@
+import type { UseQueryResult } from '@tanstack/react-query'
 import { Search } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import { Spinner } from '@/components/Spinner'
@@ -11,11 +12,12 @@ import {
   cellText,
   dailyGrid,
   defaultRange,
+  barsSummary,
   FLEET,
   formatDay,
+  kmSheets,
+  periodText,
   rangeError,
-  TRIP_HEAD,
-  tripGrid,
   tripsTotal,
   type DailyMatrix,
 } from '@/features/odometer/kmRows'
@@ -23,7 +25,7 @@ import { formatKm, formatNum } from '@/features/odometer/partial'
 import type { DailyReport, Trip } from '@/features/odometer/service'
 import { TripsTable } from '@/features/odometer/TripsTable'
 import { cn } from '@/lib/utils'
-import { downloadXlsx, xlsxDate, xlsxDateTime, xlsxKm } from './excel'
+import { downloadXlsx } from './excel'
 import { Empty, ExportButtons, Field, ReportTabs, Stat, Td, Th } from './ui'
 
 type Tab = 'daily' | 'trips'
@@ -85,17 +87,11 @@ export function KmReportPage() {
 
         {!search ? (
           <Empty>Elegí una unidad o todas, y el período, y generá el reporte.</Empty>
-        ) : daily.isPending || trips.isPending ? (
-          <Empty>
-            <Spinner />
-          </Empty>
-        ) : daily.isError || trips.isError ? (
-          <Empty>No se pudo generar el reporte: {(daily.error ?? trips.error)?.message}</Empty>
         ) : (
           <Results
             search={search}
-            report={daily.data}
-            trips={trips.data}
+            daily={daily}
+            trips={trips}
             tab={tab}
             onTab={setTab}
             deviceName={deviceName}
@@ -109,28 +105,46 @@ export function KmReportPage() {
 
 interface ResultsProps {
   search: KmQuery
-  report: DailyReport
-  trips: Trip[]
+  daily: UseQueryResult<DailyReport>
+  trips: UseQueryResult<Trip[]>
   tab: Tab
   onTab: (t: Tab) => void
   deviceName: (id: number) => string
   scopeName: string
 }
 
-function Results({ search, report, trips, tab, onTab, deviceName, scopeName }: ResultsProps) {
+/** Loading or error state of one tab: a failure in one query never blocks the other tab */
+function pending(q: UseQueryResult<unknown>) {
+  if (q.isPending)
+    return (
+      <Empty>
+        <Spinner />
+      </Empty>
+    )
+  if (q.isError) return <Empty>No se pudo generar el reporte: {q.error.message}</Empty>
+  return null
+}
+
+function Results({ search, daily, trips, tab, onTab, deviceName, scopeName }: ResultsProps) {
   const fleet = search.target === FLEET
-  const matrix = useMemo(() => buildMatrix(report), [report])
+  const matrix = useMemo(
+    () => (daily.data ? buildMatrix(daily.data, { from: search.from, to: search.to }) : null),
+    [daily.data, search.from, search.to],
+  )
   const fileName = (ext: string) =>
     `kilometraje_${scopeName.replace(/[^\p{L}\p{N}_-]+/gu, '_')}_${search.from.replaceAll('-', '')}-${search.to.replaceAll('-', '')}.${ext}`
+  // Exports carry both tables, so they wait until both loaded
+  const ready = matrix && trips.data ? { matrix, trips: trips.data } : null
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <nav className="glass flex w-fit gap-1 rounded-xl p-1">
+        <nav aria-label="Secciones del reporte" className="glass flex w-fit gap-1 rounded-xl p-1">
           {TABS.map((t) => (
             <button
               key={t.id}
               type="button"
+              aria-pressed={tab === t.id}
               onClick={() => onTab(t.id)}
               className={cn(
                 'rounded-lg px-3 py-1.5 text-xs font-medium transition-all',
@@ -141,27 +155,29 @@ function Results({ search, report, trips, tab, onTab, deviceName, scopeName }: R
             </button>
           ))}
         </nav>
-        <ExportButtons
-          onXlsx={() => downloadXlsx(fileName('xlsx'), kmSheets(matrix, trips, fleet, deviceName))}
-          onPdf={async () => {
-            const { downloadKmPdf } = await import('./pdf')
-            await downloadKmPdf({
-              scopeName,
-              from: search.from,
-              to: search.to,
-              fleet,
-              matrix,
-              trips,
-              deviceName,
-              fileName: fileName('pdf'),
-            })
-          }}
-        />
+        {ready && (
+          <ExportButtons
+            onXlsx={() => downloadXlsx(fileName('xlsx'), kmSheets(ready.matrix, ready.trips, fleet, deviceName))}
+            onPdf={async () => {
+              const { downloadKmPdf } = await import('./pdf')
+              await downloadKmPdf({
+                scopeName,
+                fleet,
+                matrix: ready.matrix,
+                trips: ready.trips,
+                deviceName,
+                fileName: fileName('pdf'),
+              })
+            }}
+          />
+        )}
       </div>
       {tab === 'daily' ? (
-        <DailyTab matrix={matrix} fleet={fleet} lastClosed={report.lastClosedDate} scopeName={scopeName} />
+        (pending(daily) ?? (
+          <DailyTab matrix={matrix!} fleet={fleet} lastClosed={daily.data!.lastClosedDate} scopeName={scopeName} />
+        ))
       ) : (
-        <TripsTab trips={trips} fleet={fleet} deviceName={deviceName} scopeName={scopeName} />
+        (pending(trips) ?? <TripsTab trips={trips.data!} fleet={fleet} deviceName={deviceName} scopeName={scopeName} />)
       )}
     </div>
   )
@@ -186,15 +202,26 @@ function DailyTab({ matrix, fleet, lastClosed, scopeName }: { matrix: DailyMatri
       </div>
       {!fleet && matrix.rows[0] && <Bars matrix={matrix} />}
       <section className="glass overflow-hidden rounded-2xl">
-        <h3 className="eyebrow border-b border-line px-4 py-2.5">Por día · {scopeName}</h3>
+        <h3 className="eyebrow border-b border-line px-4 py-2.5">
+          Por día · {scopeName} · {periodText(matrix)}
+        </h3>
         <div className="overflow-x-auto">{fleet ? <FleetMatrix matrix={matrix} /> : <SingleTable matrix={matrix} />}</div>
-        {lastClosed && (
-          <p className="border-t border-line px-4 py-2 text-xs text-muted">
-            Datos hasta el {formatDay(lastClosed)}. Los días sin lectura figuran sin datos y suman 0.
-          </p>
-        )}
+        <p className="border-t border-line px-4 py-2 text-xs text-muted">
+          {matrix.cut && lastClosed ? `El período se acortó: el último día cerrado es el ${formatDay(lastClosed)}. ` : ''}
+          Los días sin lectura figuran sin datos y suman 0.
+        </p>
       </section>
     </div>
+  )
+}
+
+/** Dash for sighted users, "sin datos" for screen readers */
+function NoData() {
+  return (
+    <>
+      <span aria-hidden>—</span>
+      <span className="sr-only">sin datos</span>
+    </>
   )
 }
 
@@ -248,9 +275,8 @@ function FleetMatrix({ matrix }: { matrix: DailyMatrix }) {
               <Td
                 key={i}
                 className={cn(i === 0 ? 'font-medium' : 'data text-right', v === null && 'text-faint', i === r.length - 1 && 'font-semibold')}
-                title={v === null ? 'sin datos' : undefined}
               >
-                {cellText(v)}
+                {v === null ? <NoData /> : cellText(v)}
               </Td>
             ))}
           </tr>
@@ -276,7 +302,7 @@ function Bars({ matrix }: { matrix: DailyMatrix }) {
   return (
     <section className="glass rounded-2xl p-4">
       <h3 className="eyebrow mb-3">Km por día</h3>
-      <div className="flex h-32 items-end gap-px" role="img" aria-label="Gráfico de km por día">
+      <div className="flex h-32 items-end gap-px" role="img" aria-label={barsSummary(matrix)}>
         {cells.map((c, i) => (
           <div
             key={matrix.dates[i]}
@@ -314,35 +340,4 @@ function TripsTab({ trips, fleet, deviceName, scopeName }: { trips: Trip[]; flee
       </section>
     </div>
   )
-}
-
-function kmSheets(matrix: DailyMatrix, trips: Trip[], fleet: boolean, deviceName: (id: number) => string) {
-  const grid = dailyGrid(matrix, fleet)
-  const num = (v: string | number | null) => (typeof v === 'number' ? xlsxKm(v) : (v ?? ''))
-  return [
-    {
-      name: 'Por día',
-      columns: grid.head.map((header, i) => ({ header, width: i === 0 ? (fleet ? 24 : 14) : fleet ? 10 : 12 })),
-      rows: [
-        ...matrix.dates.length
-          ? grid.body.map((r, ri) =>
-              r.map((v, i) => (!fleet && i === 0 ? xlsxDate(matrix.dates[ri]) : i === 0 ? v : num(v))),
-            )
-          : [],
-        grid.foot.map((v, i) => (i === 0 ? v : num(v))),
-      ],
-    },
-    {
-      name: 'Viajes',
-      columns: TRIP_HEAD.map((header, i) => ({ header, width: [24, 20, 20, 12, 18, 40][i] })),
-      rows: tripGrid(trips, deviceName).map((r) => [
-        r[0],
-        xlsxDateTime(r[1] as string),
-        xlsxDateTime(r[2] as string),
-        r[3] === null ? '—' : xlsxKm(r[3] as number),
-        r[4],
-        r[5],
-      ]),
-    },
-  ]
 }

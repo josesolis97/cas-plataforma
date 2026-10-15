@@ -45,13 +45,22 @@ export function meterDisplay(meter: Meter): MeterDisplay {
   }
 }
 
-/** Km of a saved trip, with the reason when there is no plain number to show */
-export function tripKm(trip: Pick<Trip, 'km' | 'sourceMismatch' | 'clamped'>): { text: string; hint: string | null } {
-  if (trip.km === null || trip.sourceMismatch) {
-    return { text: '—', hint: 'La fuente del odómetro cambió durante el viaje' }
-  }
-  if (trip.clamped) return { text: formatKm(0), hint: 'ajustado a 0' }
-  return { text: formatKm(trip.km), hint: null }
+/** Km are shown with two decimals, so every figure is rounded before it is added up */
+export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
+
+type TripKmFields = Pick<Trip, 'km' | 'sourceMismatch' | 'clamped'>
+
+/** Km of a trip as a number; null when the odometer source changed and there is no figure. The one source for screen and exports */
+export function tripKmValue(trip: TripKmFields): number | null {
+  if (trip.km === null || trip.sourceMismatch) return null
+  return trip.clamped ? 0 : round2(trip.km)
+}
+
+/** Km of a saved trip as text, with the reason when there is no plain number to show */
+export function tripKm(trip: TripKmFields): { text: string; hint: string | null } {
+  const km = tripKmValue(trip)
+  if (km === null) return { text: '—', hint: 'La fuente del odómetro cambió durante el viaje' }
+  return { text: formatKm(km), hint: trip.clamped ? 'ajustado a 0' : null }
 }
 
 /** Inclusive local date range ending today, as the service expects it */
