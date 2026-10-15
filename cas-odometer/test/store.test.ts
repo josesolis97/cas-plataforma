@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -140,4 +140,20 @@ test("a database error mid-day rolls everything back and surfaces the original e
   assert.deepEqual(s.dailyRows("2026-03-09", "2026-03-09"), []);
   assert.deepEqual(s.completedDates("2026-03-01", "2026-03-31"), []);
   s.recordDay("2026-03-09", [{ deviceId: 1, km: 1, source: "summary" }], NOW); // connection still usable
+});
+
+test("the handle is closed when migration fails in the constructor", () => {
+  const dir = mkdtempSync(join(tmpdir(), "odo-"));
+  try {
+    const path = join(dir, "o.db");
+    const db = new DatabaseSync(path);
+    db.exec(`PRAGMA user_version = ${MIGRATIONS.length + 1}`);
+    db.close();
+    const open = (): number => readdirSync("/proc/self/fd").filter((fd) => { try { return readlinkSync(`/proc/self/fd/${fd}`).startsWith(path); } catch { return false; } }).length;
+    assert.equal(open(), 0);
+    assert.throws(() => new OdometerStore(path), /newer/i);
+    assert.equal(open(), 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

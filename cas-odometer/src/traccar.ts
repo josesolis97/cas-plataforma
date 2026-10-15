@@ -5,9 +5,12 @@ const DEFAULT_TIMEOUT_MS = 15_000;
  */
 const CHUNK = 50;
 
-export type TraccarErrorKind = "transient" | "auth" | "protocol";
+export type TraccarErrorKind = "transient" | "auth" | "protocol" | "aborted";
 
-/** Failure talking to Traccar. `transient` is worth retrying, `auth` needs a new token, `protocol` is a bug or API change. */
+/**
+ * Failure talking to Traccar. `transient` is worth retrying, `auth` needs a new token, `protocol` is a bug or API
+ * change, `aborted` means the caller cancelled (e.g. shutdown) and nothing should be retried or alarmed.
+ */
 export class TraccarError extends Error {
   constructor(
     readonly kind: TraccarErrorKind,
@@ -77,6 +80,8 @@ function isAbort(err: unknown): boolean {
   return err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError");
 }
 
+// Every 4xx other than 401/403 (auth) and 408/429 (retryable) is deliberately "protocol": the request itself is wrong
+// or the API changed, so retrying cannot help.
 function statusKind(status: number): TraccarErrorKind {
   if (status === 401 || status === 403) return "auth";
   if (status >= 500 || status === 408 || status === 429) return "transient";
@@ -102,6 +107,7 @@ export function createTraccarReader(deps: TraccarReaderDeps): TraccarReader {
         signal: deps.signal ? AbortSignal.any([timeout, deps.signal]) : timeout,
       });
     } catch (err) {
+      if (deps.signal?.aborted) throw new TraccarError("aborted", `Traccar ${path} aborted by caller`, path, undefined, err);
       const redirect = err instanceof Error && /redirect/i.test(`${err.message} ${String((err.cause as Error | undefined)?.message)}`);
       if (redirect) throw new TraccarError("protocol", `Traccar ${path} redirected`, path, undefined, err);
       const kind = isAbort(err) || err instanceof TypeError ? "transient" : "protocol";
@@ -112,6 +118,7 @@ export function createTraccarReader(deps: TraccarReaderDeps): TraccarReader {
     try {
       body = await res.json();
     } catch (err) {
+      if (deps.signal?.aborted) throw new TraccarError("aborted", `Traccar ${path} aborted by caller`, path, res.status, err);
       const kind = isAbort(err) ? "transient" : "protocol";
       throw new TraccarError(kind, `Traccar ${path} returned an unreadable body`, path, res.status, err);
     }

@@ -51,7 +51,12 @@ export class OdometerStore {
     this.db.exec("PRAGMA journal_mode = WAL");
     this.db.exec("PRAGMA synchronous = NORMAL");
     log("info", "odometer.store.open", { journalMode: this.pragma("journal_mode") });
-    migrate(this.db);
+    try {
+      migrate(this.db);
+    } catch (err) {
+      this.db.close();
+      throw err;
+    }
   }
 
   /** Reads back one of a few connection settings (diagnostics and tests). */

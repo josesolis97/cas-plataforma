@@ -167,7 +167,7 @@ test("a caller AbortSignal is combined with the timeout", async () => {
   const t = createTraccarReader({ fetch: hang, traccarUrl: "http://t.test", token: "tok", timeoutMs: 60_000, signal: ctl.signal });
   const p = kindOf(t.listDevices());
   ctl.abort();
-  assert.equal((await p).kind, "transient");
+  assert.equal((await p).kind, "aborted");
 });
 
 test("getOnly refuses any method other than GET", async () => {
@@ -177,4 +177,14 @@ test("getOnly refuses any method other than GET", async () => {
   for (const method of ["POST", "PUT", "DELETE", "PATCH", "get"]) {
     await assert.rejects(async () => guarded("http://t.test/x", { method }), /GET/, method);
   }
+});
+
+test("a caller abort (shutdown) is reported as aborted, not transient", async () => {
+  const ctl = new AbortController();
+  const hang = ((_u: string | URL, init?: RequestInit) =>
+    new Promise((_res, rej) => init!.signal!.addEventListener("abort", () => rej(init!.signal!.reason)))) as unknown as typeof fetch;
+  const t = createTraccarReader({ fetch: hang, traccarUrl: "http://t.test", token: "tok", timeoutMs: 60_000, signal: ctl.signal });
+  const p = kindOf(t.listDevices());
+  ctl.abort();
+  assert.equal((await p).kind, "aborted");
 });

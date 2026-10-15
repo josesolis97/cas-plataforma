@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { serialize } from "../src/log";
+import { TraccarError } from "../src/traccar";
 
 const parse = (s: string): Record<string, unknown> => JSON.parse(s) as Record<string, unknown>;
 
@@ -32,4 +33,36 @@ test("circular structures do not throw", () => {
   const a: Record<string, unknown> = {};
   a.self = a;
   assert.doesNotThrow(() => serialize("info", "x", { a }));
+});
+
+test("Error own fields kind, path, status and code are kept", () => {
+  const err = new TraccarError("auth", "nope", "/api/devices", 401);
+  const out = parse(serialize("error", "x", { err })).err as Record<string, unknown>;
+  assert.equal(out.kind, "auth");
+  assert.equal(out.path, "/api/devices");
+  assert.equal(out.status, 401);
+  const sys = Object.assign(new Error("e"), { code: "ECONNREFUSED" });
+  assert.equal((parse(serialize("error", "x", { sys })).sys as Record<string, unknown>).code, "ECONNREFUSED");
+});
+
+test("Date, Map and Set values survive sanitizing", () => {
+  const d = new Date("2026-03-10T03:00:00.000Z");
+  const out = parse(serialize("info", "x", { d, m: new Map([["a", 1]]), s: new Set([1, 2]), nested: { d } }));
+  assert.equal(out.d, "2026-03-10T03:00:00.000Z");
+  assert.deepEqual(out.m, [["a", 1]]);
+  assert.deepEqual(out.s, [1, 2]);
+  assert.deepEqual(out.nested, { d: "2026-03-10T03:00:00.000Z" });
+});
+
+test("callers cannot overwrite ts, level or event", () => {
+  const out = parse(serialize("info", "real", { ts: "fake", level: "fake", event: "fake" }));
+  assert.equal(out.level, "info");
+  assert.equal(out.event, "real");
+  assert.notEqual(out.ts, "fake");
+});
+
+test("wider secret keys are redacted", () => {
+  const out = parse(serialize("info", "x", { apiKey: "1", api_key: "2", Cookie: "3", bearer: "4", jwt: "5", credentials: "6", ok: 7 }));
+  for (const k of ["apiKey", "api_key", "Cookie", "bearer", "jwt", "credentials"]) assert.equal(out[k], "[redacted]", k);
+  assert.equal(out.ok, 7);
 });
