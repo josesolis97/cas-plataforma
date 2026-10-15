@@ -4,9 +4,17 @@ import type { AddressInfo } from "node:net";
 import { createApp } from "../src/server";
 import { OdometerStore } from "../src/store";
 import { disabledScheduler } from "../src/scheduler";
+import { createUserTraccar } from "../src/session";
 
 async function withServer(store: Pick<OdometerStore, "pragma">, fn: (base: string) => Promise<void>) {
-  const app = createApp({ store, scheduler: disabledScheduler("no_token", () => {}) });
+  const app = createApp({
+    store: store as OdometerStore,
+    scheduler: disabledScheduler("no_token", () => {}),
+    user: createUserTraccar({ fetch: (async () => new Response("{}", { status: 401 })) as typeof fetch, traccarUrl: "http://traccar.test" }),
+    reader: null,
+    publicUrl: "https://gps.test",
+    tz: "America/Argentina/Buenos_Aires",
+  });
   await new Promise<void>((r) => app.listen(0, "127.0.0.1", r));
   try {
     await fn(`http://127.0.0.1:${(app.address() as AddressInfo).port}`);
@@ -46,9 +54,9 @@ test("health answers 503 when the database check fails", async () => {
   });
 });
 
-test("any other route is 404", async () => {
+test("unknown routes and wrong methods are 404", async () => {
   await withServer(new OdometerStore(":memory:"), async (base) => {
-    assert.equal((await fetch(`${base}/odometer-api/meter/1`)).status, 404);
+    assert.equal((await fetch(`${base}/odometer-api/nope`)).status, 404);
     assert.equal((await fetch(`${base}/odometer-api/health`, { method: "POST" })).status, 404);
   });
 });
