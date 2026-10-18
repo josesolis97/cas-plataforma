@@ -1,4 +1,4 @@
-// Decide si un evento externo cierra el menú de notificaciones (puro, sin DOM real).
+// Decide si un evento externo cierra un menú desplegable (popover) (puro, sin DOM real).
 
 const DIALOG = '[role="dialog"]'
 

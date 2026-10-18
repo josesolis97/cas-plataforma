@@ -5,6 +5,7 @@ import { Spinner } from '@/components/Spinner'
 import { Switch } from '@/components/ui/switch'
 import { useSession } from '@/features/auth/hooks'
 import { OVERLAP_HINT } from '@/lib/alertGate'
+import { shouldCloseMenu } from '@/lib/popover'
 import { cn } from '@/lib/utils'
 import {
   ALERT_GROUPS,
@@ -14,7 +15,7 @@ import {
   useSetAlertGroup,
   type AlertGroup,
 } from './hooks'
-import { shouldCloseMenu } from './menuClose'
+
 import { playAlertSound, useSoundPref } from './alertSound'
 
 /** Botón de la barra: push en este dispositivo y qué alertas recibir */

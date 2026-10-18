@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { shouldCloseMenu } from './menuClose'
+import { shouldCloseMenu } from './popover'
 
 const node = (inside: boolean, inDialog = false) => ({ closest: (sel: string) => (inDialog && sel === '[role="dialog"]' ? {} : null), inside })
 const menu = { contains: (t: { inside: boolean }) => t.inside }
