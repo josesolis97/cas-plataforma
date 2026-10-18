@@ -120,6 +120,28 @@ services:
     networks:
       - npm_default
 
+  # Traccar API reference (Swagger UI) for the team. Tailscale only: the port is bound to the tailnet IP,
+  # never to the public interface. Its /api/ proxy to traccar-app accepts GET only. Deploy it alone:
+  #   docker compose -f docker-compose.server.yml up -d --no-deps --build traccar-docs
+  traccar-docs:
+    build: ./docs/traccar
+    image: cas-plataforma-traccar-docs
+    container_name: cas-traccar-docs
+    restart: unless-stopped
+    ports:
+      - "${TAILSCALE_IP:-100.104.63.7}:8091:80"
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    pids_limit: 50
+    networks:
+      - npm_default
+
 volumes:
   cas-audit-data:
   cas-share-data:
