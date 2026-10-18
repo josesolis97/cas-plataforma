@@ -210,13 +210,19 @@ export const traccarApi: PlatformApi = {
     return (await request<TraccarGroup[]>('/api/groups')).map(toGroup)
   },
 
-  async createGroup(name) {
-    return toGroup(await request<TraccarGroup>('/api/groups', sendJson('POST', { name }), FRIENDLY))
+  async createGroup(name, parentId) {
+    return toGroup(await request<TraccarGroup>('/api/groups', sendJson('POST', { name, groupId: parentId ?? 0 }), FRIENDLY))
   },
 
-  async renameGroup(id, name) {
+  async updateGroup(id, patch) {
+    // Se parte del grupo actual: el PUT de Traccar reemplaza el objeto completo (0 = sin padre)
     const current = await request<TraccarGroup>(`/api/groups/${id}`, {}, FRIENDLY)
-    return toGroup(await request<TraccarGroup>(`/api/groups/${id}`, sendJson('PUT', { ...current, name }), FRIENDLY))
+    const body = {
+      ...current,
+      ...(patch.name !== undefined && { name: patch.name }),
+      ...(patch.parentId !== undefined && { groupId: patch.parentId ?? 0 }),
+    }
+    return toGroup(await request<TraccarGroup>(`/api/groups/${id}`, sendJson('PUT', body), FRIENDLY))
   },
 
   async deleteGroup(id) {

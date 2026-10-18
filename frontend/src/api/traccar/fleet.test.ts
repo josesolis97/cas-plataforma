@@ -39,17 +39,31 @@ const device = { id: 7, name: 'V', uniqueId: 'u', status: 'online', lastUpdate: 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('groups', () => {
-  it('creates a group', async () => {
+  it('creates a root group sending groupId 0', async () => {
     const calls = stub({ 'POST /api/groups': { body: { id: 5, name: 'Norte', groupId: 0, attributes: {} } } })
     expect(await traccarApi.createGroup('Norte')).toEqual({ id: 5, name: 'Norte', parentId: null })
-    expect(calls[0].body).toEqual({ name: 'Norte' })
+    expect(calls[0].body).toEqual({ name: 'Norte', groupId: 0 })
   })
 
-  it('renames with GET-merge-PUT', async () => {
+  it('creates a sub-group with its parent', async () => {
+    const calls = stub({ 'POST /api/groups': { body: { id: 6, name: 'Sur', groupId: 5 } } })
+    expect((await traccarApi.createGroup('Sur', 5)).parentId).toBe(5)
+    expect(calls[0].body).toEqual({ name: 'Sur', groupId: 5 })
+  })
+
+  it('updates the name with GET-merge-PUT keeping parent and attributes', async () => {
     const group = { id: 5, name: 'Norte', groupId: 3, attributes: { k: 'v' } }
     const calls = stub({ 'GET /api/groups/5': { body: group }, 'PUT /api/groups/5': { body: { ...group, name: 'Sur' } } })
-    expect((await traccarApi.renameGroup(5, 'Sur')).name).toBe('Sur')
+    expect((await traccarApi.updateGroup(5, { name: 'Sur' })).name).toBe('Sur')
+    expect(calls[0].method).toBe('GET')
     expect(calls[1].body).toEqual({ ...group, name: 'Sur' })
+  })
+
+  it('moves a group keeping its name and maps a null parent to 0', async () => {
+    const group = { id: 5, name: 'Norte', groupId: 3, attributes: { k: 'v' } }
+    const calls = stub({ 'GET /api/groups/5': { body: group }, 'PUT /api/groups/5': { body: { ...group, groupId: 0 } } })
+    await traccarApi.updateGroup(5, { parentId: null })
+    expect(calls[1].body).toEqual({ ...group, groupId: 0 })
   })
 
   it('deletes a group', async () => {

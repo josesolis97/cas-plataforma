@@ -9,14 +9,14 @@ const ALWAYS = { networkMode: 'always' } as const
 export function useGroupMutations() {
   const qc = useQueryClient()
   const refresh = () => qc.invalidateQueries({ queryKey: ['groups'] })
-  const create = useMutation({ ...ALWAYS, mutationFn: (name: string) => api.createGroup(name), onSuccess: refresh })
-  const rename = useMutation({
+  const create = useMutation({ ...ALWAYS, mutationFn: (v: { name: string; parentId: number | null }) => api.createGroup(v.name, v.parentId), onSuccess: refresh })
+  const update = useMutation({
     ...ALWAYS,
-    mutationFn: (v: { id: number; name: string }) => api.renameGroup(v.id, v.name),
+    mutationFn: (v: { id: number; name: string; parentId: number | null }) => api.updateGroup(v.id, { name: v.name, parentId: v.parentId }),
     onSuccess: refresh,
   })
   const remove = useMutation({ ...ALWAYS, mutationFn: (id: number) => api.deleteGroup(id), onSuccess: refresh })
-  return { create, rename, remove }
+  return { create, update, remove }
 }
 
 export function useSetUnitGroup(unitId: number) {
