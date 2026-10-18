@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { ApiError, type Unit } from '@/api'
 import { Shell } from '@/components/Modal'
 import { Spinner } from '@/components/Spinner'
@@ -23,7 +23,7 @@ const isExpired = (e: unknown) => e instanceof ApiError && e.status === 401
  * Checklist buscable de vehículos con guardado por diff. Cada pantalla aporta qué mostrar por vehículo (`hint`),
  * el aviso al tildar (`warning`) y cómo convertir la selección en escrituras (`plan`).
  */
-export function AssignVehiclesDialog({ title, units, initial, hint, warning, locked, plan, onSettled, onClose }: {
+export function AssignVehiclesDialog({ title, units, initial, hint, warning, locked, notice, plan, onSettled, onClose }: {
   title: string
   units: Unit[]
   initial: Set<number>
@@ -31,6 +31,8 @@ export function AssignVehiclesDialog({ title, units, initial, hint, warning, loc
   warning: (u: Unit) => string | null
   /** Vehículos que todavía no se pueden tildar (p. ej. su asignación actual se está leyendo) */
   locked?: (u: Unit) => boolean
+  /** Aviso fijo sobre la lista (p. ej. lecturas que fallaron) */
+  notice?: ReactNode
   plan: (selected: Set<number>) => AssignTask[]
   /** Se llama con los vehículos intentados tras cada tanda, también los fallidos: pudieron quedar a medias */
   onSettled: (unitIds: number[]) => void
@@ -68,6 +70,7 @@ export function AssignVehiclesDialog({ title, units, initial, hint, warning, loc
   return (
     <Shell title={title} busy={saving} onClose={onClose}>
       <Input type="search" placeholder="Buscar vehículo" aria-label="Buscar vehículo" value={query} onChange={(e) => setQuery(e.target.value)} disabled={saving || frozen} />
+      {notice}
       <ul className="max-h-[50dvh] divide-y divide-line overflow-y-auto rounded-xl border border-line">
         {shown.length === 0 && <li className="p-3 text-sm text-muted">No hay vehículos que coincidan.</li>}
         {shown.map((u) => {

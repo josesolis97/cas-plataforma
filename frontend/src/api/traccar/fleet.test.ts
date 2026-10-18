@@ -175,6 +175,17 @@ describe('drivers', () => {
     ])
   })
 
+  it('unlinks only the given driver with a single DELETE', async () => {
+    const calls = stub({ 'DELETE /api/permissions': {} })
+    await traccarApi.unlinkUnitDriver(7, 3)
+    expect(calls.map((c) => [c.method, c.path, c.body])).toEqual([['DELETE', '/api/permissions', { deviceId: 7, driverId: 3 }]])
+  })
+
+  it('uses permissions copy on a rejected unlink', async () => {
+    stub({ 'DELETE /api/permissions': { status: 400, body: 'Traccar SecurityException' } })
+    expect((await fail(traccarApi.unlinkUnitDriver(7, 3))).message).toBe('No tenés permiso para hacer este cambio.')
+  })
+
   it('stops and sends no link when an unlink fails', async () => {
     const calls = stub({
       'GET /api/drivers': { body: [{ ...driver, id: 1 }] },

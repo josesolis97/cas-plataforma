@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { filterUnits, planDriverAssignment, planGroupAssignment } from './assignRules'
+import { filterUnits, HIDDEN_DRIVER, planDriverAssignment, planGroupAssignment } from './assignRules'
 
 const u = (id: number, groupId: number | null, name = `U${id}`) => ({ id, groupId, name })
 
@@ -68,5 +68,11 @@ describe('planDriverAssignment', () => {
 
   it('ignores vehicles whose driver is not known yet', () => {
     expect(planDriverAssignment(current, 9, [1, 4, 77])).toEqual({ link: [], unlink: [] })
+  })
+
+  it('never touches a vehicle whose drivers are all hidden, ticked or not', () => {
+    const withHidden = new Map<number, number | null>([[1, HIDDEN_DRIVER], [2, null], [3, 9]])
+    expect(planDriverAssignment(withHidden, 9, [1, 2, 3])).toEqual({ link: [{ unitId: 2 }], unlink: [] })
+    expect(planDriverAssignment(withHidden, 9, [])).toEqual({ link: [], unlink: [3] })
   })
 })
