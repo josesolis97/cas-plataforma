@@ -1,14 +1,16 @@
-import { Pencil, Plus, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { Car, Pencil, Plus, Trash2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import type { Group } from '@/api'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { useSession } from '@/features/auth/hooks'
 import { useGroupNames, useGroups } from '@/features/live/useCatalog'
 import { DeleteDialog, NameDialog } from './GroupDialog'
+import { useLive } from '@/stores/live'
+import { GroupVehiclesDialog } from './GroupVehiclesDialog'
 import { groupTree } from './groupRules'
 
-type Dialog = { kind: 'new' } | { kind: 'edit' | 'delete'; group: Group }
+type Dialog = { kind: 'new' } | { kind: 'edit' | 'delete' | 'units'; group: Group }
 
 /** Indent per level in px, capped so deep trees stay readable at 360px */
 const indent = (depth: number) => Math.min(depth, 4) * 16
@@ -20,6 +22,12 @@ export function GroupsTab() {
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const close = () => setDialog(null)
   const list = groupTree(groups.data ?? [])
+  const unitsById = useLive((s) => s.units)
+  const counts = useMemo(() => {
+    const c = new Map<number, number>()
+    for (const u of Object.values(unitsById)) if (u.groupId !== null) c.set(u.groupId, (c.get(u.groupId) ?? 0) + 1)
+    return c
+  }, [unitsById])
 
   return (
     <section className="space-y-3">
@@ -49,6 +57,10 @@ export function GroupsTab() {
               </span>
               {writer && (
                 <>
+                  <Button variant="ghost" size="sm" className="max-sm:h-11" aria-label={`Vehículos de ${names.get(g.id) ?? g.name}`} onClick={() => setDialog({ kind: 'units', group: g })}>
+                    <Car />
+                    Vehículos ({counts.get(g.id) ?? 0})
+                  </Button>
                   <Button variant="ghost" size="icon-sm" className="max-sm:size-11" title="Editar" aria-label={`Editar ${names.get(g.id) ?? g.name}`} onClick={() => setDialog({ kind: 'edit', group: g })}>
                     <Pencil />
                   </Button>
@@ -63,6 +75,7 @@ export function GroupsTab() {
       )}
       {dialog?.kind === 'new' && <NameDialog groups={groups.data ?? []} onClose={close} />}
       {dialog?.kind === 'edit' && <NameDialog group={dialog.group} groups={groups.data ?? []} onClose={close} />}
+      {dialog?.kind === 'units' && <GroupVehiclesDialog group={dialog.group} onClose={close} />}
       {dialog?.kind === 'delete' && <DeleteDialog group={dialog.group} fullName={names.get(dialog.group.id) ?? dialog.group.name} onClose={close} />}
     </section>
   )
