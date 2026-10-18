@@ -1,14 +1,15 @@
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Car, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import type { Driver } from '@/api'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { useSession } from '@/features/auth/hooks'
+import { DriverVehiclesDialog } from './DriverVehiclesDialog'
 import { DriverDeleteDialog, DriverNameDialog } from './DriverDialog'
 import { SHARED_HINT, sortDrivers } from './driverRules'
 import { useDrivers } from './hooks'
 
-type Dialog = { kind: 'new' } | { kind: 'rename' | 'delete'; driver: Driver }
+type Dialog = { kind: 'new' } | { kind: 'rename' | 'delete' | 'units'; driver: Driver }
 
 export function DriversTab() {
   const writer = !(useSession().data?.readonly ?? true)
@@ -44,6 +45,10 @@ export function DriversTab() {
               <span className="min-w-0 flex-1 truncate text-sm">{d.name}</span>
               {writer && (
                 <>
+                  <Button variant="ghost" size="sm" className="max-sm:h-11" aria-label={`Vehículos de ${d.name}`} onClick={() => setDialog({ kind: 'units', driver: d })}>
+                    <Car />
+                    Vehículos
+                  </Button>
                   <Button variant="ghost" size="icon-sm" className="max-sm:size-11" title="Renombrar" aria-label={`Renombrar ${d.name}`} onClick={() => setDialog({ kind: 'rename', driver: d })}>
                     <Pencil />
                   </Button>
@@ -58,6 +63,7 @@ export function DriversTab() {
       )}
       {dialog?.kind === 'new' && <DriverNameDialog drivers={drivers.data ?? []} onClose={close} />}
       {dialog?.kind === 'rename' && <DriverNameDialog driver={dialog.driver} drivers={drivers.data ?? []} onClose={close} />}
+      {dialog?.kind === 'units' && <DriverVehiclesDialog driver={dialog.driver} onClose={close} />}
       {dialog?.kind === 'delete' && <DriverDeleteDialog driver={dialog.driver} onClose={close} />}
     </section>
   )

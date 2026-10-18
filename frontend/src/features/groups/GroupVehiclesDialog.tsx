@@ -28,7 +28,7 @@ export function GroupVehiclesDialog({ group, onClose }: { group: Group; onClose:
         const set = (unitId: number, groupId: number | null) => ({ unitId, run: async () => useLive.getState().apply({ units: [await api.setUnitGroup(unitId, groupId)] }) })
         return [...move.map((m) => set(m.unitId, group.id)), ...clear.map((id) => set(id, null))]
       }}
-      onWritten={(ids) => {
+      onSettled={(ids) => {
         void qc.invalidateQueries({ queryKey: ['groups'] })
         for (const id of ids) for (const queryKey of afterGroupChangeInvalidations(id)) void qc.invalidateQueries({ queryKey: [...queryKey] })
       }}

@@ -23,18 +23,23 @@ const isExpired = (e: unknown) => e instanceof ApiError && e.status === 401
  * Checklist buscable de vehículos con guardado por diff. Cada pantalla aporta qué mostrar por vehículo (`hint`),
  * el aviso al tildar (`warning`) y cómo convertir la selección en escrituras (`plan`).
  */
-export function AssignVehiclesDialog({ title, units, initial, hint, warning, plan, onWritten, onClose }: {
+export function AssignVehiclesDialog({ title, units, initial, hint, warning, locked, plan, onSettled, onClose }: {
   title: string
   units: Unit[]
   initial: Set<number>
   hint: (u: Unit) => string
   warning: (u: Unit) => string | null
+  /** Vehículos que todavía no se pueden tildar (p. ej. su asignación actual se está leyendo) */
+  locked?: (u: Unit) => boolean
   plan: (selected: Set<number>) => AssignTask[]
-  /** Se llama con los vehículos escritos tras cada tanda, también si hubo fallos parciales */
-  onWritten: (unitIds: number[]) => void
+  /** Se llama con los vehículos intentados tras cada tanda, también los fallidos: pudieron quedar a medias */
+  onSettled: (unitIds: number[]) => void
   onClose: () => void
 }) {
-  const [selected, setSelected] = useState(initial)
+  // Solo se guardan los cambios del usuario; el resto sale de `initial`, que puede ir llegando de a poco
+  const [overrides, setOverrides] = useState(new Map<number, boolean>())
+  const isOn = (id: number) => overrides.get(id) ?? initial.has(id)
+  const selected = new Set(units.filter((u) => isOn(u.id)).map((u) => u.id))
   const [query, setQuery] = useState('')
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [failed, setFailed] = useState<{ task: AssignTask; error: unknown }[]>([])
@@ -42,13 +47,13 @@ export function AssignVehiclesDialog({ title, units, initial, hint, warning, pla
   const byId = useMemo(() => new Map(units.map((u) => [u.id, u])), [units])
   const shown = filterUnits(units, query)
   const saving = progress !== null
-  const locked = failed.length > 0 || fatal !== null
+  const frozen = failed.length > 0 || fatal !== null
   const pending = plan(selected).length
 
   const write = async (tasks: AssignTask[]) => {
     setProgress({ done: 0, total: tasks.length })
     const r = await runBatch(tasks, (t) => t.run(), { limit: WRITE_LIMIT, fatal: isExpired, onProgress: (done, total) => setProgress({ done, total }) })
-    onWritten(r.ok.map((o) => o.item.unitId))
+    onSettled([...r.ok.map((o) => o.item.unitId), ...r.failed.map((f) => f.item.unitId)])
     setProgress(null)
     if ('fatal' in r) {
       setFatal(r.fatal)
@@ -58,24 +63,19 @@ export function AssignVehiclesDialog({ title, units, initial, hint, warning, pla
     if (!r.failed.length) onClose()
   }
 
-  const toggle = (id: number) =>
-    setSelected((s) => {
-      const next = new Set(s)
-      if (!next.delete(id)) next.add(id)
-      return next
-    })
+  const toggle = (id: number) => setOverrides((m) => new Map(m).set(id, !isOn(id)))
 
   return (
     <Shell title={title} busy={saving} onClose={onClose}>
-      <Input type="search" placeholder="Buscar vehículo" aria-label="Buscar vehículo" value={query} onChange={(e) => setQuery(e.target.value)} disabled={saving || locked} />
+      <Input type="search" placeholder="Buscar vehículo" aria-label="Buscar vehículo" value={query} onChange={(e) => setQuery(e.target.value)} disabled={saving || frozen} />
       <ul className="max-h-[50dvh] divide-y divide-line overflow-y-auto rounded-xl border border-line">
         {shown.length === 0 && <li className="p-3 text-sm text-muted">No hay vehículos que coincidan.</li>}
         {shown.map((u) => {
-          const note = selected.has(u.id) && !initial.has(u.id) ? warning(u) : null
+          const note = isOn(u.id) && !initial.has(u.id) ? warning(u) : null
           return (
             <li key={u.id}>
               <label className="flex min-h-11 cursor-pointer items-start gap-3 px-3 py-2">
-                <input type="checkbox" className="mt-1 size-4 accent-brand" checked={selected.has(u.id)} disabled={saving || locked} onChange={() => toggle(u.id)} />
+                <input type="checkbox" className="mt-1 size-4 accent-brand" checked={isOn(u.id)} disabled={saving || frozen || locked?.(u)} onChange={() => toggle(u.id)} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm">{u.name}</span>
                   <span className="block truncate text-xs text-muted">{hint(u)}</span>
