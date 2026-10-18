@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { api, type AlertRule, type WebAlert } from '@/api'
 import { useSession } from '@/features/auth/hooks'
 import { GEOFENCE_ALERT_RULES } from '@/features/geofences/hooks'
+import { gateAlertWrite, overlapOnEnable } from '@/lib/alertGate'
 import { disablePush, enablePush, pushSupport, refreshPush, storedPush } from './push'
 
 /** Alertas que se pueden activar desde el panel; cada una agrupa una o más notificaciones de Traccar */
@@ -71,6 +72,8 @@ export interface AlertGroupState {
   external: boolean
   /** Alguna regla activa no tiene el canal push */
   withoutPush: boolean
+  /** Apagada, pero el administrador tiene alertas de este tipo para algunos vehículos */
+  mayOverlap: boolean
 }
 
 export function groupState(group: AlertGroup, alerts: WebAlert[]): AlertGroupState {
@@ -80,6 +83,7 @@ export function groupState(group: AlertGroup, alerts: WebAlert[]): AlertGroupSta
     enabled: mine.length > 0 && on.length === mine.length,
     external: on.some((a) => !a.managed),
     withoutPush: on.some((a) => !a.push),
+    mayOverlap: mine.some((a) => !a.enabled && a.mayOverlap),
   }
 }
 
@@ -89,7 +93,19 @@ export const useAlerts = () =>
 export function useSetAlertGroup() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async ({ group, enabled, alerts }: { group: AlertGroup; enabled: boolean; alerts: WebAlert[] }) => {
+    mutationFn: async ({
+      group,
+      enabled,
+      alerts,
+      confirmed = false,
+    }: {
+      group: AlertGroup
+      enabled: boolean
+      alerts: WebAlert[]
+      confirmed?: boolean
+    }): Promise<'done' | 'confirm'> => {
+      const keys = group.rules.map((r) => r.key)
+      if (gateAlertWrite(enabled, overlapOnEnable(alerts, keys), confirmed) === 'confirm') return 'confirm'
       const state = new Map(alerts.map((a) => [a.key, a]))
       // Al activar, solo las que faltan; al apagar, solo las creadas desde acá
       const todo = group.rules.filter((r) => {
@@ -97,6 +113,7 @@ export function useSetAlertGroup() {
         return enabled ? !a?.enabled : a?.enabled && a.managed
       })
       await Promise.all(todo.map((r) => api.setWebAlert(r, enabled)))
+      return 'done'
     },
     onSettled: () => qc.invalidateQueries({ queryKey: ['web-alerts'] }),
   })

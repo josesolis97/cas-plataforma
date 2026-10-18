@@ -1,0 +1,53 @@
+import { describe, expect, it } from 'vitest'
+import type { AlertRule } from '../types'
+import type { TraccarNotification } from './mappers'
+import { coversRule, mayOverlap } from './coverage'
+
+const n = (over: Partial<TraccarNotification> = {}): TraccarNotification => ({
+  id: 1,
+  type: 'deviceOverspeed',
+  always: true,
+  notificators: 'web,firebase',
+  attributes: {},
+  ...over,
+})
+const speed: AlertRule = { key: 'overspeed', type: 'deviceOverspeed' }
+const sos: AlertRule = { key: 'sos', type: 'alarm', alarms: ['sos'] }
+
+describe('coversRule', () => {
+  it('counts an always:true notification of the same type', () => {
+    expect(coversRule(n(), speed)).toBe(true)
+  })
+  it('ignores always:false notifications', () => {
+    expect(coversRule(n({ always: false }), speed)).toBe(false)
+  })
+  it('still requires the web channel and the same type', () => {
+    expect(coversRule(n({ notificators: 'mail' }), speed)).toBe(false)
+    expect(coversRule(n({ type: 'ignitionOn' }), speed)).toBe(false)
+  })
+  it('keeps the alarm subset check for always:true', () => {
+    expect(coversRule(n({ type: 'alarm', attributes: { alarms: 'sos,tow' } }), sos)).toBe(true)
+    expect(coversRule(n({ type: 'alarm', attributes: { alarms: 'tow' } }), sos)).toBe(false)
+  })
+})
+
+describe('mayOverlap', () => {
+  it('is true for a visible always:false notification of the same type', () => {
+    expect(mayOverlap(speed, [n({ always: false })])).toBe(true)
+  })
+  it('is false when only always:true or other types exist', () => {
+    expect(mayOverlap(speed, [n(), n({ always: false, type: 'ignitionOn' })])).toBe(false)
+    expect(mayOverlap(speed, [])).toBe(false)
+  })
+  it('ignores legacy whatsapp notifications', () => {
+    expect(mayOverlap(speed, [n({ always: false, attributes: { channel: 'whatsapp' } })])).toBe(false)
+  })
+  it('requires the alarm lists to intersect for alarm rules', () => {
+    const off = (alarms: string) => n({ type: 'alarm', always: false, attributes: { alarms } })
+    expect(mayOverlap(sos, [off('sos,tow')])).toBe(true)
+    expect(mayOverlap(sos, [off('tow,jamming')])).toBe(false)
+  })
+  it('treats an empty alarm list as every alarm', () => {
+    expect(mayOverlap(sos, [n({ type: 'alarm', always: false })])).toBe(true)
+  })
+})
