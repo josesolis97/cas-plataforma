@@ -1,5 +1,5 @@
 import type { Driver } from '@/api'
-import { NAME_MAX } from '@/features/groups/groupRules'
+import { NAME_MAX } from '@/lib/names'
 
 export const deleteDriverCopy = (name: string) =>
   `¿Eliminar al conductor «${name}»? Se quitará para todos los usuarios y de todos los vehículos a los que esté asignado.`

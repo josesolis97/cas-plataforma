@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import type { Driver } from '@/api'
+import { Shell } from '@/components/Modal'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { Input, Label } from '@/components/ui/input'
-import { Shell } from '@/features/groups/GroupDialog'
-import { errorText, isUnchangedName } from '@/features/groups/groupRules'
+import { errorText } from '@/lib/errors'
+import { isUnchangedName } from '@/lib/names'
 import { deleteDriverCopy, validateDriverName } from './driverRules'
 import { useDriverMutations } from './hooks'
 
