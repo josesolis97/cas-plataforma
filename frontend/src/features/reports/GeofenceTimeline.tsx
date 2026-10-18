@@ -4,29 +4,24 @@ import { Select } from '@/components/ui/input'
 import { formatDateTime, formatDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { downloadCsv } from './csv'
-import { downloadXlsx, xlsxDateTime, xlsxDuration } from './excel'
+import { downloadXlsx } from './excel'
 import { toTimeline, DEFAULT_MIN_STAY_MS, type TimelineRow, type UnitTimeline } from './timeline'
+import {
+  CSV_HEADER,
+  eventText,
+  insideText,
+  note,
+  timelineCsvRows,
+  timelineXlsxRows,
+  timelineXlsxTotals,
+  type TimelineNames,
+} from './timelineExport'
 import { Empty, ExportButtons, Field, Td, Th } from './ui'
 
 /** Filas del cronológico que se dibujan; el CSV y el Excel llevan todas */
 const MAX_ROWS = 1000
 
 const MIN_STAY_OPTIONS = [0, 1, 2, 5, 10]
-
-export interface TimelineNames {
-  unit: (id: number) => string
-  geofence: (id: number) => string
-}
-
-const minutes = (ms: number | null) => (ms === null ? '' : String(Math.round(ms / 60_000)))
-
-/** Texto de duración; con "≥" cuando es un mínimo porque falta la entrada o la salida */
-const insideText = (r: TimelineRow) =>
-  r.insideMs === null ? '—' : `${r.beforePeriod || r.stillInside ? '≥ ' : ''}${formatDuration(r.insideMs)}`
-
-const eventText = (r: TimelineRow) => (r.kind === 'enter' ? 'Entrada' : 'Salida')
-
-const note = (r: TimelineRow) => (r.beforePeriod ? 'Antes del período' : r.stillInside ? 'Sigue adentro' : '')
 
 /** Cronológico de entradas y salidas por unidad; recalcula en local al cambiar la duración mínima */
 export function GeofenceTimeline({
@@ -48,9 +43,7 @@ export function GeofenceTimeline({
       toTimeline(events, from, to, { minStayMs }).sort((a, b) =>
         names.unit(a.unitId).localeCompare(names.unit(b.unitId), 'es', { numeric: true }),
       ),
-    // names cambia de identidad en cada render, pero solo depende del catálogo
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [events, from, to, minStayMs],
+    [events, from, to, minStayMs, names],
   )
   const total = units.reduce((n, u) => n + u.rows.length, 0)
   let left = MAX_ROWS
@@ -77,7 +70,9 @@ export function GeofenceTimeline({
         <Empty>Sin estadías de esa duración en el período.</Empty>
       ) : (
         units.map((u) => {
-          const rows = u.rows.slice(0, Math.max(0, left))
+          // Sin presupuesto de filas no se dibuja el bloque (encabezado y tabla vacía)
+          if (left <= 0) return null
+          const rows = u.rows.slice(0, left)
           left -= rows.length
           return <UnitBlock key={u.unitId} unit={u} rows={rows} names={names} />
         })
@@ -133,21 +128,8 @@ function UnitBlock({ unit, rows, names }: { unit: UnitTimeline; rows: TimelineRo
   )
 }
 
-const flat = (units: UnitTimeline[]) => units.flatMap((u) => u.rows)
-
 function downloadTimelineCsv(units: UnitTimeline[], names: TimelineNames, file: string) {
-  downloadCsv(file, [
-    ['Unidad', 'Fecha/hora', 'Geocerca', 'Evento', 'Tiempo adentro (min)', 'Traslado (min)', 'Nota'],
-    ...flat(units).map((r) => [
-      names.unit(r.unitId),
-      formatDateTime(r.time),
-      names.geofence(r.geofenceId),
-      eventText(r),
-      minutes(r.insideMs),
-      minutes(r.travelMs),
-      note(r),
-    ]),
-  ])
+  downloadCsv(file, [CSV_HEADER, ...timelineCsvRows(units, names)])
 }
 
 function downloadTimelineXlsx(units: UnitTimeline[], names: TimelineNames, file: string) {
@@ -160,18 +142,11 @@ function downloadTimelineXlsx(units: UnitTimeline[], names: TimelineNames, file:
         { header: 'Geocerca', width: 26 },
         { header: 'Evento', width: 10 },
         { header: 'Tiempo adentro', width: 14 },
+        { header: 'Duración parcial', width: 16 },
         { header: 'Traslado', width: 12 },
         { header: 'Nota', width: 18 },
       ],
-      rows: flat(units).map((r) => [
-        names.unit(r.unitId),
-        xlsxDateTime(r.time),
-        names.geofence(r.geofenceId),
-        eventText(r),
-        r.insideMs === null ? '' : xlsxDuration(r.insideMs),
-        r.travelMs === null ? '' : xlsxDuration(r.travelMs),
-        note(r),
-      ]),
+      rows: timelineXlsxRows(units, names),
     },
     {
       name: 'Totales por unidad',
@@ -181,12 +156,7 @@ function downloadTimelineXlsx(units: UnitTimeline[], names: TimelineNames, file:
         { header: 'Tiempo adentro', width: 14 },
         { header: 'Traslado', width: 12 },
       ],
-      rows: units.map((u) => [
-        names.unit(u.unitId),
-        u.totals.entries,
-        xlsxDuration(u.totals.insideMs),
-        xlsxDuration(u.totals.travelMs),
-      ]),
+      rows: timelineXlsxTotals(units, names),
     },
   ])
 }

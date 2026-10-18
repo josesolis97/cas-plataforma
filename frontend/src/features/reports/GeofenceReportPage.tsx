@@ -113,10 +113,14 @@ export function GeofenceReportPage() {
     : geofenceFileName(search.geofence === 'all' ? 'all' : 'single', geofenceName.get(Number(search.geofence)))
   const fileName = (ext: string, report = 'geocercas') =>
     search ? exportFileName(report, [fileScope, fileGeofence], search.from, search.to, ext) : ''
-  const names = {
-    unit: (id: number) => unitName.get(id) ?? `Unidad ${id}`,
-    geofence: (id: number) => geofenceName.get(id) ?? `Geocerca eliminada (${id})`,
-  }
+  // Con identidad estable, las vistas que dependen de los nombres no recalculan en cada render
+  const names = useMemo(
+    () => ({
+      unit: (id: number) => unitName.get(id) ?? `Unidad ${id}`,
+      geofence: (id: number) => geofenceName.get(id) ?? `Geocerca eliminada (${id})`,
+    }),
+    [unitName, geofenceName],
+  )
 
   const sortedGeofences = useMemo(
     () => [...(geofences ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'es', { numeric: true })),
@@ -173,8 +177,6 @@ export function GeofenceReportPage() {
           </Empty>
         ) : report.isError ? (
           <Empty>No se pudo generar el reporte: {errorText(report.error)}</Empty>
-        ) : report.data.events.length === 0 ? (
-          <Empty>Sin entradas ni salidas en ese período.</Empty>
         ) : (
           <Results
             events={report.data.events}
@@ -217,6 +219,9 @@ function Results({ events, from, to, names, fileName }: ResultsProps) {
   const units = new Set(visits.map((v) => v.unitId)).size
   // Las vistas salen de los mismos datos: cambiar de una a otra no vuelve a consultar
   const [view, setView] = useState<View>('summary')
+
+  // El vacío se decide con las estadías, no con los eventos crudos
+  if (visits.length === 0) return <Empty>Sin entradas ni salidas en ese período.</Empty>
 
   return (
     <div className="space-y-4">
