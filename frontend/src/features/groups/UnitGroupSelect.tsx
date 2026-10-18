@@ -1,5 +1,6 @@
 import type { Unit } from '@/api'
 import { Spinner } from '@/components/Spinner'
+import { Select } from '@/components/ui/input'
 import { useSession } from '@/features/auth/hooks'
 import { useGroupNames, useGroups } from '@/features/live/useCatalog'
 import { groupOptions, parseGroupChoice } from './groupRules'
@@ -27,19 +28,18 @@ export function UnitGroupSelect({ unit }: { unit: Unit }) {
 
   return (
     <div className="space-y-1.5">
-      <select
+      <Select
         aria-label="Grupo de la unidad"
         value={unit.groupId ? String(unit.groupId) : ''}
         disabled={save.isPending}
         onChange={(e) => save.mutate(parseGroupChoice(e.target.value))}
-        className="h-9 w-full rounded-lg border border-line bg-elevated px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 disabled:opacity-40"
       >
         {groupOptions(groups.data ?? [], names).map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}
           </option>
         ))}
-      </select>
+      </Select>
       {save.isError && <p role="alert" className="text-xs text-red-400">{save.error.message}</p>}
     </div>
   )
