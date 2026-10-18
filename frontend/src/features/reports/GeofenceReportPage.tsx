@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState, type FormEvent } from 'react'
-import { api } from '@/api'
+import { api, type UnitEvent } from '@/api'
 import { Spinner } from '@/components/Spinner'
 import { Select } from '@/components/ui/input'
 import { GEOFENCE_ALERT_RULES } from '@/features/geofences/hooks'
@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils'
 import { downloadCsv } from './csv'
 import { downloadXlsx, xlsxDateTime, xlsxDuration } from './excel'
 import { exportFileName, geofenceFileName, scopeFileName } from './fileName'
+import { GeofenceTimeline } from './GeofenceTimeline'
 import { GenerateButton, PeriodPresets, RangeError, RangeFields } from './form'
 import { DATETIME_FORMAT, rangeProblem, type PeriodPreset } from './period'
 import { Empty, ExportButtons, Field, ReportTabs, Stat, SubTabs, Td, Th } from './ui'
@@ -84,7 +85,7 @@ export function GeofenceReportPage() {
       )
       const filtered =
         search!.geofence === 'all' ? events : events.filter((e) => e.geofenceId === Number(search!.geofence))
-      return toVisits(filtered, f, t)
+      return { events: filtered, from: f, to: t }
     },
     enabled: !!search && unitIds.length > 0,
     staleTime: 5 * 60_000,
@@ -110,8 +111,8 @@ export function GeofenceReportPage() {
   const fileGeofence = !search
     ? ''
     : geofenceFileName(search.geofence === 'all' ? 'all' : 'single', geofenceName.get(Number(search.geofence)))
-  const fileName = (ext: string) =>
-    search ? exportFileName('geocercas', [fileScope, fileGeofence], search.from, search.to, ext) : ''
+  const fileName = (ext: string, report = 'geocercas') =>
+    search ? exportFileName(report, [fileScope, fileGeofence], search.from, search.to, ext) : ''
   const names = {
     unit: (id: number) => unitName.get(id) ?? `Unidad ${id}`,
     geofence: (id: number) => geofenceName.get(id) ?? `Geocerca eliminada (${id})`,
@@ -172,20 +173,27 @@ export function GeofenceReportPage() {
           </Empty>
         ) : report.isError ? (
           <Empty>No se pudo generar el reporte: {errorText(report.error)}</Empty>
-        ) : report.data.length === 0 ? (
+        ) : report.data.events.length === 0 ? (
           <Empty>Sin entradas ni salidas en ese período.</Empty>
         ) : (
-          <Results visits={report.data} names={names} fileName={fileName} />
+          <Results
+            events={report.data.events}
+            from={report.data.from}
+            to={report.data.to}
+            names={names}
+            fileName={fileName}
+          />
         )}
       </div>
     </div>
   )
 }
 
-type View = 'summary' | 'detail'
+type View = 'summary' | 'timeline' | 'detail'
 
 const VIEWS: { id: View; label: string }[] = [
   { id: 'summary', label: 'Resumen' },
+  { id: 'timeline', label: 'Cronológico' },
   { id: 'detail', label: 'Detalle' },
 ]
 
@@ -194,7 +202,16 @@ interface Names {
   geofence: (id: number) => string
 }
 
-function Results({ visits, names, fileName }: { visits: Visit[]; names: Names; fileName: (ext: string) => string }) {
+interface ResultsProps {
+  events: UnitEvent[]
+  from: Date
+  to: Date
+  names: Names
+  fileName: (ext: string, report?: string) => string
+}
+
+function Results({ events, from, to, names, fileName }: ResultsProps) {
+  const visits = useMemo(() => toVisits(events, from, to), [events, from, to])
   const totals = useMemo(() => totalsByGeofence(visits), [visits])
   const totalMs = visits.reduce((t, v) => t + v.durationMs, 0)
   const units = new Set(visits.map((v) => v.unitId)).size
@@ -212,6 +229,16 @@ function Results({ visits, names, fileName }: { visits: Visit[]; names: Names; f
           />
         )}
       </div>
+
+      {view === 'timeline' && (
+        <GeofenceTimeline
+          events={events}
+          from={from}
+          to={to}
+          names={names}
+          fileName={(ext) => fileName(ext, 'cronologico')}
+        />
+      )}
 
       {view === 'summary' && (
         <>
