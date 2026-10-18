@@ -41,8 +41,8 @@ export function NameDialog({ group, groups, onClose }: { group?: Group; groups: 
         <div className="space-y-1.5">
           <Label htmlFor="group-parent">Grupo padre</Label>
           <Select id="group-parent" value={parent} onChange={(e) => setParent(e.target.value)}>
-            {parentOptions(groups, group?.id).map((o) => (
-              <option key={o.value} value={o.value}>
+            {parentOptions(groups, group?.id, group?.parentId).map((o) => (
+              <option key={o.value} value={o.value} disabled={o.disabled}>
                 {o.label}
               </option>
             ))}

@@ -43,7 +43,7 @@ export function GroupsTab() {
       ) : (
         <ul className="glass divide-y divide-line rounded-2xl">
           {list.map(({ group: g, depth }) => (
-            <li key={g.id} className="flex items-center gap-2 py-2.5 pr-3" style={{ paddingLeft: 12 + indent(depth) }}>
+            <li key={g.id} aria-level={depth + 1} aria-label={names.get(g.id) ?? g.name} className="flex items-center gap-2 py-2.5 pr-3" style={{ paddingLeft: 12 + indent(depth) }}>
               <span className="min-w-0 flex-1 truncate text-sm" title={names.get(g.id) ?? g.name}>
                 {depth > 0 ? g.name : (names.get(g.id) ?? g.name)}
               </span>

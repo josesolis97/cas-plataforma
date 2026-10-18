@@ -1,5 +1,6 @@
 import type { Group } from '@/api'
 import { errorText } from '@/lib/errors'
+import { childrenByParent, descendantIds } from '@/lib/groupTree'
 import { NAME_MAX } from '@/lib/names'
 
 export interface GroupUsage {
@@ -88,26 +89,7 @@ export function validateGroupName(name: string, groups: Group[], selfId?: number
   return taken ? 'Ya existe un grupo con ese nombre en el mismo nivel.' : null
 }
 
-const childrenByParent = (groups: Group[]) => {
-  const map = new Map<number, Group[]>()
-  for (const g of groups) if (g.parentId) map.set(g.parentId, [...(map.get(g.parentId) ?? []), g])
-  return map
-}
-
-/** Ids of every group below `id` at any depth; the visited set guards against cycles in corrupt data */
-export function descendantIds(id: number, groups: Group[]): Set<number> {
-  const children = childrenByParent(groups)
-  const found = new Set<number>()
-  const pending = [id]
-  for (let cur = pending.pop(); cur !== undefined; cur = pending.pop()) {
-    for (const c of children.get(cur) ?? []) {
-      if (found.has(c.id)) continue
-      found.add(c.id)
-      pending.push(c.id)
-    }
-  }
-  return found
-}
+export { descendantIds }
 
 /** Full path of a group ("Clientes / Logística"); stops on cycles */
 function pathName(g: Group, byId: Map<number, Group>) {
@@ -120,15 +102,17 @@ function pathName(g: Group, byId: Map<number, Group>) {
   return parts.join(' / ')
 }
 
-/** Options of the parent select: "Sin grupo padre" first, then every group by full path except the edited one and its descendants */
-export function parentOptions(groups: Group[], editingId?: number) {
+/** Options of the parent select: a disabled option for a hidden current parent, then "Sin grupo padre", then every group by full path except the edited one and its descendants */
+export function parentOptions(groups: Group[], editingId?: number, currentParentId?: number | null): { value: string; label: string; disabled?: boolean }[] {
   const byId = new Map(groups.map((g) => [g.id, g]))
   const blocked = editingId === undefined ? new Set<number>() : new Set([editingId, ...descendantIds(editingId, groups)])
   const rest = groups
     .filter((g) => !blocked.has(g.id))
     .map((g) => ({ value: String(g.id), label: pathName(g, byId) }))
     .sort((a, b) => a.label.localeCompare(b.label, 'es'))
-  return [{ value: '', label: 'Sin grupo padre' }, ...rest]
+  // El padre actual puede no estar entre los grupos visibles: se muestra deshabilitado para conservarlo al guardar
+  const hidden = currentParentId && !byId.has(currentParentId) ? [{ value: String(currentParentId), label: 'Grupo padre actual (no visible)', disabled: true }] : []
+  return [...hidden, { value: '', label: 'Sin grupo padre' }, ...rest]
 }
 
 export interface GroupRow {

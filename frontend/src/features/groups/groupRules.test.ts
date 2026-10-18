@@ -240,6 +240,22 @@ describe('parentOptions', () => {
   })
 })
 
+describe('parentOptions with a hidden current parent', () => {
+  const tree = [g(1, 'Clientes'), g(4, 'Otros')]
+  it('adds a disabled, labelled option first when the current parent is not visible', () => {
+    expect(parentOptions(tree, 9, 77)).toEqual([
+      { value: '77', label: 'Grupo padre actual (no visible)', disabled: true },
+      { value: '', label: 'Sin grupo padre' },
+      { value: '1', label: 'Clientes' },
+      { value: '4', label: 'Otros' },
+    ])
+  })
+  it('adds nothing when the parent is visible or absent', () => {
+    expect(parentOptions(tree, 9, 1).some((o) => o.disabled)).toBe(false)
+    expect(parentOptions(tree, 9, null).some((o) => o.disabled)).toBe(false)
+  })
+})
+
 describe('groupTree', () => {
   it('orders parents first, siblings by name, with depth', () => {
     const rows = groupTree([g(3, 'z', 1), g(1, 'B'), g(2, 'A'), g(4, 'a', 1), g(5, 'deep', 4)])
