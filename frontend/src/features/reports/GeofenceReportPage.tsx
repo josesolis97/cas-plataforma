@@ -2,7 +2,6 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState, type FormEvent } from 'react'
 import { api, type UnitEvent } from '@/api'
 import { Spinner } from '@/components/Spinner'
-import { Select } from '@/components/ui/input'
 import { GEOFENCE_ALERT_RULES } from '@/features/geofences/hooks'
 import {
   ALL_UNITS,
@@ -12,7 +11,9 @@ import {
   useGroupNames,
   useGroups,
 } from '@/features/live/useCatalog'
+import { Combobox } from '@/components/Combobox'
 import { UnitSelect } from '@/features/live/UnitSelect'
+import { geofenceOptions } from './geofenceOptions'
 import { useUnitRows } from '@/features/live/useUnitRows'
 import { errorText } from '@/lib/errors'
 import { dayjs, formatDateTime, formatDuration } from '@/lib/format'
@@ -126,6 +127,7 @@ export function GeofenceReportPage() {
     () => [...(geofences ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'es', { numeric: true })),
     [geofences],
   )
+  const geofenceChoices = useMemo(() => geofenceOptions(sortedGeofences), [sortedGeofences])
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-6xl space-y-4 p-3 sm:p-5">
@@ -150,14 +152,7 @@ export function GeofenceReportPage() {
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1.2fr_1.2fr_auto] lg:items-end">
             <RangeFields idPrefix="r" from={from} to={to} onFrom={setFrom} onTo={setTo} />
             <Field label="Geocerca" htmlFor="r-geofence">
-              <Select id="r-geofence" value={geofence} onChange={(e) => setGeofence(e.target.value)}>
-                <option value="all">Todas las geocercas</option>
-                {sortedGeofences.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              </Select>
+              <Combobox id="r-geofence" value={geofence} onChange={setGeofence} groups={geofenceChoices} placeholder="Elegí una geocerca…" />
             </Field>
             <Field label="Unidades" htmlFor="r-group">
               <UnitSelect id="r-group" value={units} onChange={setUnits} groups all />
