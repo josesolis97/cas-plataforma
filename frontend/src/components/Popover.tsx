@@ -6,15 +6,16 @@ interface PopoverProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   /** Recibe las props ARIA y el toggle que debe llevar el botón disparador */
-  trigger: (props: { onClick: () => void; 'aria-expanded': boolean; 'aria-haspopup': 'menu' | 'dialog' }) => ReactNode
+  trigger: (props: { onClick: () => void; 'aria-expanded': boolean; 'aria-haspopup'?: 'menu' | 'dialog' }) => ReactNode
   children: ReactNode
+  /** Solo si el panel es un menú ARIA real (role="menu" + flechas) o un diálogo; por defecto es un desplegable simple */
   haspopup?: 'menu' | 'dialog'
   /** Clases extra del panel (ancho, etc.) */
   className?: string
 }
 
 /** Disparador + panel flotante; se cierra con clic afuera o Esc (salvo que haya un diálogo abierto) */
-export function Popover({ open, onOpenChange, trigger, children, haspopup = 'menu', className }: PopoverProps) {
+export function Popover({ open, onOpenChange, trigger, children, haspopup, className }: PopoverProps) {
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {

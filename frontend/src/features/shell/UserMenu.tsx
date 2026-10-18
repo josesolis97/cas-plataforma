@@ -18,7 +18,9 @@ export function UserMenu() {
       trigger={(props) => (
         <button
           {...props}
+          type="button"
           title="Cuenta"
+          aria-label={`Cuenta de ${userDisplayName(user)}`}
           className={cn(
             'flex size-8 items-center justify-center rounded-full transition-shadow hover:ring-2 hover:ring-brand/40',
             open && 'ring-2 ring-brand/60',
@@ -38,7 +40,7 @@ export function UserMenu() {
       </div>
       <div className="p-1.5">
         <button
-          role="menuitem"
+          type="button"
           // El logout corre en el clic; cerrar el popover no lo interrumpe
           onClick={() => {
             logout.mutate()
