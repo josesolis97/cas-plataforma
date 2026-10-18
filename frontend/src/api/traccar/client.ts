@@ -6,6 +6,8 @@ import { mergeDevice } from './device'
 import { reverseGeocode } from './nominatim'
 import { toVehicleAlerts } from './vehicleAlerts'
 import { planAlertToggle } from '../../features/notifications/unitAlertsLogic'
+import { mapLimit } from '../../lib/async'
+import { RETRY_DELAY_MS, isRetryable } from './retry'
 import { request } from './request'
 import {
   fromGeofenceInput,
@@ -76,6 +78,10 @@ const geofenceOrFail = (g: TraccarGeofence) => {
   if (!geofence) throw new ApiError(500, 'server', 'El servidor devolvió una geocerca inválida')
   return geofence
 }
+
+/** Unidades por pedido de eventos y pedidos simultáneos */
+const FLEET_EVENTS_CHUNK = 50
+const FLEET_EVENTS_PARALLEL = 4
 
 /** Reparte una lista larga en tandas (los reportes de Traccar reciben las unidades en la URL) */
 const chunks = <T>(items: T[], size: number) =>
@@ -374,15 +380,41 @@ export const traccarApi: PlatformApi = {
   },
 
   async getFleetEvents(unitIds, from, to, types) {
-    const batches = await Promise.all(
-      chunks(unitIds, 50).map((ids) => {
-        const q = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() })
-        ids.forEach((id) => q.append('deviceId', String(id)))
-        types.forEach((t) => q.append('type', t))
-        return request<TraccarEvent[]>(`/api/reports/events?${q}`)
-      }),
-    )
-    return batches
+    const batches = chunks(unitIds, FLEET_EVENTS_CHUNK)
+    let failed = 0
+    let firstError: unknown = null
+    let stop = false
+    const results = await mapLimit(batches, FLEET_EVENTS_PARALLEL, async (ids) => {
+      // Tras un fallo definitivo no tiene sentido seguir pidiendo lotes
+      if (stop) return []
+      const q = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() })
+      ids.forEach((id) => q.append('deviceId', String(id)))
+      types.forEach((t) => q.append('type', t))
+      const url = `/api/reports/events?${q}`
+      try {
+        try {
+          return await request<TraccarEvent[]>(url)
+        } catch (e) {
+          if (stop || !isRetryable(e)) throw e
+          await new Promise((r) => setTimeout(r, RETRY_DELAY_MS))
+          if (stop) throw e
+          return await request<TraccarEvent[]>(url)
+        }
+      } catch (e) {
+        failed++
+        firstError ??= e
+        stop = true
+        return []
+      }
+    })
+    // Un lote perdido dejaría el reporte incompleto sin avisar: se falla completo
+    if (firstError instanceof ApiError && firstError.status === 401) throw firstError
+    if (failed > 0)
+      throw new Error(
+        `No se pudieron obtener los eventos de ${failed} de ${batches.length} lotes de unidades. Intentá de nuevo.`,
+        { cause: firstError },
+      )
+    return results
       .flat()
       .map(toEvent)
       .sort((a, b) => Date.parse(a.time) - Date.parse(b.time))

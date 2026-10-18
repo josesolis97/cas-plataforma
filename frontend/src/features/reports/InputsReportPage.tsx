@@ -1,22 +1,22 @@
 import { useQuery } from '@tanstack/react-query'
-import { Search } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import { api } from '@/api'
 import { Spinner } from '@/components/Spinner'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { GROUP_PREFIX, unitsInTarget, useGroupNames, useGroups } from '@/features/live/useCatalog'
 import { UnitSelect } from '@/features/live/UnitSelect'
 import { useUnitRows } from '@/features/live/useUnitRows'
 import { toActivations, totalsBySensor, type Activation, type SensorTotals } from '@/features/unit/sensorActivity'
 import { mapLimit } from '@/lib/async'
+import { errorText } from '@/lib/errors'
 import { dayjs, formatDateTime, formatDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { downloadCsv } from './csv'
 import { downloadXlsx, xlsxDateTime, xlsxDuration } from './excel'
+import { exportFileName } from './fileName'
+import { GenerateButton, PeriodPresets, RangeError, RangeFields } from './form'
+import { DATETIME_FORMAT, rangeProblem, type PeriodPreset } from './period'
 import { Empty, ExportButtons, Field, ReportTabs, Stat, Td, Th } from './ui'
 
-const INPUT_FORMAT = 'YYYY-MM-DDTHH:mm'
 // Se calcula con todas las posiciones del período, unidad por unidad: un grupo pide muchos
 // recorridos a Traccar, por eso admite menos días
 const MAX_DAYS_UNIT = 7
@@ -26,12 +26,12 @@ const PARALLEL = 4
 /** Filas del detalle que se dibujan; el CSV lleva todas */
 const MAX_ROWS = 1000
 
-const PRESETS = [
-  { label: 'Hoy', range: () => [dayjs().startOf('day'), dayjs()] },
-  { label: 'Ayer', range: () => [dayjs().subtract(1, 'day').startOf('day'), dayjs().startOf('day')] },
-  { label: 'Últimos 3 días', range: () => [dayjs().subtract(3, 'day'), dayjs()] },
-  { label: 'Últimos 7 días', range: () => [dayjs().subtract(7, 'day'), dayjs()] },
-] as const
+const PRESETS: PeriodPreset[] = [
+  { label: 'Hoy', range: (now) => [now.startOf('day'), now] },
+  { label: 'Ayer', range: (now) => [now.subtract(1, 'day').startOf('day'), now.startOf('day')] },
+  { label: 'Últimos 3 días', range: (now) => [now.subtract(3, 'day'), now] },
+  { label: 'Últimos 7 días', range: (now) => [now.subtract(7, 'day'), now] },
+]
 
 type UnitActivation = Activation & { unitId: number }
 
@@ -48,22 +48,14 @@ export function InputsReportPage() {
   const groups = useGroups().data
   const groupNames = useGroupNames(groups)
   const [target, setTarget] = useState('')
-  const [from, setFrom] = useState(dayjs().startOf('day').format(INPUT_FORMAT))
-  const [to, setTo] = useState(dayjs().format(INPUT_FORMAT))
+  const [from, setFrom] = useState(dayjs().startOf('day').format(DATETIME_FORMAT))
+  const [to, setTo] = useState(dayjs().format(DATETIME_FORMAT))
   const [search, setSearch] = useState<ReportSearch | null>(null)
   const [progress, setProgress] = useState({ done: 0, total: 0 })
 
   const isGroup = target.startsWith(GROUP_PREFIX)
   const maxDays = isGroup ? MAX_DAYS_GROUP : MAX_DAYS_UNIT
-  const rangeError = (() => {
-    const f = dayjs(from)
-    const t = dayjs(to)
-    if (!f.isValid() || !t.isValid()) return 'Fechas no válidas.'
-    if (!t.isAfter(f)) return 'La fecha "hasta" debe ser posterior a "desde".'
-    if (t.diff(f, 'day', true) > maxDays)
-      return `El rango máximo es de ${maxDays} días${isGroup ? ' para un grupo' : ''}.`
-    return null
-  })()
+  const rangeError = rangeProblem(from, to, maxDays, isGroup ? ' para un grupo' : '')
 
   const groupById = useMemo(() => new Map((groups ?? []).map((g) => [g.id, g])), [groups])
   // Unidades del reporte con sus atributos (nombres de sensores), fijadas al generarlo
@@ -121,39 +113,23 @@ export function InputsReportPage() {
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
-            {PRESETS.map((p) => (
-              <button
-                type="button"
-                key={p.label}
-                className="rounded-full border border-line bg-elevated px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:border-brand/40 hover:text-brand"
-                onClick={() => {
-                  const [f, t] = p.range()
-                  setFrom(f.format(INPUT_FORMAT))
-                  setTo(t.format(INPUT_FORMAT))
-                }}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
+          <PeriodPresets
+            presets={PRESETS}
+            format={DATETIME_FORMAT}
+            onPick={(r) => {
+              setFrom(r.from)
+              setTo(r.to)
+            }}
+          />
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_auto] lg:items-end">
             <Field label="Unidad o grupo" htmlFor="i-target">
               <UnitSelect id="i-target" value={target} onChange={setTarget} groups />
             </Field>
-            <Field label="Desde" htmlFor="i-from">
-              <Input id="i-from" type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} />
-            </Field>
-            <Field label="Hasta" htmlFor="i-to">
-              <Input id="i-to" type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} />
-            </Field>
-            <Button type="submit" disabled={!target || !!rangeError || report.isFetching}>
-              {report.isFetching ? <Spinner className="text-current" /> : <Search />}
-              Generar
-            </Button>
+            <RangeFields idPrefix="i" from={from} to={to} onFrom={setFrom} onTo={setTo} />
+            <GenerateButton disabled={!target || !!rangeError} busy={report.isFetching} />
           </div>
-          {rangeError && <p className="text-xs text-red-400">{rangeError}</p>}
+          <RangeError message={rangeError} />
         </form>
 
         {!search ? (
@@ -168,7 +144,7 @@ export function InputsReportPage() {
             </span>
           </Empty>
         ) : report.isError ? (
-          <Empty>No se pudo generar el reporte: {report.error.message}</Empty>
+          <Empty>No se pudo generar el reporte: {errorText(report.error)}</Empty>
         ) : report.data.length === 0 ? (
           <Empty>Ninguna entrada ni salida estuvo activa en ese período.</Empty>
         ) : (
@@ -291,7 +267,7 @@ function Results({ activations, unitName, scopeName, search }: ResultsProps) {
 }
 
 const reportFileName = (scopeName: string, search: ReportSearch, ext: string) =>
-  `entradas_${scopeName.replace(/[^\p{L}\p{N}_-]+/gu, '_')}_${dayjs(search.from).format('YYYYMMDD')}-${dayjs(search.to).format('YYYYMMDD')}.${ext}`
+  exportFileName('entradas', [scopeName], search.from, search.to, ext)
 
 function downloadInputsXlsx(
   activations: UnitActivation[],

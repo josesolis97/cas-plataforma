@@ -1,9 +1,6 @@
 import type { UseQueryResult } from '@tanstack/react-query'
-import { Search } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import { Spinner } from '@/components/Spinner'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { UnitSelect } from '@/features/live/UnitSelect'
 import { useUnitRows } from '@/features/live/useUnitRows'
 import { useDailyReport, useReportTrips, type KmQuery } from '@/features/odometer/hooks'
@@ -24,8 +21,11 @@ import {
 import { formatKm, formatNum } from '@/features/odometer/partial'
 import type { DailyReport, Trip } from '@/features/odometer/service'
 import { TripsTable } from '@/features/odometer/TripsTable'
+import { errorText } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import { downloadXlsx } from './excel'
+import { exportFileName } from './fileName'
+import { GenerateButton, RangeError, RangeFields } from './form'
 import { Empty, ExportButtons, Field, ReportTabs, Stat, Td, Th } from './ui'
 
 type Tab = 'daily' | 'trips'
@@ -71,18 +71,10 @@ export function KmReportPage() {
             <Field label="Unidad" htmlFor="k-target">
               <UnitSelect id="k-target" value={target} onChange={setTarget} all />
             </Field>
-            <Field label="Desde" htmlFor="k-from">
-              <Input id="k-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-            </Field>
-            <Field label="Hasta" htmlFor="k-to">
-              <Input id="k-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-            </Field>
-            <Button type="submit" disabled={!!error || busy}>
-              {busy ? <Spinner className="text-current" /> : <Search />}
-              Generar
-            </Button>
+            <RangeFields idPrefix="k" type="date" from={from} to={to} onFrom={setFrom} onTo={setTo} />
+            <GenerateButton disabled={!!error} busy={busy} />
           </div>
-          {error && <p className="text-xs text-red-400">{error}</p>}
+          <RangeError message={error} />
         </form>
 
         {!search ? (
@@ -121,7 +113,7 @@ function pending(q: UseQueryResult<unknown>) {
         <Spinner />
       </Empty>
     )
-  if (q.isError) return <Empty>No se pudo generar el reporte: {q.error.message}</Empty>
+  if (q.isError) return <Empty>No se pudo generar el reporte: {errorText(q.error)}</Empty>
   return null
 }
 
@@ -132,7 +124,7 @@ function Results({ search, daily, trips, tab, onTab, deviceName, scopeName }: Re
     [daily.data, search.from, search.to],
   )
   const fileName = (ext: string) =>
-    `kilometraje_${scopeName.replace(/[^\p{L}\p{N}_-]+/gu, '_')}_${search.from.replaceAll('-', '')}-${search.to.replaceAll('-', '')}.${ext}`
+    exportFileName('kilometraje', [scopeName], search.from, search.to, ext)
   // Exports carry both tables, so they wait until both loaded
   const ready = matrix && trips.data ? { matrix, trips: trips.data } : null
 
