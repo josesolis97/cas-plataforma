@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { useModal } from '@/lib/useModal'
 
 /** Contenedor modal compartido: portal, cierre con clic afuera o Esc, y bloqueo mientras `busy` */
-export function Shell({ title, busy, onClose, children }: { title: string; busy: boolean; onClose: () => void; children: React.ReactNode }) {
+export function Shell({ title, busy, onClose, describedBy, children }: { title: string; busy: boolean; onClose: () => void; describedBy?: string; children: React.ReactNode }) {
   const close = () => {
     if (!busy) onClose()
   }
@@ -19,6 +19,7 @@ export function Shell({ title, busy, onClose, children }: { title: string; busy:
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        aria-describedby={describedBy}
         className="glass max-h-[90dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl p-5"
         onClick={(e) => e.stopPropagation()}
       >

@@ -14,6 +14,7 @@ import {
   useSetAlertGroup,
   type AlertGroup,
 } from './hooks'
+import { shouldCloseMenu } from './menuClose'
 import { playAlertSound, useSoundPref } from './alertSound'
 
 /** Botón de la barra: push en este dispositivo y qué alertas recibir */
@@ -24,15 +25,14 @@ export function NotificationsMenu() {
 
   useEffect(() => {
     if (!open) return
-    const close = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false)
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (shouldCloseMenu(e, ref.current, !!document.querySelector('[role="dialog"]'))) setOpen(false)
     }
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
     document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', esc)
+    document.addEventListener('keydown', close)
     return () => {
       document.removeEventListener('mousedown', close)
-      document.removeEventListener('keydown', esc)
+      document.removeEventListener('keydown', close)
     }
   }, [open])
 
@@ -213,6 +213,7 @@ function AlertRow({ group, readonly }: { group: AlertGroup; readonly: boolean })
       </div>
       {asking && (
         <OverlapConfirm
+          name={group.label}
           onCancel={() => setAsking(false)}
           onConfirm={() => {
             setAsking(false)

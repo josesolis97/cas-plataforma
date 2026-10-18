@@ -4,6 +4,7 @@ import { OverlapConfirm } from '@/components/OverlapConfirm'
 import { Spinner } from '@/components/Spinner'
 import { Switch } from '@/components/ui/switch'
 import { OVERLAP_HINT } from '@/lib/alertGate'
+import { errorText } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import { useGeofenceAlerts, useSetGeofenceAlerts } from './hooks'
 
@@ -41,15 +42,15 @@ export function GeofenceAlerts({ readonly }: { readonly: boolean }) {
   const status = alerts.isError
     ? 'No se pudo leer la configuración.'
     : setAlerts.isError
-      ? `No se pudo cambiar: ${setAlerts.error.message}`
+      ? `No se pudo cambiar: ${errorText(setAlerts.error)}`
       : enabled
         ? external
           ? 'Activados (configurados desde el backend).'
           : 'Aviso en pantalla al entrar o salir.'
-        : partial
-          ? 'Solo uno de los dos está activo.'
-          : mayOverlap
-            ? OVERLAP_HINT
+        : mayOverlap
+          ? OVERLAP_HINT
+          : partial
+            ? 'Solo uno de los dos está activo.'
             : 'Desactivados.'
 
   return (
@@ -60,6 +61,7 @@ export function GeofenceAlerts({ readonly }: { readonly: boolean }) {
         <p
           className={cn('truncate text-[11px]', alerts.isError || setAlerts.isError ? 'text-red-400' : 'text-muted')}
           title={status}
+          role={setAlerts.isError ? 'alert' : undefined}
         >
           {status}
         </p>
@@ -71,6 +73,7 @@ export function GeofenceAlerts({ readonly }: { readonly: boolean }) {
       )}
       {asking && (
         <OverlapConfirm
+          name="Alertas de entrada y salida"
           onCancel={() => setAsking(false)}
           onConfirm={() => {
             setAsking(false)

@@ -1,7 +1,7 @@
 import { ApiError, type AlertRule, type LiveHandlers, type PlatformApi, type ServerInfo } from '../types'
 import { newDriverUniqueId } from '../../features/drivers/driverId'
 import { planDriverChange } from '../../features/drivers/driverPlan'
-import { channelsOf, coversRule, isLegacyChannel, listOf, mayOverlap } from './coverage'
+import { channelsOf, coversRule, isLegacyChannel, isManaged, listOf, MANAGED_BY, mayOverlap } from './coverage'
 import { mergeDevice } from './device'
 import { reverseGeocode } from './nominatim'
 import { request } from './request'
@@ -47,17 +47,8 @@ const sendJson = (method: 'POST' | 'PUT' | 'DELETE', body: unknown): RequestInit
   body: JSON.stringify(body),
 })
 
-/** Marca de los avisos que crea esta plataforma, para poder apagarlos sin tocar los configurados en Traccar */
-const MANAGED_BY = 'plataforma-gps'
 /** Canales de las alertas: aviso en la app (WebSocket) y push por Firebase */
 const ALERT_CHANNELS = 'web,firebase'
-
-/** La creó esta plataforma para esta alerta (las anteriores a alertKey se reconocen por el tipo) */
-const isManaged = (n: TraccarNotification, rule: AlertRule) =>
-  n.type === rule.type &&
-  n.attributes?.managedBy === MANAGED_BY &&
-  !isLegacyChannel(n) &&
-  (n.attributes.alertKey === rule.key || (n.attributes.alertKey === undefined && !rule.alarms))
 
 /** Atributos de una notificación creada desde esta plataforma */
 function managedAttributes(rule: AlertRule) {

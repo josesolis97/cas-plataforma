@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { api, type AlertRule, type WebAlert } from '@/api'
 import { useSession } from '@/features/auth/hooks'
 import { GEOFENCE_ALERT_RULES } from '@/features/geofences/hooks'
-import { gateAlertWrite, overlapOnEnable } from '@/lib/alertGate'
+import { overlapOnEnable, runAlertWrite } from '@/lib/alertGate'
 import { disablePush, enablePush, pushSupport, refreshPush, storedPush } from './push'
 
 /** Alertas que se pueden activar desde el panel; cada una agrupa una o más notificaciones de Traccar */
@@ -105,17 +105,20 @@ export function useSetAlertGroup() {
       confirmed?: boolean
     }): Promise<'done' | 'confirm'> => {
       const keys = group.rules.map((r) => r.key)
-      if (gateAlertWrite(enabled, overlapOnEnable(alerts, keys), confirmed) === 'confirm') return 'confirm'
       const state = new Map(alerts.map((a) => [a.key, a]))
       // Al activar, solo las que faltan; al apagar, solo las creadas desde acá
       const todo = group.rules.filter((r) => {
         const a = state.get(r.key)
         return enabled ? !a?.enabled : a?.enabled && a.managed
       })
-      await Promise.all(todo.map((r) => api.setWebAlert(r, enabled)))
-      return 'done'
+      return runAlertWrite(
+        { enable: enabled, confirmed, overlap: overlapOnEnable(alerts, keys), writes: todo.map((rule) => ({ rule, enabled })) },
+        api,
+      )
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: ['web-alerts'] }),
+    // Si solo pidió confirmación no cambió nada: no hace falta releer
+    onSuccess: (result) => (result === 'done' ? qc.invalidateQueries({ queryKey: ['web-alerts'] }) : undefined),
+    onError: () => qc.invalidateQueries({ queryKey: ['web-alerts'] }),
   })
 }
 

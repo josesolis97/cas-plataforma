@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, type AlertRule, type GeofenceInput, type GeofenceLinkChanges, type WebAlert } from '@/api'
-import { gateAlertWrite, overlapOnEnable } from '@/lib/alertGate'
+import { overlapOnEnable, runAlertWrite } from '@/lib/alertGate'
 import { mapLimit } from '@/lib/async'
 
 export const GEOFENCE_ALERT_RULES: AlertRule[] = [
@@ -88,12 +88,18 @@ export function useSetGeofenceAlerts() {
       confirmed?: boolean
     }): Promise<'done' | 'confirm'> => {
       const enabling = changes.filter((c) => c.enabled).map((c) => c.key)
-      if (gateAlertWrite(enabling.length > 0, overlapOnEnable(alerts, enabling), confirmed) === 'confirm') return 'confirm'
-      await Promise.all(
-        changes.map((c) => api.setWebAlert(GEOFENCE_ALERT_RULES.find((r) => r.key === c.key)!, c.enabled)),
+      return runAlertWrite(
+        {
+          enable: enabling.length > 0,
+          confirmed,
+          overlap: overlapOnEnable(alerts, enabling),
+          writes: changes.map((c) => ({ rule: GEOFENCE_ALERT_RULES.find((r) => r.key === c.key)!, enabled: c.enabled })),
+        },
+        api,
       )
-      return 'done'
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: ['web-alerts'] }),
+    // Si solo pidió confirmación no cambió nada: no hace falta releer
+    onSuccess: (result) => (result === 'done' ? qc.invalidateQueries({ queryKey: ['web-alerts'] }) : undefined),
+    onError: () => qc.invalidateQueries({ queryKey: ['web-alerts'] }),
   })
 }

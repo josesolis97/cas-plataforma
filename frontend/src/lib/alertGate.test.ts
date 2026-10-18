@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { WebAlert } from '../api/types'
-import { gateAlertWrite, needsOverlapConfirm, overlapOnEnable } from './alertGate'
+import { gateAlertWrite, needsOverlapConfirm, overlapOnEnable, runAlertWrite } from './alertGate'
 
 const alert = (key: string, over: Partial<WebAlert> = {}): WebAlert => ({
   key,
@@ -38,5 +38,28 @@ describe('overlapOnEnable', () => {
     expect(overlapOnEnable(alerts, ['b'])).toBe(false)
     expect(overlapOnEnable(alerts, ['c'])).toBe(false)
     expect(overlapOnEnable(alerts, ['b', 'a'])).toBe(true)
+  })
+})
+
+describe('runAlertWrite', () => {
+  const rule = { key: 'a', type: 'a' }
+  const mock = () => {
+    const calls: [string, boolean][] = []
+    return { calls, api: { setWebAlert: async (r: { key: string }, e: boolean) => void calls.push([r.key, e]) } }
+  }
+  it('asks without writing when a confirmation is needed', async () => {
+    const { api, calls } = mock()
+    expect(await runAlertWrite({ enable: true, confirmed: false, overlap: true, writes: [{ rule, enabled: true }] }, api)).toBe('confirm')
+    expect(calls).toEqual([])
+  })
+  it('writes exactly once after confirming', async () => {
+    const { api, calls } = mock()
+    expect(await runAlertWrite({ enable: true, confirmed: true, overlap: true, writes: [{ rule, enabled: true }] }, api)).toBe('done')
+    expect(calls).toEqual([['a', true]])
+  })
+  it('never asks when disabling', async () => {
+    const { api, calls } = mock()
+    expect(await runAlertWrite({ enable: false, confirmed: false, overlap: true, writes: [{ rule, enabled: false }] }, api)).toBe('done')
+    expect(calls).toEqual([['a', false]])
   })
 })

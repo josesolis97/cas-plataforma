@@ -16,3 +16,13 @@ export const gateAlertWrite = (enable: boolean, overlap: boolean, confirmed: boo
 /** Some of the alerts about to be switched on (still off, among `keys`) may overlap an admin rule */
 export const overlapOnEnable = (alerts: WebAlert[], keys: string[]) =>
   alerts.some((a) => keys.includes(a.key) && !a.enabled && a.mayOverlap)
+
+/** Pasa por la confirmación y, si no hace falta preguntar, aplica las escrituras; devuelve si quedó hecho */
+export async function runAlertWrite<R>(
+  { enable, confirmed, overlap, writes }: { enable: boolean; confirmed: boolean; overlap: boolean; writes: { rule: R; enabled: boolean }[] },
+  api: { setWebAlert: (rule: R, enabled: boolean) => Promise<unknown> },
+): Promise<'done' | 'confirm'> {
+  if (gateAlertWrite(enable, overlap, confirmed) === 'confirm') return 'confirm'
+  await Promise.all(writes.map((w) => api.setWebAlert(w.rule, w.enabled)))
+  return 'done'
+}

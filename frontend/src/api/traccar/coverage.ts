@@ -16,7 +16,7 @@ export const isLegacyChannel = (n: TraccarNotification) => n.attributes?.channel
  * Only always:true notifications count; per-vehicle (always:false) ones never switch the global toggle on.
  */
 export function coversRule(n: TraccarNotification, rule: AlertRule) {
-  if (!n.always || n.type !== rule.type || !channelsOf(n).includes('web')) return false
+  if (!n.always || isLegacyChannel(n) || n.type !== rule.type || !channelsOf(n).includes('web')) return false
   if (!rule.alarms) return true
   const alarms = listOf(n.attributes?.alarms)
   return alarms.length === 0 || rule.alarms.every((a) => alarms.includes(a))
@@ -34,3 +34,13 @@ export function mayOverlap(rule: AlertRule, notifications: TraccarNotification[]
     return alarms.length === 0 || rule.alarms.some((a) => alarms.includes(a))
   })
 }
+
+/** Marca de los avisos que crea esta plataforma, para poder apagarlos sin tocar los configurados en Traccar */
+export const MANAGED_BY = 'plataforma-gps'
+
+/** La creó esta plataforma para esta alerta (las anteriores a alertKey se reconocen por el tipo) */
+export const isManaged = (n: TraccarNotification, rule: AlertRule) =>
+  n.type === rule.type &&
+  n.attributes?.managedBy === MANAGED_BY &&
+  !isLegacyChannel(n) &&
+  (n.attributes.alertKey === rule.key || (n.attributes.alertKey === undefined && !rule.alarms))

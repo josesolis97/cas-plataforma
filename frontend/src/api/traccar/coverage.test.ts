@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AlertRule } from '../types'
 import type { TraccarNotification } from './mappers'
-import { coversRule, mayOverlap } from './coverage'
+import { coversRule, isManaged, mayOverlap } from './coverage'
 
 const n = (over: Partial<TraccarNotification> = {}): TraccarNotification => ({
   id: 1,
@@ -49,5 +49,25 @@ describe('mayOverlap', () => {
   })
   it('treats an empty alarm list as every alarm', () => {
     expect(mayOverlap(sos, [n({ type: 'alarm', always: false })])).toBe(true)
+  })
+})
+
+describe('legacy whatsapp notifications', () => {
+  const legacy = n({ attributes: { channel: 'whatsapp' } })
+  it('do not count as coverage even when always:true', () => {
+    expect(coversRule(legacy, speed)).toBe(false)
+  })
+  it('do not count as a possible overlap', () => {
+    expect(mayOverlap(speed, [{ ...legacy, always: false }])).toBe(false)
+  })
+})
+
+describe('isManaged', () => {
+  const mine = n({ attributes: { managedBy: 'plataforma-gps', alertKey: 'overspeed' } })
+  it('recognizes what this platform created', () => {
+    expect(isManaged(mine, speed)).toBe(true)
+  })
+  it('keeps ignoring legacy rules', () => {
+    expect(isManaged({ ...mine, attributes: { ...mine.attributes, channel: 'whatsapp' } }, speed)).toBe(false)
   })
 })
