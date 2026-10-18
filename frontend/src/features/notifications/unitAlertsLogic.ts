@@ -14,3 +14,16 @@ export const unitAlertsEnabled = (open: boolean, groupsLoaded: boolean) => open 
 
 /** Nada asignable: sin filas on/off (las globales y las de grupo no tienen interruptor). */
 export const unitAlertsEmpty = (alerts: VehicleAlert[]) => !alerts.some((a) => a.kind === 'on' || a.kind === 'off')
+
+export const GLOBAL_CHIP = 'Aplica a todos los vehículos'
+export const GROUP_CHIP = 'Por grupo'
+
+export type AlertRowView = { chip: string } | { switch: true; on: boolean } | { state: 'Activa' | 'Inactiva' }
+
+/** What a row renders: chips never get a switch; readonly users see the state as text. */
+export function alertRow(a: VehicleAlert, writer: boolean): AlertRowView {
+  if (a.kind === 'global') return { chip: GLOBAL_CHIP }
+  if (a.kind === 'byGroup') return { chip: GROUP_CHIP }
+  const on = a.kind === 'on'
+  return writer ? { switch: true, on } : { state: on ? 'Activa' : 'Inactiva' }
+}

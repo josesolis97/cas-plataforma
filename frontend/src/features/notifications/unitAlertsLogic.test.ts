@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { VehicleAlert } from '../../api/types'
-import { planAlertToggle, SHARED_LINK_HINT, unitAlertsEnabled, unitAlertsKey, unitAlertsEmpty } from './unitAlertsLogic'
+import { alertRow, GLOBAL_CHIP, GROUP_CHIP, planAlertToggle, SHARED_LINK_HINT, unitAlertsEnabled, unitAlertsKey, unitAlertsEmpty } from './unitAlertsLogic'
 
 const a = (kind: VehicleAlert['kind']): VehicleAlert => ({
   id: 1, type: 't', alarms: [], channels: [], appliesToAll: kind === 'global', byGroup: kind === 'byGroup', linked: kind === 'on', kind,
@@ -43,4 +43,18 @@ describe('unitAlertsEmpty', () => {
 
 it('exposes the shared-link hint', () => {
   expect(SHARED_LINK_HINT).toBe('El cambio aplica a todos los usuarios que ven este vehículo.')
+})
+
+describe('alertRow', () => {
+  const base = { id: 1, type: 't', alarms: [], channels: [], appliesToAll: false, byGroup: false, linked: false }
+  it('shows chips without a switch for global and group rows, for any role', () => {
+    expect(alertRow({ ...base, kind: 'global' }, true)).toEqual({ chip: GLOBAL_CHIP })
+    expect(alertRow({ ...base, kind: 'byGroup' }, false)).toEqual({ chip: GROUP_CHIP })
+  })
+  it('shows a switch for writers and a plain state for readonly users', () => {
+    expect(alertRow({ ...base, kind: 'on' }, true)).toEqual({ switch: true, on: true })
+    expect(alertRow({ ...base, kind: 'off' }, true)).toEqual({ switch: true, on: false })
+    expect(alertRow({ ...base, kind: 'on' }, false)).toEqual({ state: 'Activa' })
+    expect(alertRow({ ...base, kind: 'off' }, false)).toEqual({ state: 'Inactiva' })
+  })
 })

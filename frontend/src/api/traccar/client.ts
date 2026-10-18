@@ -4,6 +4,8 @@ import { planDriverChange } from '../../features/drivers/driverPlan'
 import { channelsOf, coversRule, isLegacyChannel, isManaged, listOf, MANAGED_BY, mayOverlap } from './coverage'
 import { mergeDevice } from './device'
 import { reverseGeocode } from './nominatim'
+import { toVehicleAlerts } from './vehicleAlerts'
+import { planAlertToggle } from '../../features/notifications/unitAlertsLogic'
 import { request } from './request'
 import {
   fromGeofenceInput,
@@ -261,6 +263,27 @@ export const traccarApi: PlatformApi = {
     const { unlink, link } = planDriverChange(linked, driverId)
     for (const id of unlink) await request('/api/permissions', sendJson('DELETE', { deviceId: unitId, driverId: id }), FRIENDLY)
     if (link !== null) await request('/api/permissions', sendJson('POST', { deviceId: unitId, driverId: link }), FRIENDLY)
+  },
+
+  async getUnitAlerts(unitId, ancestorGroupIds) {
+    const ids = async (query: string) =>
+      new Set((await request<TraccarNotification[]>(`/api/notifications?${query}`, {}, FRIENDLY)).map((n) => n.id))
+    const [visible, direct, ...byGroup] = await Promise.all([
+      request<TraccarNotification[]>('/api/notifications', {}, FRIENDLY),
+      ids(`deviceId=${unitId}`),
+      ...ancestorGroupIds.map((g) => ids(`groupId=${g}`)),
+    ])
+    return toVehicleAlerts(visible, direct, new Set(byGroup.flatMap((s) => [...s])))
+  },
+
+  async setUnitAlert(unitId, notificationId, enabled) {
+    // Estado fresco del servidor: una pestaña vieja no escribe ni falla
+    const linked = (await request<TraccarNotification[]>(`/api/notifications?deviceId=${unitId}`, {}, FRIENDLY)).some(
+      (n) => n.id === notificationId,
+    )
+    const plan = planAlertToggle(linked, enabled)
+    if (plan === 'noop') return
+    await request('/api/permissions', sendJson(plan === 'link' ? 'POST' : 'DELETE', { deviceId: unitId, notificationId }), FRIENDLY)
   },
 
   async getGeofences() {
