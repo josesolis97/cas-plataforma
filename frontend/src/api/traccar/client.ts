@@ -6,6 +6,7 @@ import { mergeDevice } from './device'
 import { reverseGeocode } from './nominatim'
 import { toVehicleAlerts } from './vehicleAlerts'
 import { planAlertToggle } from '../../features/notifications/unitAlertsLogic'
+import { mapLimit } from '../../lib/async'
 import { request } from './request'
 import {
   fromGeofenceInput,
@@ -78,6 +79,10 @@ const geofenceOrFail = (g: TraccarGeofence) => {
 }
 
 /** Reparte una lista larga en tandas (los reportes de Traccar reciben las unidades en la URL) */
+/** Unidades por pedido de eventos y pedidos simultáneos */
+const FLEET_EVENTS_CHUNK = 50
+const FLEET_EVENTS_PARALLEL = 4
+
 const chunks = <T>(items: T[], size: number) =>
   Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size))
 
@@ -374,15 +379,26 @@ export const traccarApi: PlatformApi = {
   },
 
   async getFleetEvents(unitIds, from, to, types) {
-    const batches = await Promise.all(
-      chunks(unitIds, 50).map((ids) => {
-        const q = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() })
-        ids.forEach((id) => q.append('deviceId', String(id)))
-        types.forEach((t) => q.append('type', t))
-        return request<TraccarEvent[]>(`/api/reports/events?${q}`)
-      }),
-    )
-    return batches
+    const batches = chunks(unitIds, FLEET_EVENTS_CHUNK)
+    let failed = 0
+    let unauthorized: unknown = null
+    const results = await mapLimit(batches, FLEET_EVENTS_PARALLEL, async (ids) => {
+      const q = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() })
+      ids.forEach((id) => q.append('deviceId', String(id)))
+      types.forEach((t) => q.append('type', t))
+      try {
+        return await request<TraccarEvent[]>(`/api/reports/events?${q}`)
+      } catch (e) {
+        failed++
+        if (e instanceof ApiError && e.status === 401) unauthorized = e
+        return []
+      }
+    })
+    // Un lote perdido dejaría el reporte incompleto sin avisar: se falla completo
+    if (unauthorized) throw unauthorized
+    if (failed > 0)
+      throw new Error(`No se pudieron obtener los eventos de ${failed} de ${batches.length} lotes de unidades. Intentá de nuevo.`)
+    return results
       .flat()
       .map(toEvent)
       .sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
