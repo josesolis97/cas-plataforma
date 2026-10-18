@@ -1,4 +1,5 @@
 import { useSearchParams } from 'react-router'
+import { DriversTab } from '@/features/drivers/DriversTab'
 import { GroupsTab } from '@/features/groups/GroupsTab'
 import { cn } from '@/lib/utils'
 
@@ -39,7 +40,7 @@ export function FleetPage() {
           ))}
         </nav>
 
-        {tab === 'grupos' ? <GroupsTab /> : <p className="text-sm text-muted">Próximamente.</p>}
+        {tab === 'grupos' ? <GroupsTab /> : <DriversTab />}
       </div>
     </div>
   )

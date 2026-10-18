@@ -9,7 +9,7 @@ import { useModal } from '@/lib/useModal'
 import { BLOCKED_COPY, canDelete, deleteCopy, deleteReducer, errorText, isUnchangedName, runDeleteStep, validateGroupName } from './groupRules'
 import { useGroupMutations } from './hooks'
 
-function Shell({ title, busy, onClose, children }: { title: string; busy: boolean; onClose: () => void; children: React.ReactNode }) {
+export function Shell({ title, busy, onClose, children }: { title: string; busy: boolean; onClose: () => void; children: React.ReactNode }) {
   const close = () => {
     if (!busy) onClose()
   }
