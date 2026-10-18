@@ -1,4 +1,4 @@
-import { ClipboardList, History, Link2, LogOut, Radio, ShieldCheck, Users, WifiOff } from 'lucide-react'
+import { ClipboardList, History, Link2, Radio, ShieldCheck, Users, WifiOff } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet } from 'react-router'
 import { isUnreachable } from '@/api'
@@ -7,7 +7,7 @@ import { ServerDown } from '@/components/ServerDown'
 import { FullScreenSpinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { trackVisit } from '@/features/audit/track'
-import { RETRY_UNREACHABLE_MS, useLogout, useSession } from '@/features/auth/hooks'
+import { RETRY_UNREACHABLE_MS, useSession } from '@/features/auth/hooks'
 import { useLiveConnection, useNow } from '@/features/live/useLiveConnection'
 import { NotificationsMenu } from '@/features/notifications/NotificationsMenu'
 import { useAlertSound } from '@/features/notifications/alertSound'
@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils'
 import { useLive } from '@/stores/live'
 import { EventToasts } from './EventToasts'
 import { InstallButton } from './InstallButton'
+import { UserMenu } from './UserMenu'
 
 const SOCKET_META = {
   open: { label: 'En vivo', color: '#22c55e' },
@@ -26,7 +27,6 @@ const SOCKET_META = {
 
 export function AppShell() {
   const user = useSession().data
-  const logout = useLogout()
   const initial = useLiveConnection()
   usePushRefresh()
   useAlertSound()
@@ -64,15 +64,7 @@ export function AppShell() {
           <NotificationsMenu />
           <SocketStatus />
           <Clock />
-          <div className="hidden items-center gap-2 border-l border-line pl-4 sm:flex">
-            <span className="flex size-7 items-center justify-center rounded-full bg-gradient-to-br from-brand/40 to-indigo-500/40 text-xs font-semibold uppercase">
-              {user?.name?.[0] ?? '?'}
-            </span>
-            <span className="max-w-32 truncate text-sm text-muted">{user?.name}</span>
-          </div>
-          <Button variant="ghost" size="icon-sm" title="Cerrar sesión" onClick={() => logout.mutate()}>
-            <LogOut />
-          </Button>
+          <UserMenu />
         </div>
       </header>
 
