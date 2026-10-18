@@ -3,9 +3,12 @@ import type { Group } from '@/api'
 import {
   afterGroupChangeInvalidations,
   canDelete,
+  descendantIds,
   deleteReducer,
   groupBlocked,
   groupOptions,
+  groupTree,
+  parentOptions,
   parseGroupChoice,
   runDeleteStep,
   sortGroups,
@@ -204,5 +207,69 @@ describe('parseGroupChoice', () => {
   it('maps the empty value to null and numeric values to ids', () => {
     expect(parseGroupChoice('')).toBeNull()
     expect(parseGroupChoice('4')).toBe(4)
+  })
+})
+
+const g = (id: number, name: string, parentId: number | null = null): Group => ({ id, name, parentId })
+
+describe('descendantIds', () => {
+  const tree = [g(1, 'A'), g(2, 'B', 1), g(3, 'C', 2), g(4, 'D', 3), g(5, 'E')]
+  it('collects every level of nesting', () => {
+    expect([...descendantIds(1, tree)].sort()).toEqual([2, 3, 4])
+    expect(descendantIds(5, tree).size).toBe(0)
+  })
+  it('survives cycles in corrupt data', () => {
+    const loop = [g(1, 'A', 2), g(2, 'B', 1)]
+    expect([...descendantIds(1, loop)].sort()).toEqual([1, 2])
+  })
+})
+
+describe('parentOptions', () => {
+  const tree = [g(1, 'Clientes'), g(2, 'Logística', 1), g(3, 'Norte', 2), g(4, 'Otros')]
+  it('lists every group by full path, sorted, after "Sin grupo padre"', () => {
+    expect(parentOptions(tree)).toEqual([
+      { value: '', label: 'Sin grupo padre' },
+      { value: '1', label: 'Clientes' },
+      { value: '2', label: 'Clientes / Logística' },
+      { value: '3', label: 'Clientes / Logística / Norte' },
+      { value: '4', label: 'Otros' },
+    ])
+  })
+  it('excludes the edited group and all its descendants', () => {
+    expect(parentOptions(tree, 2).map((o) => o.value)).toEqual(['', '1', '4'])
+  })
+})
+
+describe('groupTree', () => {
+  it('orders parents first, siblings by name, with depth', () => {
+    const rows = groupTree([g(3, 'z', 1), g(1, 'B'), g(2, 'A'), g(4, 'a', 1), g(5, 'deep', 4)])
+    expect(rows.map((r) => [r.group.id, r.depth])).toEqual([
+      [2, 0],
+      [1, 0],
+      [4, 1],
+      [5, 2],
+      [3, 1],
+    ])
+  })
+  it('renders orphans (parent not visible) at the root', () => {
+    expect(groupTree([g(2, 'X', 99)]).map((r) => [r.group.id, r.depth])).toEqual([[2, 0]])
+  })
+  it('does not loop on cycles and drops nothing it can reach', () => {
+    expect(groupTree([g(1, 'A', 2), g(2, 'B', 1), g(3, 'C')]).map((r) => r.group.id)).toEqual([3])
+  })
+})
+
+describe('validateGroupName among siblings', () => {
+  const groups = [g(1, 'Norte'), g(2, 'Sur'), g(3, 'Norte', 2)]
+  it('allows the same name under a different parent', () => {
+    expect(validateGroupName('Norte', groups, undefined, 1)).toBeNull()
+    expect(validateGroupName('Sur', groups, undefined, 2)).toBeNull()
+  })
+  it('rejects a duplicate under the same parent', () => {
+    expect(validateGroupName('norte', groups, undefined, 2)).toMatch(/ya existe/i)
+    expect(validateGroupName('Norte', groups, undefined, null)).toMatch(/ya existe/i)
+  })
+  it('ignores the group being edited', () => {
+    expect(validateGroupName('Norte', groups, 3, 2)).toBeNull()
   })
 })

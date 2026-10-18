@@ -76,13 +76,80 @@ export async function runDeleteStep(phase: 'checking' | 'rechecking' | 'deleting
 
 export const canDelete = (s: DeleteState) => s.phase === 'ready' || s.phase === 'failed'
 
-/** Error text for a group name, or null when it is valid; `selfId` excludes the group being renamed */
-export function validateGroupName(name: string, groups: Group[], selfId?: number): string | null {
+/**
+ * Error text for a group name, or null when it is valid. Duplicates are checked among siblings only
+ * (same parent): the same name may live under different parents. `selfId` excludes the group being edited.
+ */
+export function validateGroupName(name: string, groups: Group[], selfId?: number, parentId: number | null = null): string | null {
   const clean = name.trim()
   if (!clean) return 'Ingresá un nombre para el grupo.'
   if (clean.length > NAME_MAX) return `El nombre admite hasta ${NAME_MAX} caracteres.`
-  const taken = groups.some((g) => g.id !== selfId && g.name.trim().toLowerCase() === clean.toLowerCase())
-  return taken ? 'Ya existe un grupo con ese nombre.' : null
+  const taken = groups.some((g) => g.id !== selfId && (g.parentId ?? null) === parentId && g.name.trim().toLowerCase() === clean.toLowerCase())
+  return taken ? 'Ya existe un grupo con ese nombre en el mismo nivel.' : null
+}
+
+const childrenByParent = (groups: Group[]) => {
+  const map = new Map<number, Group[]>()
+  for (const g of groups) if (g.parentId) map.set(g.parentId, [...(map.get(g.parentId) ?? []), g])
+  return map
+}
+
+/** Ids of every group below `id` at any depth; the visited set guards against cycles in corrupt data */
+export function descendantIds(id: number, groups: Group[]): Set<number> {
+  const children = childrenByParent(groups)
+  const found = new Set<number>()
+  const pending = [id]
+  for (let cur = pending.pop(); cur !== undefined; cur = pending.pop()) {
+    for (const c of children.get(cur) ?? []) {
+      if (found.has(c.id)) continue
+      found.add(c.id)
+      pending.push(c.id)
+    }
+  }
+  return found
+}
+
+/** Full path of a group ("Clientes / Logística"); stops on cycles */
+function pathName(g: Group, byId: Map<number, Group>) {
+  const parts: string[] = []
+  const seen = new Set<number>()
+  for (let cur: Group | undefined = g; cur && !seen.has(cur.id); cur = cur.parentId ? byId.get(cur.parentId) : undefined) {
+    seen.add(cur.id)
+    parts.unshift(cur.name)
+  }
+  return parts.join(' / ')
+}
+
+/** Options of the parent select: "Sin grupo padre" first, then every group by full path except the edited one and its descendants */
+export function parentOptions(groups: Group[], editingId?: number) {
+  const byId = new Map(groups.map((g) => [g.id, g]))
+  const blocked = editingId === undefined ? new Set<number>() : new Set([editingId, ...descendantIds(editingId, groups)])
+  const rest = groups
+    .filter((g) => !blocked.has(g.id))
+    .map((g) => ({ value: String(g.id), label: pathName(g, byId) }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'es'))
+  return [{ value: '', label: 'Sin grupo padre' }, ...rest]
+}
+
+export interface GroupRow {
+  group: Group
+  depth: number
+}
+
+/** Flat list in tree order: parents first, siblings by name; groups whose parent is not visible go at the root */
+export function groupTree(groups: Group[]): GroupRow[] {
+  const ids = new Set(groups.map((g) => g.id))
+  const children = childrenByParent(groups)
+  const byName = (a: Group, b: Group) => a.name.localeCompare(b.name, 'es')
+  const rows: GroupRow[] = []
+  const walk = (list: Group[], depth: number) => {
+    for (const group of [...list].sort(byName)) {
+      rows.push({ group, depth })
+      walk(children.get(group.id) ?? [], depth + 1)
+    }
+  }
+  walk(groups.filter((g) => !g.parentId || !ids.has(g.parentId)), 0)
+  return rows
 }
 
 /** Groups ordered by full name; returns a new array */
