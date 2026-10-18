@@ -21,8 +21,10 @@ import {
 import { formatKm, formatNum } from '@/features/odometer/partial'
 import type { DailyReport, Trip } from '@/features/odometer/service'
 import { TripsTable } from '@/features/odometer/TripsTable'
+import { errorText } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import { downloadXlsx } from './excel'
+import { exportFileName } from './fileName'
 import { GenerateButton, RangeError, RangeFields } from './form'
 import { Empty, ExportButtons, Field, ReportTabs, Stat, Td, Th } from './ui'
 
@@ -111,7 +113,7 @@ function pending(q: UseQueryResult<unknown>) {
         <Spinner />
       </Empty>
     )
-  if (q.isError) return <Empty>No se pudo generar el reporte: {q.error.message}</Empty>
+  if (q.isError) return <Empty>No se pudo generar el reporte: {errorText(q.error)}</Empty>
   return null
 }
 
@@ -122,7 +124,7 @@ function Results({ search, daily, trips, tab, onTab, deviceName, scopeName }: Re
     [daily.data, search.from, search.to],
   )
   const fileName = (ext: string) =>
-    `kilometraje_${scopeName.replace(/[^\p{L}\p{N}_-]+/gu, '_')}_${search.from.replaceAll('-', '')}-${search.to.replaceAll('-', '')}.${ext}`
+    exportFileName('kilometraje', [scopeName], search.from, search.to, ext)
   // Exports carry both tables, so they wait until both loaded
   const ready = matrix && trips.data ? { matrix, trips: trips.data } : null
 

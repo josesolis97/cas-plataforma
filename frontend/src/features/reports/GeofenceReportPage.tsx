@@ -4,13 +4,15 @@ import { api } from '@/api'
 import { Spinner } from '@/components/Spinner'
 import { Select } from '@/components/ui/input'
 import { GEOFENCE_ALERT_RULES } from '@/features/geofences/hooks'
-import { ALL_UNITS, unitsInTarget, useGeofences, useGroups } from '@/features/live/useCatalog'
+import { ALL_UNITS, GROUP_PREFIX, unitsInTarget, useGeofences, useGroupNames, useGroups } from '@/features/live/useCatalog'
 import { UnitSelect } from '@/features/live/UnitSelect'
 import { useUnitRows } from '@/features/live/useUnitRows'
+import { errorText } from '@/lib/errors'
 import { dayjs, formatDateTime, formatDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { downloadCsv } from './csv'
 import { downloadXlsx, xlsxDateTime, xlsxDuration } from './excel'
+import { exportFileName } from './fileName'
 import { GenerateButton, PeriodPresets, RangeError, RangeFields } from './form'
 import { DATETIME_FORMAT, rangeProblem, type PeriodPreset } from './period'
 import { Empty, ExportButtons, Field, ReportTabs, Stat, Td, Th } from './ui'
@@ -40,6 +42,7 @@ export function GeofenceReportPage() {
   const rows = useUnitRows()
   const geofences = useGeofences().data
   const groups = useGroups().data
+  const groupNames = useGroupNames(groups)
 
   const [from, setFrom] = useState(dayjs().subtract(7, 'day').startOf('day').format(DATETIME_FORMAT))
   const [to, setTo] = useState(dayjs().format(DATETIME_FORMAT))
@@ -82,6 +85,17 @@ export function GeofenceReportPage() {
 
   const unitName = useMemo(() => new Map(rows.map((r) => [r.unit.id, r.unit.name])), [rows])
   const geofenceName = useMemo(() => new Map((geofences ?? []).map((g) => [g.id, g.name])), [geofences])
+  // Alcance y geocerca van en el nombre del archivo, como en Entradas y Km
+  const fileScope = !search
+    ? ''
+    : search.units === ALL_UNITS
+      ? 'flota'
+      : search.units.startsWith(GROUP_PREFIX)
+        ? `Grupo ${groupNames.get(Number(search.units.slice(GROUP_PREFIX.length))) ?? ''}`
+        : (unitName.get(Number(search.units)) ?? '')
+  const fileGeofence = !search ? '' : search.geofence === 'all' ? 'todas' : (geofenceName.get(Number(search.geofence)) ?? 'geocerca')
+  const fileName = (ext: string) =>
+    search ? exportFileName('geocercas', [fileScope, fileGeofence], search.from, search.to, ext) : ''
   const names = {
     unit: (id: number) => unitName.get(id) ?? `Unidad ${id}`,
     geofence: (id: number) => geofenceName.get(id) ?? `Geocerca eliminada (${id})`,
@@ -141,11 +155,11 @@ export function GeofenceReportPage() {
             <Spinner />
           </Empty>
         ) : report.isError ? (
-          <Empty>No se pudo generar el reporte: {report.error.message}</Empty>
+          <Empty>No se pudo generar el reporte: {errorText(report.error)}</Empty>
         ) : report.data.length === 0 ? (
           <Empty>Sin entradas ni salidas en ese período.</Empty>
         ) : (
-          <Results visits={report.data} names={names} search={search} />
+          <Results visits={report.data} names={names} fileName={fileName} />
         )}
       </div>
     </div>
@@ -157,7 +171,7 @@ interface Names {
   geofence: (id: number) => string
 }
 
-function Results({ visits, names, search }: { visits: Visit[]; names: Names; search: ReportSearch }) {
+function Results({ visits, names, fileName }: { visits: Visit[]; names: Names; fileName: (ext: string) => string }) {
   const totals = useMemo(() => totalsByGeofence(visits), [visits])
   const totalMs = visits.reduce((t, v) => t + v.durationMs, 0)
   const units = new Set(visits.map((v) => v.unitId)).size
@@ -202,8 +216,8 @@ function Results({ visits, names, search }: { visits: Visit[]; names: Names; sea
         <div className="flex items-center gap-3 border-b border-line px-4 py-2">
           <h3 className="eyebrow flex-1">Detalle</h3>
           <ExportButtons
-            onCsv={() => downloadGeofenceCsv(visits, names, search)}
-            onXlsx={() => downloadGeofenceXlsx(visits, totals, names, search)}
+            onCsv={() => downloadGeofenceCsv(visits, names, fileName('csv'))}
+            onXlsx={() => downloadGeofenceXlsx(visits, totals, names, fileName('xlsx'))}
           />
         </div>
         <div className="overflow-x-auto">
@@ -247,11 +261,8 @@ function Results({ visits, names, search }: { visits: Visit[]; names: Names; sea
   )
 }
 
-const reportFileName = (search: ReportSearch, ext: string) =>
-  `geocercas_${dayjs(search.from).format('YYYYMMDD')}-${dayjs(search.to).format('YYYYMMDD')}.${ext}`
-
-function downloadGeofenceXlsx(visits: Visit[], totals: GeofenceTotals[], names: Names, search: ReportSearch) {
-  return downloadXlsx(reportFileName(search, 'xlsx'), [
+function downloadGeofenceXlsx(visits: Visit[], totals: GeofenceTotals[], names: Names, file: string) {
+  return downloadXlsx(file, [
     {
       name: 'Detalle',
       columns: [
@@ -285,8 +296,8 @@ function downloadGeofenceXlsx(visits: Visit[], totals: GeofenceTotals[], names: 
   ])
 }
 
-function downloadGeofenceCsv(visits: Visit[], names: Names, search: ReportSearch) {
-  downloadCsv(reportFileName(search, 'csv'), [
+function downloadGeofenceCsv(visits: Visit[], names: Names, file: string) {
+  downloadCsv(file, [
     ['Unidad', 'Geocerca', 'Entrada', 'Salida', 'Duración (min)'],
     ...visits.map((v) => [
       names.unit(v.unitId),

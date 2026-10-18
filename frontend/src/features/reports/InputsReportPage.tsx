@@ -7,10 +7,12 @@ import { UnitSelect } from '@/features/live/UnitSelect'
 import { useUnitRows } from '@/features/live/useUnitRows'
 import { toActivations, totalsBySensor, type Activation, type SensorTotals } from '@/features/unit/sensorActivity'
 import { mapLimit } from '@/lib/async'
+import { errorText } from '@/lib/errors'
 import { dayjs, formatDateTime, formatDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { downloadCsv } from './csv'
 import { downloadXlsx, xlsxDateTime, xlsxDuration } from './excel'
+import { exportFileName } from './fileName'
 import { GenerateButton, PeriodPresets, RangeError, RangeFields } from './form'
 import { DATETIME_FORMAT, rangeProblem, type PeriodPreset } from './period'
 import { Empty, ExportButtons, Field, ReportTabs, Stat, Td, Th } from './ui'
@@ -142,7 +144,7 @@ export function InputsReportPage() {
             </span>
           </Empty>
         ) : report.isError ? (
-          <Empty>No se pudo generar el reporte: {report.error.message}</Empty>
+          <Empty>No se pudo generar el reporte: {errorText(report.error)}</Empty>
         ) : report.data.length === 0 ? (
           <Empty>Ninguna entrada ni salida estuvo activa en ese período.</Empty>
         ) : (
@@ -265,7 +267,7 @@ function Results({ activations, unitName, scopeName, search }: ResultsProps) {
 }
 
 const reportFileName = (scopeName: string, search: ReportSearch, ext: string) =>
-  `entradas_${scopeName.replace(/[^\p{L}\p{N}_-]+/gu, '_')}_${dayjs(search.from).format('YYYYMMDD')}-${dayjs(search.to).format('YYYYMMDD')}.${ext}`
+  exportFileName('entradas', [scopeName], search.from, search.to, ext)
 
 function downloadInputsXlsx(
   activations: UnitActivation[],
