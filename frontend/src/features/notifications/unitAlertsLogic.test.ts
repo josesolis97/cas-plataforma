@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest'
+import type { VehicleAlert } from '../../api/types'
+import { planAlertToggle, SHARED_LINK_HINT, unitAlertsEnabled, unitAlertsKey, unitAlertsEmpty } from './unitAlertsLogic'
+
+const a = (kind: VehicleAlert['kind']): VehicleAlert => ({
+  id: 1, type: 't', alarms: [], channels: [], appliesToAll: kind === 'global', byGroup: kind === 'byGroup', linked: kind === 'on', kind,
+})
+
+describe('planAlertToggle', () => {
+  it('links when off and wanted on', () => expect(planAlertToggle(false, true)).toBe('link'))
+  it('unlinks when on and wanted off', () => expect(planAlertToggle(true, false)).toBe('unlink'))
+  it('is a no-op when the server already matches (stale tab)', () => {
+    expect(planAlertToggle(true, true)).toBe('noop')
+    expect(planAlertToggle(false, false)).toBe('noop')
+  })
+})
+
+describe('unitAlertsKey / unitAlertsEnabled', () => {
+  it('includes the ancestor ids so an empty result is not cached for another chain', () => {
+    expect(unitAlertsKey(5, [3, 1])).toEqual(['web-alerts', 'unit', 5, [3, 1]])
+    expect(unitAlertsKey(5, [3, 1])).not.toEqual(unitAlertsKey(5, []))
+  })
+  it('only fetches when open and groups are loaded', () => {
+    expect(unitAlertsEnabled(true, true)).toBe(true)
+    expect(unitAlertsEnabled(true, false)).toBe(false)
+    expect(unitAlertsEnabled(false, true)).toBe(false)
+  })
+})
+
+describe('unitAlertsEmpty', () => {
+  it('is empty when there is no always:false notification at all', () => {
+    expect(unitAlertsEmpty([])).toBe(true)
+    expect(unitAlertsEmpty([a('global')])).toBe(true)
+  })
+  it('is not empty with any toggleable or group row', () => {
+    expect(unitAlertsEmpty([a('off')])).toBe(false)
+    expect(unitAlertsEmpty([a('on')])).toBe(false)
+    expect(unitAlertsEmpty([a('byGroup')])).toBe(false)
+  })
+})
+
+it('exposes the shared-link hint', () => {
+  expect(SHARED_LINK_HINT).toBe('El cambio aplica a todos los usuarios que ven este vehículo.')
+})

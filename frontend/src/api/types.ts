@@ -242,6 +242,24 @@ export interface WebAlert {
   mayOverlap: boolean
 }
 
+/** Alerta existente vista desde un vehículo: global, por grupo o asignable (activa/inactiva) */
+export interface VehicleAlert {
+  id: number
+  type: string
+  description?: string
+  alarms: string[]
+  calendarId?: number
+  commandId?: number
+  channels: string[]
+  /** always:true: aplica a todos los vehículos, sin interruptor */
+  appliesToAll: boolean
+  /** Vinculada por el grupo del vehículo o un ancestro (y no directamente) */
+  byGroup: boolean
+  /** Vinculada directamente al vehículo */
+  linked: boolean
+  kind: 'global' | 'byGroup' | 'on' | 'off'
+}
+
 export interface LiveUpdate {
   units?: Unit[]
   positions?: Position[]
