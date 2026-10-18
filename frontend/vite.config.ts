@@ -92,7 +92,7 @@ export default defineConfig(({ mode }) => {
           ],
         },
         injectManifest: {
-          globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+          globPatterns: ['**/*.{js,css,html,svg,png,woff2,mp3}'],
           globIgnores: ['swagger/**'],
           // MapLibre pesa más que el límite por defecto (2 MB)
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
