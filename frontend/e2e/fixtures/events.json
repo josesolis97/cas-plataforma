@@ -1,0 +1,31 @@
+[
+ {
+  "id": 1,
+  "deviceId": 1,
+  "type": "geofenceEnter",
+  "eventTime": "2026-10-15T17:00:00.000Z",
+  "positionId": 1000,
+  "geofenceId": 1,
+  "attributes": {}
+ },
+ {
+  "id": 2,
+  "deviceId": 1,
+  "type": "geofenceExit",
+  "eventTime": "2026-10-15T17:30:00.000Z",
+  "positionId": 1010,
+  "geofenceId": 1,
+  "attributes": {}
+ },
+ {
+  "id": 3,
+  "deviceId": 2,
+  "type": "deviceOverspeed",
+  "eventTime": "2026-10-15T17:45:00.000Z",
+  "positionId": 2,
+  "geofenceId": 0,
+  "attributes": {
+   "speed": 40
+  }
+ }
+]

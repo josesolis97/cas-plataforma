@@ -1,0 +1,22 @@
+[
+ {
+  "id": 1,
+  "type": "geofenceEnter",
+  "always": true,
+  "notificators": "web,firebase",
+  "attributes": {
+   "managedBy": "cas-web",
+   "alertKey": "geofence"
+  }
+ },
+ {
+  "id": 2,
+  "type": "deviceOverspeed",
+  "always": true,
+  "notificators": "web,firebase",
+  "attributes": {
+   "managedBy": "cas-web",
+   "alertKey": "overspeed"
+  }
+ }
+]

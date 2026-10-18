@@ -1,0 +1,122 @@
+[
+ {
+  "id": 1,
+  "actionTime": "2026-10-15T18:00:00.000Z",
+  "address": "190.1.2.3",
+  "userId": 1,
+  "userEmail": "admin@example.com",
+  "actionType": "edit",
+  "objectType": "device",
+  "objectId": 1
+ },
+ {
+  "id": 2,
+  "actionTime": "2026-10-15T17:50:00.000Z",
+  "address": "190.1.2.3",
+  "userId": 1,
+  "userEmail": "admin@example.com",
+  "actionType": "edit",
+  "objectType": "device",
+  "objectId": 2
+ },
+ {
+  "id": 3,
+  "actionTime": "2026-10-15T17:40:00.000Z",
+  "address": "190.1.2.3",
+  "userId": 1,
+  "userEmail": "admin@example.com",
+  "actionType": "edit",
+  "objectType": "device",
+  "objectId": 3
+ },
+ {
+  "id": 4,
+  "actionTime": "2026-10-15T17:30:00.000Z",
+  "address": "190.1.2.3",
+  "userId": 1,
+  "userEmail": "admin@example.com",
+  "actionType": "edit",
+  "objectType": "device",
+  "objectId": 4
+ },
+ {
+  "id": 5,
+  "actionTime": "2026-10-15T17:20:00.000Z",
+  "address": "190.1.2.3",
+  "userId": 1,
+  "userEmail": "admin@example.com",
+  "actionType": "edit",
+  "objectType": "device",
+  "objectId": 5
+ },
+ {
+  "id": 6,
+  "actionTime": "2026-10-15T17:10:00.000Z",
+  "address": "190.1.2.3",
+  "userId": 1,
+  "userEmail": "admin@example.com",
+  "actionType": "edit",
+  "objectType": "device",
+  "objectId": 6
+ },
+ {
+  "id": 7,
+  "actionTime": "2026-10-15T17:00:00.000Z",
+  "address": "190.1.2.3",
+  "userId": 1,
+  "userEmail": "admin@example.com",
+  "actionType": "edit",
+  "objectType": "device",
+  "objectId": 7
+ },
+ {
+  "id": 8,
+  "actionTime": "2026-10-15T16:50:00.000Z",
+  "address": "190.1.2.3",
+  "userId": 1,
+  "userEmail": "admin@example.com",
+  "actionType": "edit",
+  "objectType": "device",
+  "objectId": 8
+ },
+ {
+  "id": 9,
+  "actionTime": "2026-10-15T16:40:00.000Z",
+  "address": "190.1.2.3",
+  "userId": 1,
+  "userEmail": "admin@example.com",
+  "actionType": "edit",
+  "objectType": "device",
+  "objectId": 9
+ },
+ {
+  "id": 10,
+  "actionTime": "2026-10-15T16:30:00.000Z",
+  "address": "190.1.2.3",
+  "userId": 1,
+  "userEmail": "admin@example.com",
+  "actionType": "edit",
+  "objectType": "device",
+  "objectId": 10
+ },
+ {
+  "id": 11,
+  "actionTime": "2026-10-15T16:20:00.000Z",
+  "address": "190.1.2.3",
+  "userId": 1,
+  "userEmail": "admin@example.com",
+  "actionType": "edit",
+  "objectType": "device",
+  "objectId": 11
+ },
+ {
+  "id": 12,
+  "actionTime": "2026-10-15T16:10:00.000Z",
+  "address": "190.1.2.3",
+  "userId": 1,
+  "userEmail": "admin@example.com",
+  "actionType": "edit",
+  "objectType": "device",
+  "objectId": 12
+ }
+]

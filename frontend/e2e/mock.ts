@@ -1,0 +1,92 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import type { BrowserContext, Page, Route } from '@playwright/test'
+
+// Every network request of the app is answered here. Nothing may reach the real Traccar server or
+// the internet: anything that is not the local Vite server and has no mock is aborted and logged.
+
+const fixture = <T>(name: string): T =>
+  JSON.parse(readFileSync(path.join(import.meta.dirname, 'fixtures', `${name}.json`), 'utf8')) as T
+
+/** Fixed clock: relative times ("hace 2 min") and the header clock stay identical between runs */
+export const NOW = '2026-10-15T15:00:00-03:00'
+
+export type Role = 'admin' | 'user' | 'anonymous'
+
+// 1x1 transparent PNG, for raster tiles and icons
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+const MAP_STYLE = { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#0b0f14' } }] }
+
+const json = (route: Route, body: unknown, status = 200) =>
+  route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
+
+type Handler = (url: URL, method: string, role: Role) => unknown | undefined
+
+/** Mocked backend routes. Returning undefined means "no mock": the request is aborted and logged */
+const apiHandler: Handler = (url, method, role) => {
+  const p = url.pathname
+  if (p === '/api/session') {
+    if (method === 'DELETE') return null
+    if (role === 'anonymous') return undefined
+    return fixture<Record<string, unknown>>('users')[role]
+  }
+  if (method !== 'GET') return {}
+  if (p === '/api/server') return fixture('server')
+  if (p === '/api/devices') return fixture('devices')
+  if (p === '/api/positions') return url.searchParams.has('from') ? fixture('route') : fixture('positions')
+  if (p === '/api/groups') return fixture('groups')
+  if (p === '/api/geofences') return fixture('geofences')
+  if (p === '/api/drivers') return fixture('drivers')
+  if (p === '/api/notifications') return fixture('notifications')
+  if (p === '/api/reports/events') return fixture('events')
+  if (p === '/api/reports/summary') return fixture('summary')
+  if (p === '/api/audit') return fixture('auditActions')
+  if (p === '/audit/visits') return fixture('visits')
+  if (p === '/share-api/mine') return fixture<Record<string, unknown>[]>('shares').map(({ ownerName: _n, ownerEmail: _e, ...mine }) => mine)
+  if (p === '/share-api/all') return fixture('shares')
+  if (p.startsWith('/odometer-api/meter/')) return fixture<{ meter: unknown }>('odometer').meter
+  if (p === '/odometer-api/trips') return fixture<{ trips: unknown }>('odometer').trips
+  if (p === '/odometer-api/daily') return fixture<{ daily: unknown }>('odometer').daily
+  if (p === '/nominatim/reverse') return { display_name: 'Av. Del Libertador 6562, Núñez', address: { road: 'Av. Del Libertador', house_number: '6562', suburb: 'Núñez', city: 'Buenos Aires' } }
+  return undefined
+}
+
+const BACKEND = /^\/(api|odometer-api|share-api|nominatim)\//
+const isBackend = (p: string) => BACKEND.test(p) || p.startsWith('/audit/')
+
+/** Hosts the app talks to for the map and fonts: answered with empty-but-valid payloads */
+const MAP_HOSTS = /(openfreemap\.org|maptiler\.com|arcgisonline\.com|google\.com|googleapis\.com)$/
+
+export async function installMocks(page: Page, role: Role, unmocked: Set<string>) {
+  const context: BrowserContext = page.context()
+  const origin = new URL(process.env.E2E_BASE_URL ?? 'http://127.0.0.1:4173').origin
+
+  await context.route('**/*', async (route) => {
+    const url = new URL(route.request().url())
+    const method = route.request().method()
+
+    if (url.origin === origin && !isBackend(url.pathname)) return route.continue()
+
+    if (url.origin === origin) {
+      const body = apiHandler(url, method, role)
+      if (body !== undefined) return json(route, body)
+      // Traccar answers 404 when there is no session: the login screen relies on it
+      if (url.pathname === '/api/session' && role === 'anonymous') return json(route, {}, 404)
+      unmocked.add(`${method} ${url.pathname}`)
+      return route.abort()
+    }
+
+    if (url.hostname === 'fonts.googleapis.com') return route.fulfill({ contentType: 'text/css', body: '' })
+    if (MAP_HOSTS.test(url.hostname)) {
+      if (url.pathname.startsWith('/styles/') || url.pathname.endsWith('style.json')) return json(route, MAP_STYLE)
+      if (url.pathname.includes('/fonts/')) return route.fulfill({ status: 404, body: '' })
+      return route.fulfill({ contentType: 'image/png', body: PNG })
+    }
+    unmocked.add(`${method} ${url.host}${url.pathname}`)
+    return route.abort()
+  })
+
+  // Live socket: accepted and silent, so the app shows "En vivo" and never reconnects
+  await page.routeWebSocket(/\/api\/socket/, () => {})
+  await page.clock.setFixedTime(new Date(NOW))
+}
