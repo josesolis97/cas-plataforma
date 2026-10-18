@@ -1,4 +1,4 @@
-import { ClipboardList, History, Link2, LogOut, Radio, ShieldCheck, WifiOff } from 'lucide-react'
+import { ClipboardList, History, Link2, LogOut, Radio, ShieldCheck, Users, WifiOff } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet } from 'react-router'
 import { isUnreachable } from '@/api'
@@ -55,6 +55,7 @@ export function AppShell() {
           <NavItem to="/history" icon={<History />} label="Historial" />
           <NavItem to="/reports" icon={<ClipboardList />} label="Reportes" />
           <NavItem to="/shared" icon={<Link2 />} label="Compartidos" />
+          <NavItem to="/fleet" icon={<Users />} label="Flota" />
           {user?.admin && <NavItem to="/audit" icon={<ShieldCheck />} label="Auditoría" />}
         </nav>
 
