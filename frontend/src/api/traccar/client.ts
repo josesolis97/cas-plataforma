@@ -1,5 +1,6 @@
 import { ApiError, type AlertRule, type LiveHandlers, type PlatformApi, type ServerInfo } from '../types'
 import { reverseGeocode } from './nominatim'
+import { request } from './request'
 import {
   fromGeofenceInput,
   toAuditAction,
@@ -22,36 +23,7 @@ import {
   type TraccarUser,
 } from './mappers'
 
-// Adaptador directo a Traccar. Usa rutas relativas (/api/...): en desarrollo
-// las resuelve el proxy de Vite y en producción un reverse proxy en el mismo dominio.
-
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  let res: Response
-  try {
-    res = await fetch(path, {
-      credentials: 'include',
-      ...init,
-      headers: { Accept: 'application/json', ...init.headers },
-    })
-  } catch {
-    throw new ApiError(0, 'network', 'No se pudo conectar con el servidor')
-  }
-
-  if (res.status === 401) {
-    const totp = res.headers.get('WWW-Authenticate')?.toUpperCase().includes('TOTP')
-    throw new ApiError(401, totp ? 'totp_required' : 'unauthorized', 'Sesión no válida')
-  }
-  if (res.status === 502 || res.status === 503 || res.status === 504) {
-    throw new ApiError(res.status, 'unavailable', 'El servidor de rastreo no responde')
-  }
-  if (!res.ok) {
-    throw new ApiError(res.status, 'server', `Error del servidor (${res.status})`)
-  }
-  if (res.status === 204) return undefined as T
-
-  const type = res.headers.get('Content-Type') ?? ''
-  return (type.includes('json') ? res.json() : res.text()) as Promise<T>
-}
+// Adaptador directo a Traccar (los pedidos viven en request.ts).
 
 // Traccar sirve los archivos en /api/media/{identificador del equipo}/{archivo}, con la misma sesión
 const mediaUrl = (unit: { uniqueId: string }, file: string) =>
