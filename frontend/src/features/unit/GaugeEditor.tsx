@@ -21,7 +21,9 @@ import { useState, type FormEvent } from 'react'
 import { api, type Position, type Unit } from '@/api'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
-import { Input, Label, Select } from '@/components/ui/input'
+import { Combobox } from '@/components/Combobox'
+import type { ComboOption, OptionGroup } from '@/components/comboboxLogic'
+import { Input, Label } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { useLive } from '@/stores/live'
 import {
@@ -53,6 +55,7 @@ import {
   type IndicatorType,
 } from './gaugeConfig'
 import { colorClasses } from './sensorColors'
+import { sectionedOptions } from './sourceOptions'
 import { SENSOR_ICON_OPTIONS } from './sensorIcons'
 import { IconPicker, RangeColorOptions, SwitchOptions } from './SensorOptions'
 
@@ -336,23 +339,23 @@ function sourceGroups(position: Position, kind: IndicatorType | null, suggestedK
 
 const OTHER = '__other'
 
-function SourceOptions({ position, groups }: { position: Position; groups: ReturnType<typeof sourceGroups> }) {
+function sourceChoices(position: Position, groups: ReturnType<typeof sourceGroups>, lead: ComboOption | null): OptionGroup[] {
   const show = (v: unknown) => {
     const s = String(v)
     return s.length > 16 ? `${s.slice(0, 16)}…` : s
   }
-  const option = (k: string) => (
-    <option key={k} value={k}>
-      {k === GPS_SPEED ? `Velocidad GPS (${Math.round(position.speedKmh)} km/h)` : `${k} = ${show(position.attributes[k])}`}
-    </option>
-  )
-  return (
-    <>
-      {groups.suggested.length > 0 && <optgroup label="Sugeridos">{groups.suggested.map(option)}</optgroup>}
-      {groups.traccar.length > 0 && <optgroup label="CAS GPS (predeterminados)">{groups.traccar.map(option)}</optgroup>}
-      {groups.raw.length > 0 && <optgroup label="Telemetría cruda y atributos calculados">{groups.raw.map(option)}</optgroup>}
-      <option value={OTHER}>Otro atributo…</option>
-    </>
+  const option = (k: string) => ({
+    value: k,
+    label: k === GPS_SPEED ? `Velocidad GPS (${Math.round(position.speedKmh)} km/h)` : `${k} = ${show(position.attributes[k])}`,
+  })
+  return sectionedOptions(
+    lead,
+    [
+      { label: 'Sugeridos', options: groups.suggested.map(option) },
+      { label: 'CAS GPS (predeterminados)', options: groups.traccar.map(option) },
+      { label: 'Telemetría cruda y atributos calculados', options: groups.raw.map(option) },
+    ],
+    { value: OTHER, label: 'Otro atributo…' },
   )
 }
 
@@ -383,22 +386,21 @@ function SourcePicker({
   return (
     <div className="space-y-1.5">
       <Label htmlFor={`source-${slot}`}>Dato</Label>
-      <Select
+      <Combobox
         id={`source-${slot}`}
         className="h-8 text-xs"
         value={other ? OTHER : value}
-        onChange={(e) => {
-          if (e.target.value === OTHER) {
+        onChange={(v) => {
+          if (v === OTHER) {
             setOther(true)
             return
           }
           setOther(false)
-          onChange(e.target.value)
+          onChange(v)
         }}
-      >
-        {def.auto !== null && <option value="">Automático ({def.auto})</option>}
-        <SourceOptions position={position} groups={groups} />
-      </Select>
+        groups={sourceChoices(position, groups, def.auto !== null ? { value: '', label: `Automático (${def.auto})` } : null)}
+        placeholder="Elegí un dato…"
+      />
       {other && (
         <Input
           className="h-8"
@@ -429,15 +431,16 @@ function AddIndicator({ position, onAdd }: { position: Position; onAdd: (source:
     <div className="space-y-2 rounded-xl border border-dashed border-line-strong p-2.5">
       <Label htmlFor="add-indicator">Agregar indicador</Label>
       <div className="flex gap-2">
-        <Select
-          id="add-indicator"
-          className="h-8 min-w-0 flex-1 text-xs"
-          value={choice}
-          onChange={(e) => setChoice(e.target.value)}
-        >
-          <option value="">Elegí un dato del equipo…</option>
-          <SourceOptions position={position} groups={groups} />
-        </Select>
+        <div className="min-w-0 flex-1">
+          <Combobox
+            id="add-indicator"
+            className="h-8 text-xs"
+            value={choice}
+            onChange={setChoice}
+            groups={sourceChoices(position, groups, { value: '', label: 'Elegí un dato del equipo…' })}
+            placeholder="Elegí un dato del equipo…"
+          />
+        </div>
         <Button
           type="button"
           variant="outline"

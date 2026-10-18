@@ -4,7 +4,8 @@ import { useState, type FormEvent } from 'react'
 import { api, standardSensorDef, type Position, type Sensor, type SensorKind, type Unit } from '@/api'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
-import { Input, Label, Select } from '@/components/ui/input'
+import { Combobox } from '@/components/Combobox'
+import { Input, Label } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { useLive } from '@/stores/live'
 import {
@@ -21,6 +22,7 @@ import {
 } from './sensorConfig'
 import { colorClasses } from './sensorColors'
 import { sensorIcon } from './sensorIcons'
+import { sectionedOptions } from './sourceOptions'
 import { IconPicker, RangeColorOptions, SwitchOptions } from './SensorOptions'
 
 interface Props {
@@ -290,28 +292,32 @@ function AddSensor({
     <div className="space-y-2 rounded-xl border border-dashed border-line-strong p-2.5">
       <Label htmlFor="add-sensor">Agregar sensor</Label>
       <div className="flex gap-2">
-        <Select id="add-sensor" className="h-8 min-w-0 flex-1 text-xs" value={choice} onChange={(e) => setChoice(e.target.value)}>
-          <option value="">Elegí un dato del equipo…</option>
-          {reported.length > 0 && (
-            <optgroup label="Informados en la última posición">
-              {reported.map((k) => (
-                <option key={k} value={k}>
-                  {standardSensorDef(k)?.label ?? k} ({k} = {preview(position.attributes[k])})
-                </option>
-              ))}
-            </optgroup>
-          )}
-          {suggested.length > 0 && (
-            <optgroup label="Todavía sin datos">
-              {suggested.map((k) => (
-                <option key={k} value={k}>
-                  {standardSensorDef(k)?.label ?? suggestedLabel(k)} ({k})
-                </option>
-              ))}
-            </optgroup>
-          )}
-          <option value={OTHER}>Otro atributo…</option>
-        </Select>
+        <div className="min-w-0 flex-1">
+          <Combobox
+            id="add-sensor"
+            className="h-8 text-xs"
+            value={choice}
+            onChange={setChoice}
+            placeholder="Elegí un dato del equipo…"
+            groups={sectionedOptions(
+              { value: '', label: 'Elegí un dato del equipo…' },
+              [
+                {
+                  label: 'Informados en la última posición',
+                  options: reported.map((k) => ({
+                    value: k,
+                    label: `${standardSensorDef(k)?.label ?? k} (${k} = ${preview(position.attributes[k])})`,
+                  })),
+                },
+                {
+                  label: 'Todavía sin datos',
+                  options: suggested.map((k) => ({ value: k, label: `${standardSensorDef(k)?.label ?? suggestedLabel(k)} (${k})` })),
+                },
+              ],
+              { value: OTHER, label: 'Otro atributo…' },
+            )}
+          />
+        </div>
         <Button
           type="button"
           variant="outline"
