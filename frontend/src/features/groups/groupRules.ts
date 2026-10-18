@@ -1,11 +1,11 @@
 import type { Group } from '@/api'
+import { errorText } from '@/lib/errors'
+import { NAME_MAX } from '@/lib/names'
 
 export interface GroupUsage {
   devices: number
   childGroups: number
 }
-
-export const NAME_MAX = 128
 
 export const BLOCKED_COPY = 'Este grupo todavía tiene unidades o subgrupos. Movelos a otro grupo antes de eliminarlo.'
 
@@ -50,8 +50,6 @@ export function deleteReducer(s: DeleteState, e: DeleteEvent): DeleteState {
   }
 }
 
-export const errorText = (e: unknown) => (e instanceof Error ? e.message : 'No pudimos completar la acción. Intentá de nuevo más tarde.')
-
 /** The two calls the delete flow needs; the dialog passes the real API and the mutation */
 export interface DeleteApi {
   getGroupUsage: (id: number, opts: { all: true }) => Promise<GroupUsage>
@@ -78,9 +76,6 @@ export async function runDeleteStep(phase: 'checking' | 'rechecking' | 'deleting
 
 export const canDelete = (s: DeleteState) => s.phase === 'ready' || s.phase === 'failed'
 
-/** Renaming to the same trimmed name changes nothing, so it must not send a PUT */
-export const isUnchangedName = (name: string, current?: string) => current !== undefined && name.trim() === current.trim()
-
 /** Error text for a group name, or null when it is valid; `selfId` excludes the group being renamed */
 export function validateGroupName(name: string, groups: Group[], selfId?: number): string | null {
   const clean = name.trim()
@@ -99,6 +94,9 @@ export function groupOptions(groups: Group[], fullNames: Map<number, string>) {
   const rest = sortGroups(groups, fullNames).map((g) => ({ value: String(g.id), label: fullNames.get(g.id) ?? g.name }))
   return [{ value: '', label: 'Sin grupo' }, ...rest]
 }
+
+/** Value of the group select to a group id; the empty option means "Sin grupo" */
+export const parseGroupChoice = (value: string): number | null => (value ? Number(value) : null)
 
 /** Query keys that go stale when the group of a vehicle changes (inherited alerts and driver links) */
 export const afterGroupChangeInvalidations = (unitId: number) =>

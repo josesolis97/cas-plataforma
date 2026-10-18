@@ -2,7 +2,7 @@ import type { Unit } from '@/api'
 import { Spinner } from '@/components/Spinner'
 import { useSession } from '@/features/auth/hooks'
 import { useGroupNames, useGroups } from '@/features/live/useCatalog'
-import { groupOptions } from './groupRules'
+import { groupOptions, parseGroupChoice } from './groupRules'
 import { useSetUnitGroup } from './hooks'
 
 /** Group of a vehicle: a native select for writers, plain text for readonly users. Mounts only while its section is open */
@@ -31,7 +31,7 @@ export function UnitGroupSelect({ unit }: { unit: Unit }) {
         aria-label="Grupo de la unidad"
         value={unit.groupId ? String(unit.groupId) : ''}
         disabled={save.isPending}
-        onChange={(e) => save.mutate(e.target.value ? Number(e.target.value) : null)}
+        onChange={(e) => save.mutate(parseGroupChoice(e.target.value))}
         className="h-9 w-full rounded-lg border border-line bg-elevated px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 disabled:opacity-40"
       >
         {groupOptions(groups.data ?? [], names).map((o) => (

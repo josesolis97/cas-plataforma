@@ -6,7 +6,7 @@ import {
   deleteReducer,
   groupBlocked,
   groupOptions,
-  isUnchangedName,
+  parseGroupChoice,
   runDeleteStep,
   sortGroups,
   validateGroupName,
@@ -99,14 +99,6 @@ describe('sortGroups', () => {
     const names = new Map([[3, 'A / z']])
     expect(sortGroups(gs, names).map((g) => g.id)).toEqual([2, 3, 1])
     expect(gs.map((g) => g.id)).toEqual([1, 2, 3])
-  })
-})
-
-describe('isUnchangedName', () => {
-  it('treats the same trimmed name as a no-op rename', () => {
-    expect(isUnchangedName('  Norte ', 'Norte')).toBe(true)
-    expect(isUnchangedName('Norte 2', 'Norte')).toBe(false)
-    expect(isUnchangedName('x', undefined)).toBe(false)
   })
 })
 
@@ -205,5 +197,12 @@ describe('afterGroupChangeInvalidations', () => {
       ['web-alerts', 'unit', 7],
       ['unit-drivers', 7],
     ])
+  })
+})
+
+describe('parseGroupChoice', () => {
+  it('maps the empty value to null and numeric values to ids', () => {
+    expect(parseGroupChoice('')).toBeNull()
+    expect(parseGroupChoice('4')).toBe(4)
   })
 })
