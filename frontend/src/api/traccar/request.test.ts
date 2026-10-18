@@ -47,6 +47,18 @@ describe('request friendly mode', () => {
     expect(b.code).toBe('totp_required')
   })
 
+  it('does not treat a GET on /api/permissions as a permissions write', async () => {
+    stub(400)
+    const err = await fail(request('/api/permissions', {}, { friendly: true }))
+    expect(err.message).toBe('Los datos no son válidos. Revisalos e intentá de nuevo.')
+  })
+
+  it.each([400, 401, 403, 404, 500, 503])('never leaks a vendor body on %i', async (status) => {
+    stub(status, 'Traccar java.lang.Exception')
+    const err = await fail(request('/api/groups', { method: 'PUT' }, { friendly: true }))
+    expect(err.message).not.toMatch(/traccar|java/i)
+  })
+
   it('keeps 5xx code and maps 503 as unavailable', async () => {
     stub(503)
     const err = await fail(request('/api/groups', {}, { friendly: true }))
@@ -65,5 +77,23 @@ describe('request without friendly (existing flows)', () => {
     expect(await fail(request('/api/x', { method: 'POST' }))).toMatchObject({ code: 'server', message: 'Error del servidor (400)' })
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('x') }))
     expect(await fail(request('/api/x'))).toMatchObject({ code: 'network', message: 'No se pudo conectar con el servidor' })
+  })
+
+  it('keeps 404, 500 and TOTP as before', async () => {
+    stub(404)
+    expect(await fail(request('/api/x'))).toMatchObject({ code: 'server', message: 'Error del servidor (404)' })
+    stub(500)
+    expect(await fail(request('/api/x'))).toMatchObject({ code: 'server', message: 'Error del servidor (500)' })
+    stub(401, '', { 'WWW-Authenticate': 'TOTP' })
+    expect(await fail(request('/api/x'))).toMatchObject({ code: 'totp_required', message: 'Sesión no válida' })
+  })
+
+  it('keeps response parsing: 204, JSON and text', async () => {
+    stub(204, null as unknown as string)
+    expect(await request('/api/x')).toBeUndefined()
+    stub(200, '{"id":1}', { 'Content-Type': 'application/json' })
+    expect(await request('/api/x')).toEqual({ id: 1 })
+    stub(200, 'plain', { 'Content-Type': 'text/plain' })
+    expect(await request('/api/x')).toBe('plain')
   })
 })
