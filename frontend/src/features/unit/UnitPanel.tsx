@@ -42,6 +42,7 @@ import { sensorViews } from './sensorConfig'
 import { sensorIcon } from './sensorIcons'
 import { SensorEditor } from './SensorEditor'
 import { SensorGrid } from './SensorGrid'
+import { UnitFleetSection } from './UnitFleetSection'
 import { useAddress } from './useAddress'
 
 interface Props {
@@ -111,6 +112,8 @@ export function UnitPanel({ unit, position, state, follow, onToggleFollow, onClo
             Esta unidad todavía no reportó posición.
           </p>
         )}
+
+        <UnitFleetSection unit={unit} />
 
         {position && <Attributes attributes={position.attributes} />}
       </div>
