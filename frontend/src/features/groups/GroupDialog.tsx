@@ -3,7 +3,8 @@ import { api, type Group } from '@/api'
 import { Shell } from '@/components/Modal'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
-import { Input, Label, Select } from '@/components/ui/input'
+import { Combobox } from '@/components/Combobox'
+import { Input, Label } from '@/components/ui/input'
 import { errorText } from '@/lib/errors'
 import { isUnchangedName } from '@/lib/names'
 import { BLOCKED_COPY, canDelete, deleteCopy, deleteReducer, parentOptions, parseGroupChoice, runDeleteStep, validateGroupName } from './groupRules'
@@ -40,13 +41,13 @@ export function NameDialog({ group, groups, onClose }: { group?: Group; groups: 
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="group-parent">Grupo padre</Label>
-          <Select id="group-parent" value={parent} onChange={(e) => setParent(e.target.value)}>
-            {parentOptions(groups, group?.id, group?.parentId).map((o) => (
-              <option key={o.value} value={o.value} disabled={o.disabled}>
-                {o.label}
-              </option>
-            ))}
-          </Select>
+          <Combobox
+            id="group-parent"
+            value={parent}
+            onChange={setParent}
+            groups={[{ options: parentOptions(groups, group?.id, group?.parentId) }]}
+            placeholder="Sin grupo padre"
+          />
         </div>
         {m.isError && <p role="alert" className="text-xs text-red-400">{errorText(m.error)}</p>}
         <div className="flex flex-wrap justify-end gap-2">
