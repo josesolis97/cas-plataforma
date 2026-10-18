@@ -1,7 +1,6 @@
 import type { UnitEvent } from '@/api'
-import { dayjs } from '@/lib/format'
 
-/** Ventana de la consulta y del enlace "Ver todo" */
+/** Ventana de la consulta */
 export const EVENTS_WINDOW_HOURS = 24
 
 /** Los más recientes primero, sin los tipos excluidos y recortados al límite */
@@ -19,11 +18,4 @@ export const floorToMinute = (d: Date) => new Date(Math.floor(d.getTime() / 60_0
 export function windowAt(now: Date): { from: Date; to: Date } {
   const to = floorToMinute(now)
   return { from: new Date(to.getTime() - EVENTS_WINDOW_HOURS * 3_600_000), to }
-}
-
-/** Enlace al historial con el mismo formato que parsea HistoryPage (YYYY-MM-DDTHH:mm) */
-export function historyUrl(unitId: number, from: Date, to: Date): string {
-  const fmt = 'YYYY-MM-DDTHH:mm'
-  const q = new URLSearchParams({ unit: String(unitId), from: dayjs(from).format(fmt), to: dayjs(to).format(fmt) })
-  return `/history?${q}`
 }

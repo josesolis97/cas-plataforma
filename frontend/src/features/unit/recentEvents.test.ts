@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { UnitEvent } from '@/api'
-import { floorToMinute, historyUrl, lastEvents, windowAt } from './recentEvents'
+import { floorToMinute, lastEvents, windowAt } from './recentEvents'
 
 const ev = (id: number, type: string, time: string): UnitEvent => ({
   id,
@@ -50,14 +50,6 @@ describe('floorToMinute', () => {
   it('zeroes seconds and milliseconds', () => {
     const d = floorToMinute(new Date('2026-01-01T10:20:45.678Z'))
     expect(d.toISOString()).toBe('2026-01-01T10:20:00.000Z')
-  })
-})
-
-describe('historyUrl', () => {
-  it('builds the history link with local YYYY-MM-DDTHH:mm bounds', () => {
-    const from = new Date(2026, 0, 1, 10, 5)
-    const to = new Date(2026, 0, 2, 10, 5)
-    expect(historyUrl(7, from, to)).toBe('/history?unit=7&from=2026-01-01T10%3A05&to=2026-01-02T10%3A05')
   })
 })
 
