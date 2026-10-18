@@ -9,5 +9,6 @@ export function userDisplayName(user: Identity) {
 
 /** Inicial del avatar; "?" si no hay nombre ni email */
 export function userInitial(user: Identity) {
-  return (user?.name?.trim() || user?.email?.trim() || '?')[0].toUpperCase()
+  // Array.from separa por caracteres reales: un emoji no se corta a la mitad
+  return Array.from(user?.name?.trim() || user?.email?.trim() || '?')[0].toUpperCase()
 }

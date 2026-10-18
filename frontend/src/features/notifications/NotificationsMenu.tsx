@@ -15,7 +15,6 @@ import {
   useSetAlertGroup,
   type AlertGroup,
 } from './hooks'
-
 import { playAlertSound, useSoundPref } from './alertSound'
 
 /** Botón de la barra: push en este dispositivo y qué alertas recibir */

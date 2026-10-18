@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { userDisplayName, userInitial } from './userDisplay'
 
 describe('userInitial', () => {
+  it('keeps a whole emoji instead of half a surrogate pair', () => {
+    expect(userInitial({ name: '🚚 Logística', email: '' })).toBe('🚚')
+  })
   it('uses the first letter of the name, uppercased', () => {
     expect(userInitial({ name: 'jose solis', email: 'j@x.com' })).toBe('J')
   })

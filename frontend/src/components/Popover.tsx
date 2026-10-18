@@ -21,7 +21,10 @@ export function Popover({ open, onOpenChange, trigger, children, haspopup, class
   useEffect(() => {
     if (!open) return
     const close = (e: MouseEvent | KeyboardEvent) => {
-      if (shouldCloseMenu(e, ref.current, !!document.querySelector('[role="dialog"]'))) onOpenChange(false)
+      if (!shouldCloseMenu(e, ref.current, !!document.querySelector('[role="dialog"]'))) return
+      onOpenChange(false)
+      // Con Esc el foco vuelve al disparador: si no, el botón enfocado del panel se desmonta y queda en <body>
+      if (e.type === 'keydown') ref.current?.querySelector<HTMLElement>('[aria-expanded]')?.focus()
     }
     document.addEventListener('mousedown', close)
     document.addEventListener('keydown', close)
