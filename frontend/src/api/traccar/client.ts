@@ -7,6 +7,7 @@ import { reverseGeocode } from './nominatim'
 import { toVehicleAlerts } from './vehicleAlerts'
 import { planAlertToggle } from '../../features/notifications/unitAlertsLogic'
 import { mapLimit } from '../../lib/async'
+import { wouldCreateCycle } from '../../lib/groupTree'
 import { RETRY_DELAY_MS, isRetryable } from './retry'
 import { request } from './request'
 import {
@@ -210,13 +211,24 @@ export const traccarApi: PlatformApi = {
     return (await request<TraccarGroup[]>('/api/groups')).map(toGroup)
   },
 
-  async createGroup(name) {
-    return toGroup(await request<TraccarGroup>('/api/groups', sendJson('POST', { name }), FRIENDLY))
+  async createGroup(name, parentId) {
+    return toGroup(await request<TraccarGroup>('/api/groups', sendJson('POST', { name, groupId: parentId ?? 0 }), FRIENDLY))
   },
 
-  async renameGroup(id, name) {
+  async updateGroup(id, patch) {
+    // Se rechaza antes de escribir: mover un grupo dentro de sí mismo o de un subgrupo genera un ciclo
+    if (typeof patch.parentId === 'number') {
+      const groups = (await request<TraccarGroup[]>('/api/groups', {}, FRIENDLY)).map(toGroup)
+      if (wouldCreateCycle(id, patch.parentId, groups)) throw new ApiError(400, 'server', 'No se puede mover un grupo dentro de sí mismo o de uno de sus subgrupos.')
+    }
+    // Se parte del grupo actual: el PUT de Traccar reemplaza el objeto completo (0 = sin padre)
     const current = await request<TraccarGroup>(`/api/groups/${id}`, {}, FRIENDLY)
-    return toGroup(await request<TraccarGroup>(`/api/groups/${id}`, sendJson('PUT', { ...current, name }), FRIENDLY))
+    const body = {
+      ...current,
+      ...(patch.name !== undefined && { name: patch.name }),
+      ...(patch.parentId !== undefined && { groupId: patch.parentId ?? 0 }),
+    }
+    return toGroup(await request<TraccarGroup>(`/api/groups/${id}`, sendJson('PUT', body), FRIENDLY))
   },
 
   async deleteGroup(id) {

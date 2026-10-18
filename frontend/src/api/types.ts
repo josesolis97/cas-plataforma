@@ -291,8 +291,9 @@ export interface PlatformApi {
   updateUnitAttributes(unitId: number, patch: Record<string, unknown>): Promise<Unit>
   getLatestPositions(): Promise<Position[]>
   getGroups(): Promise<Group[]>
-  createGroup(name: string): Promise<Group>
-  renameGroup(id: number, name: string): Promise<Group>
+  createGroup(name: string, parentId?: number | null): Promise<Group>
+  /** Cambia nombre y/o grupo padre (`null` = sin padre); lo no indicado se conserva */
+  updateGroup(id: number, patch: { name?: string; parentId?: number | null }): Promise<Group>
   deleteGroup(id: number): Promise<void>
   /** Unidades visibles y subgrupos de un grupo (`all` solo lo aceptan administradores y gerentes) */
   getGroupUsage(id: number, opts?: { all?: boolean }): Promise<{ devices: number; childGroups: number }>

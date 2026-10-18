@@ -3,27 +3,29 @@ import { api, type Group } from '@/api'
 import { Shell } from '@/components/Modal'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
-import { Input, Label } from '@/components/ui/input'
+import { Input, Label, Select } from '@/components/ui/input'
 import { errorText } from '@/lib/errors'
 import { isUnchangedName } from '@/lib/names'
-import { BLOCKED_COPY, canDelete, deleteCopy, deleteReducer, runDeleteStep, validateGroupName } from './groupRules'
+import { BLOCKED_COPY, canDelete, deleteCopy, deleteReducer, parentOptions, parseGroupChoice, runDeleteStep, validateGroupName } from './groupRules'
 import { useGroupMutations } from './hooks'
 
-/** Creates a group, or renames it when `group` is given */
+/** Creates a group, or edits name and parent when `group` is given */
 export function NameDialog({ group, groups, onClose }: { group?: Group; groups: Group[]; onClose: () => void }) {
-  const { create, rename } = useGroupMutations()
+  const { create, update } = useGroupMutations()
   const [name, setName] = useState(group?.name ?? '')
-  const m = group ? rename : create
-  const invalid = validateGroupName(name, groups, group?.id)
-  const unchanged = isUnchangedName(name, group?.name)
+  const [parent, setParent] = useState(group?.parentId ? String(group.parentId) : '')
+  const parentId = parseGroupChoice(parent)
+  const m = group ? update : create
+  const invalid = validateGroupName(name, groups, group?.id, parentId)
+  const unchanged = isUnchangedName(name, group?.name) && parentId === (group?.parentId ?? null)
   const submit = () => {
     if (invalid || unchanged || m.isPending) return
     const done = { onSuccess: onClose }
-    if (group) rename.mutate({ id: group.id, name: name.trim() }, done)
-    else create.mutate(name.trim(), done)
+    if (group) update.mutate({ id: group.id, name: name.trim(), parentId }, done)
+    else create.mutate({ name: name.trim(), parentId }, done)
   }
   return (
-    <Shell title={group ? 'Renombrar grupo' : 'Nuevo grupo'} busy={m.isPending} onClose={onClose}>
+    <Shell title={group ? 'Editar grupo' : 'Nuevo grupo'} busy={m.isPending} onClose={onClose}>
       <form
         className="space-y-4"
         onSubmit={(e) => {
@@ -35,6 +37,16 @@ export function NameDialog({ group, groups, onClose }: { group?: Group; groups: 
           <Label htmlFor="group-name">Nombre</Label>
           <Input id="group-name" value={name} onChange={(e) => setName(e.target.value)} />
           {name && invalid && <p role="alert" className="text-xs text-red-400">{invalid}</p>}
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="group-parent">Grupo padre</Label>
+          <Select id="group-parent" value={parent} onChange={(e) => setParent(e.target.value)}>
+            {parentOptions(groups, group?.id, group?.parentId).map((o) => (
+              <option key={o.value} value={o.value} disabled={o.disabled}>
+                {o.label}
+              </option>
+            ))}
+          </Select>
         </div>
         {m.isError && <p role="alert" className="text-xs text-red-400">{errorText(m.error)}</p>}
         <div className="flex flex-wrap justify-end gap-2">

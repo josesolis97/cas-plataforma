@@ -39,17 +39,55 @@ const device = { id: 7, name: 'V', uniqueId: 'u', status: 'online', lastUpdate: 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('groups', () => {
-  it('creates a group', async () => {
+  it('creates a root group sending groupId 0', async () => {
     const calls = stub({ 'POST /api/groups': { body: { id: 5, name: 'Norte', groupId: 0, attributes: {} } } })
     expect(await traccarApi.createGroup('Norte')).toEqual({ id: 5, name: 'Norte', parentId: null })
-    expect(calls[0].body).toEqual({ name: 'Norte' })
+    expect(calls[0].body).toEqual({ name: 'Norte', groupId: 0 })
   })
 
-  it('renames with GET-merge-PUT', async () => {
+  it('creates a sub-group with its parent', async () => {
+    const calls = stub({ 'POST /api/groups': { body: { id: 6, name: 'Sur', groupId: 5 } } })
+    expect((await traccarApi.createGroup('Sur', 5)).parentId).toBe(5)
+    expect(calls[0].body).toEqual({ name: 'Sur', groupId: 5 })
+  })
+
+  it('updates the name with GET-merge-PUT keeping parent and attributes', async () => {
     const group = { id: 5, name: 'Norte', groupId: 3, attributes: { k: 'v' } }
     const calls = stub({ 'GET /api/groups/5': { body: group }, 'PUT /api/groups/5': { body: { ...group, name: 'Sur' } } })
-    expect((await traccarApi.renameGroup(5, 'Sur')).name).toBe('Sur')
+    expect((await traccarApi.updateGroup(5, { name: 'Sur' })).name).toBe('Sur')
+    expect(calls[0].method).toBe('GET')
     expect(calls[1].body).toEqual({ ...group, name: 'Sur' })
+  })
+
+  it('moves a group keeping its name and maps a null parent to 0', async () => {
+    const group = { id: 5, name: 'Norte', groupId: 3, attributes: { k: 'v' } }
+    const calls = stub({ 'GET /api/groups/5': { body: group }, 'PUT /api/groups/5': { body: { ...group, groupId: 0 } } })
+    await traccarApi.updateGroup(5, { parentId: null })
+    expect(calls[1].body).toEqual({ ...group, groupId: 0 })
+  })
+
+  it('rejects moving a group into itself without writing', async () => {
+    const calls = stub({ 'GET /api/groups': { body: [{ id: 5, name: 'Norte', groupId: 0 }] } })
+    await expect(traccarApi.updateGroup(5, { parentId: 5 })).rejects.toThrow('No se puede mover un grupo dentro de sí mismo o de uno de sus subgrupos.')
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+  })
+
+  it('rejects moving a group into one of its descendants without writing', async () => {
+    const groups = [{ id: 5, name: 'A', groupId: 0 }, { id: 6, name: 'B', groupId: 5 }, { id: 7, name: 'C', groupId: 6 }]
+    const calls = stub({ 'GET /api/groups': { body: groups } })
+    await expect(traccarApi.updateGroup(5, { parentId: 7 })).rejects.toThrow('No se puede mover un grupo dentro de sí mismo o de uno de sus subgrupos.')
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+  })
+
+  it('still moves a group to a valid parent keeping the other fields', async () => {
+    const group = { id: 5, name: 'Norte', groupId: 3, attributes: { k: 'v' } }
+    const calls = stub({
+      'GET /api/groups': { body: [{ id: 5, name: 'Norte', groupId: 3 }, { id: 3, name: 'P', groupId: 0 }, { id: 8, name: 'Q', groupId: 0 }] },
+      'GET /api/groups/5': { body: group },
+      'PUT /api/groups/5': { body: { ...group, groupId: 8 } },
+    })
+    await traccarApi.updateGroup(5, { parentId: 8 })
+    expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ ...group, groupId: 8 })
   })
 
   it('deletes a group', async () => {
