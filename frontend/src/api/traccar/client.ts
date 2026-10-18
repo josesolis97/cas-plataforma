@@ -283,6 +283,10 @@ export const traccarApi: PlatformApi = {
     if (link !== null) await request('/api/permissions', sendJson('POST', { deviceId: unitId, driverId: link }), FRIENDLY)
   },
 
+  async unlinkUnitDriver(unitId, driverId) {
+    await request('/api/permissions', sendJson('DELETE', { deviceId: unitId, driverId }), FRIENDLY)
+  },
+
   async getUnitAlerts(unitId, ancestorGroupIds) {
     const ids = async (query: string) =>
       new Set((await request<TraccarNotification[]>(`/api/notifications?${query}`, {}, FRIENDLY)).map((n) => n.id))
