@@ -256,6 +256,9 @@ export interface TraccarNotification {
   always: boolean
   /** Canales separados por coma: web, mail, sms, firebase… */
   notificators: string
+  description?: string
+  calendarId?: number
+  commandId?: number
   attributes: Record<string, unknown>
 }
 
