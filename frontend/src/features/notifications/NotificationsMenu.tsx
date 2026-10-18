@@ -133,12 +133,12 @@ function SoundToggle() {
         checked={enabled}
         onChange={() => {
           // El clic cuenta como interacción: desbloquea el audio del navegador
-          if (!enabled) playAlertSound()
+          if (!enabled) void playAlertSound({ force: true })
           setEnabled(!enabled)
         }}
       />
       <span className="font-medium text-fg">Sonido en este dispositivo</span>
-      <button type="button" onClick={playAlertSound} className="font-medium text-brand hover:underline">
+      <button type="button" onClick={() => void playAlertSound({ force: true })} className="font-medium text-brand hover:underline">
         Probar
       </button>
     </div>
