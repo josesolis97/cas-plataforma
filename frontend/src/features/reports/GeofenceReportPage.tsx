@@ -12,7 +12,7 @@ import { dayjs, formatDateTime, formatDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { downloadCsv } from './csv'
 import { downloadXlsx, xlsxDateTime, xlsxDuration } from './excel'
-import { exportFileName } from './fileName'
+import { exportFileName, geofenceFileName, scopeFileName } from './fileName'
 import { GenerateButton, PeriodPresets, RangeError, RangeFields } from './form'
 import { DATETIME_FORMAT, rangeProblem, type PeriodPreset } from './period'
 import { Empty, ExportButtons, Field, ReportTabs, Stat, Td, Th } from './ui'
@@ -88,12 +88,16 @@ export function GeofenceReportPage() {
   // Alcance y geocerca van en el nombre del archivo, como en Entradas y Km
   const fileScope = !search
     ? ''
-    : search.units === ALL_UNITS
-      ? 'flota'
-      : search.units.startsWith(GROUP_PREFIX)
-        ? `Grupo ${groupNames.get(Number(search.units.slice(GROUP_PREFIX.length))) ?? ''}`
-        : (unitName.get(Number(search.units)) ?? '')
-  const fileGeofence = !search ? '' : search.geofence === 'all' ? 'todas' : (geofenceName.get(Number(search.geofence)) ?? 'geocerca')
+    : scopeFileName(
+        search.units === ALL_UNITS
+          ? { kind: 'fleet' }
+          : search.units.startsWith(GROUP_PREFIX)
+            ? { kind: 'group', name: groupNames.get(Number(search.units.slice(GROUP_PREFIX.length))) }
+            : { kind: 'unit', name: unitName.get(Number(search.units)) },
+      )
+  const fileGeofence = !search
+    ? ''
+    : geofenceFileName(search.geofence === 'all' ? 'all' : 'single', geofenceName.get(Number(search.geofence)))
   const fileName = (ext: string) =>
     search ? exportFileName('geocercas', [fileScope, fileGeofence], search.from, search.to, ext) : ''
   const names = {
