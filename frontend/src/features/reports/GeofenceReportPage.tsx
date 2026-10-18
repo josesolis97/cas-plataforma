@@ -4,7 +4,14 @@ import { api } from '@/api'
 import { Spinner } from '@/components/Spinner'
 import { Select } from '@/components/ui/input'
 import { GEOFENCE_ALERT_RULES } from '@/features/geofences/hooks'
-import { ALL_UNITS, GROUP_PREFIX, unitsInTarget, useGeofences, useGroupNames, useGroups } from '@/features/live/useCatalog'
+import {
+  ALL_UNITS,
+  GROUP_PREFIX,
+  unitsInTarget,
+  useGeofences,
+  useGroupNames,
+  useGroups,
+} from '@/features/live/useCatalog'
 import { UnitSelect } from '@/features/live/UnitSelect'
 import { useUnitRows } from '@/features/live/useUnitRows'
 import { errorText } from '@/lib/errors'
@@ -15,7 +22,7 @@ import { downloadXlsx, xlsxDateTime, xlsxDuration } from './excel'
 import { exportFileName, geofenceFileName, scopeFileName } from './fileName'
 import { GenerateButton, PeriodPresets, RangeError, RangeFields } from './form'
 import { DATETIME_FORMAT, rangeProblem, type PeriodPreset } from './period'
-import { Empty, ExportButtons, Field, ReportTabs, Stat, Td, Th } from './ui'
+import { Empty, ExportButtons, Field, ReportTabs, Stat, SubTabs, Td, Th } from './ui'
 import { toVisits, totalsByGeofence, type GeofenceTotals, type Visit } from './visits'
 
 const MAX_DAYS = 31
@@ -69,7 +76,12 @@ export function GeofenceReportPage() {
     queryFn: async () => {
       const f = dayjs(search!.from).toDate()
       const t = dayjs(search!.to).toDate()
-      const events = await api.getFleetEvents(unitIds, f, t, GEOFENCE_ALERT_RULES.map((r) => r.type))
+      const events = await api.getFleetEvents(
+        unitIds,
+        f,
+        t,
+        GEOFENCE_ALERT_RULES.map((r) => r.type),
+      )
       const filtered =
         search!.geofence === 'all' ? events : events.filter((e) => e.geofenceId === Number(search!.geofence))
       return toVisits(filtered, f, t)
@@ -170,6 +182,13 @@ export function GeofenceReportPage() {
   )
 }
 
+type View = 'summary' | 'detail'
+
+const VIEWS: { id: View; label: string }[] = [
+  { id: 'summary', label: 'Resumen' },
+  { id: 'detail', label: 'Detalle' },
+]
+
 interface Names {
   unit: (id: number) => string
   geofence: (id: number) => string
@@ -179,88 +198,99 @@ function Results({ visits, names, fileName }: { visits: Visit[]; names: Names; f
   const totals = useMemo(() => totalsByGeofence(visits), [visits])
   const totalMs = visits.reduce((t, v) => t + v.durationMs, 0)
   const units = new Set(visits.map((v) => v.unitId)).size
+  // Las vistas salen de los mismos datos: cambiar de una a otra no vuelve a consultar
+  const [view, setView] = useState<View>('summary')
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-3 gap-2 sm:gap-3">
-        <Stat label="Visitas" value={visits.length.toLocaleString('es-AR')} />
-        <Stat label="Unidades" value={units.toLocaleString('es-AR')} />
-        <Stat label="Tiempo adentro" value={formatDuration(totalMs)} />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SubTabs tabs={VIEWS} value={view} onChange={setView} />
+        {view === 'detail' && (
+          <ExportButtons
+            onCsv={() => downloadGeofenceCsv(visits, names, fileName('csv'))}
+            onXlsx={() => downloadGeofenceXlsx(visits, totals, names, fileName('xlsx'))}
+          />
+        )}
       </div>
 
-      {totals.length > 1 && (
+      {view === 'summary' && (
+        <>
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
+            <Stat label="Visitas" value={visits.length.toLocaleString('es-AR')} />
+            <Stat label="Unidades" value={units.toLocaleString('es-AR')} />
+            <Stat label="Tiempo adentro" value={formatDuration(totalMs)} />
+          </div>
+
+          {totals.length > 1 && (
+            <section className="glass overflow-hidden rounded-2xl">
+              <h3 className="eyebrow border-b border-line px-4 py-2.5">Por geocerca</h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="eyebrow text-left">
+                      <Th>Geocerca</Th>
+                      <Th className="text-right">Visitas</Th>
+                      <Th className="text-right">Unidades</Th>
+                      <Th className="text-right">Tiempo adentro</Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {totals.map((t) => (
+                      <tr key={t.geofenceId} className="border-t border-line">
+                        <Td className="font-medium">{names.geofence(t.geofenceId)}</Td>
+                        <Td className="data text-right">{t.visits}</Td>
+                        <Td className="data text-right">{t.units}</Td>
+                        <Td className="data text-right">{formatDuration(t.durationMs)}</Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+        </>
+      )}
+
+      {view === 'detail' && (
         <section className="glass overflow-hidden rounded-2xl">
-          <h3 className="eyebrow border-b border-line px-4 py-2.5">Por geocerca</h3>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="eyebrow text-left">
+                  <Th>Unidad</Th>
                   <Th>Geocerca</Th>
-                  <Th className="text-right">Visitas</Th>
-                  <Th className="text-right">Unidades</Th>
-                  <Th className="text-right">Tiempo adentro</Th>
+                  <Th>Entrada</Th>
+                  <Th>Salida</Th>
+                  <Th className="text-right">Duración</Th>
                 </tr>
               </thead>
               <tbody>
-                {totals.map((t) => (
-                  <tr key={t.geofenceId} className="border-t border-line">
-                    <Td className="font-medium">{names.geofence(t.geofenceId)}</Td>
-                    <Td className="data text-right">{t.visits}</Td>
-                    <Td className="data text-right">{t.units}</Td>
-                    <Td className="data text-right">{formatDuration(t.durationMs)}</Td>
+                {visits.slice(0, MAX_ROWS).map((v, i) => (
+                  <tr key={i} className="border-t border-line hover:bg-hover">
+                    <Td className="font-medium">{names.unit(v.unitId)}</Td>
+                    <Td>{names.geofence(v.geofenceId)}</Td>
+                    <Td className={cn('data', !v.enter && 'text-faint')}>
+                      {v.enter ? formatDateTime(v.enter) : 'Antes del período'}
+                    </Td>
+                    <Td className={cn('data', !v.exit && 'text-green-400')}>
+                      {v.exit ? formatDateTime(v.exit) : 'Sigue adentro'}
+                    </Td>
+                    <Td className="data text-right" title={!v.enter || !v.exit ? 'Al menos' : undefined}>
+                      {!v.enter || !v.exit ? '≥ ' : ''}
+                      {formatDuration(v.durationMs)}
+                    </Td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          {visits.length > MAX_ROWS && (
+            <p className="border-t border-line px-4 py-2 text-xs text-muted">
+              Se muestran {MAX_ROWS} de {visits.length.toLocaleString('es-AR')} visitas. El CSV las incluye todas.
+            </p>
+          )}
         </section>
       )}
-
-      <section className="glass overflow-hidden rounded-2xl">
-        <div className="flex items-center gap-3 border-b border-line px-4 py-2">
-          <h3 className="eyebrow flex-1">Detalle</h3>
-          <ExportButtons
-            onCsv={() => downloadGeofenceCsv(visits, names, fileName('csv'))}
-            onXlsx={() => downloadGeofenceXlsx(visits, totals, names, fileName('xlsx'))}
-          />
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="eyebrow text-left">
-                <Th>Unidad</Th>
-                <Th>Geocerca</Th>
-                <Th>Entrada</Th>
-                <Th>Salida</Th>
-                <Th className="text-right">Duración</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {visits.slice(0, MAX_ROWS).map((v, i) => (
-                <tr key={i} className="border-t border-line hover:bg-hover">
-                  <Td className="font-medium">{names.unit(v.unitId)}</Td>
-                  <Td>{names.geofence(v.geofenceId)}</Td>
-                  <Td className={cn('data', !v.enter && 'text-faint')}>
-                    {v.enter ? formatDateTime(v.enter) : 'Antes del período'}
-                  </Td>
-                  <Td className={cn('data', !v.exit && 'text-green-400')}>
-                    {v.exit ? formatDateTime(v.exit) : 'Sigue adentro'}
-                  </Td>
-                  <Td className="data text-right" title={!v.enter || !v.exit ? 'Al menos' : undefined}>
-                    {!v.enter || !v.exit ? '≥ ' : ''}
-                    {formatDuration(v.durationMs)}
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {visits.length > MAX_ROWS && (
-          <p className="border-t border-line px-4 py-2 text-xs text-muted">
-            Se muestran {MAX_ROWS} de {visits.length.toLocaleString('es-AR')} visitas. El CSV las incluye todas.
-          </p>
-        )}
-      </section>
     </div>
   )
 }

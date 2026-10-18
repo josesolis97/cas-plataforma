@@ -26,7 +26,7 @@ import { cn } from '@/lib/utils'
 import { downloadXlsx } from './excel'
 import { exportFileName } from './fileName'
 import { GenerateButton, RangeError, RangeFields } from './form'
-import { Empty, ExportButtons, Field, ReportTabs, Stat, Td, Th } from './ui'
+import { Empty, ExportButtons, Field, ReportTabs, Stat, SubTabs, Td, Th } from './ui'
 
 type Tab = 'daily' | 'trips'
 
@@ -131,22 +131,7 @@ function Results({ search, daily, trips, tab, onTab, deviceName, scopeName }: Re
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <nav aria-label="Secciones del reporte" className="glass flex w-fit gap-1 rounded-xl p-1">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              aria-pressed={tab === t.id}
-              onClick={() => onTab(t.id)}
-              className={cn(
-                'rounded-lg px-3 py-1.5 text-xs font-medium transition-all',
-                tab === t.id ? 'bg-brand/15 text-brand' : 'text-muted hover:text-fg',
-              )}
-            >
-              {t.label}
-            </button>
-          ))}
-        </nav>
+        <SubTabs tabs={TABS} value={tab} onChange={onTab} />
         {ready && (
           <ExportButtons
             onXlsx={() => downloadXlsx(fileName('xlsx'), kmSheets(ready.matrix, ready.trips, fleet, deviceName))}
