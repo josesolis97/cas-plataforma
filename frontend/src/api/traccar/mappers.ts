@@ -3,6 +3,7 @@ import type {
   ConnectionStatus,
   Geofence,
   GeofenceInput,
+  Driver,
   Group,
   MediaKind,
   MediaRef,
@@ -205,6 +206,15 @@ export interface TraccarGeofence {
   calendarId: number
   attributes: Record<string, unknown>
 }
+
+export interface TraccarDriver {
+  id: number
+  name: string
+  uniqueId: string
+  attributes: Record<string, unknown>
+}
+
+export const toDriver = (d: TraccarDriver): Driver => ({ id: d.id, name: d.name })
 
 export const toGroup = (g: TraccarGroup): Group => ({ id: g.id, name: g.name, parentId: nonZero(g.groupId) })
 

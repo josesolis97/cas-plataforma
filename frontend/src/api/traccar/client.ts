@@ -1,9 +1,13 @@
 import { ApiError, type AlertRule, type LiveHandlers, type PlatformApi, type ServerInfo } from '../types'
+import { newDriverUniqueId } from '../../features/drivers/driverId'
+import { planDriverChange } from '../../features/drivers/driverPlan'
+import { mergeDevice } from './device'
 import { reverseGeocode } from './nominatim'
 import { request } from './request'
 import {
   fromGeofenceInput,
   toAuditAction,
+  toDriver,
   toEvent,
   toGeofence,
   toGroup,
@@ -13,6 +17,7 @@ import {
   toUnit,
   toUser,
   type TraccarAction,
+  type TraccarDriver,
   type TraccarDevice,
   type TraccarEvent,
   type TraccarGeofence,
@@ -31,6 +36,9 @@ const mediaUrl = (unit: { uniqueId: string }, file: string) =>
 
 const rangeQuery = (unitId: number, from: Date, to: Date) =>
   new URLSearchParams({ deviceId: String(unitId), from: from.toISOString(), to: to.toISOString() })
+
+/** Pedidos nuevos de flota: errores en español sin nombrar al proveedor */
+const FRIENDLY = { friendly: true }
 
 const sendJson = (method: 'POST' | 'PUT' | 'DELETE', body: unknown): RequestInit => ({
   method,
@@ -218,6 +226,67 @@ export const traccarApi: PlatformApi = {
 
   async getGroups() {
     return (await request<TraccarGroup[]>('/api/groups')).map(toGroup)
+  },
+
+  async createGroup(name) {
+    return toGroup(await request<TraccarGroup>('/api/groups', sendJson('POST', { name }), FRIENDLY))
+  },
+
+  async renameGroup(id, name) {
+    const current = await request<TraccarGroup>(`/api/groups/${id}`, {}, FRIENDLY)
+    return toGroup(await request<TraccarGroup>(`/api/groups/${id}`, sendJson('PUT', { ...current, name }), FRIENDLY))
+  },
+
+  async deleteGroup(id) {
+    await request(`/api/groups/${id}`, { method: 'DELETE' }, FRIENDLY)
+  },
+
+  async getGroupUsage(id, opts) {
+    // /devices no filtra por grupo: se filtra acá (solo se ven las unidades del usuario, salvo `all`)
+    const [devices, groups] = await Promise.all([
+      request<TraccarDevice[]>(opts?.all ? '/api/devices?all=true' : '/api/devices', {}, FRIENDLY),
+      request<TraccarGroup[]>('/api/groups', {}, FRIENDLY),
+    ])
+    return {
+      devices: devices.filter((d) => d.groupId === id).length,
+      childGroups: groups.filter((g) => g.groupId === id).length,
+    }
+  },
+
+  async setUnitGroup(unitId, groupId) {
+    const current = await request<TraccarDevice>(`/api/devices/${unitId}`, {}, FRIENDLY)
+    const body = mergeDevice(current, { groupId })
+    return toUnit(await request<TraccarDevice>(`/api/devices/${unitId}`, sendJson('PUT', body), FRIENDLY))
+  },
+
+  async getDrivers() {
+    return (await request<TraccarDriver[]>('/api/drivers', {}, FRIENDLY)).map(toDriver)
+  },
+
+  async createDriver(name) {
+    const body = { name, uniqueId: newDriverUniqueId(), attributes: { managedBy: MANAGED_BY } }
+    return toDriver(await request<TraccarDriver>('/api/drivers', sendJson('POST', body), FRIENDLY))
+  },
+
+  async renameDriver(id, name) {
+    const current = await request<TraccarDriver>(`/api/drivers/${id}`, {}, FRIENDLY)
+    return toDriver(await request<TraccarDriver>(`/api/drivers/${id}`, sendJson('PUT', { ...current, name }), FRIENDLY))
+  },
+
+  async deleteDriver(id) {
+    await request(`/api/drivers/${id}`, { method: 'DELETE' }, FRIENDLY)
+  },
+
+  async getUnitDriverIds(unitId) {
+    return (await request<TraccarDriver[]>(`/api/drivers?deviceId=${unitId}`, {}, FRIENDLY)).map((d) => d.id)
+  },
+
+  async setUnitDriver(unitId, driverId) {
+    // Se lee el estado fresco; se desvincula uno por uno y recién después se vincula (peor caso: sin conductor)
+    const linked = await traccarApi.getUnitDriverIds(unitId)
+    const { unlink, link } = planDriverChange(linked, driverId)
+    for (const id of unlink) await request('/api/permissions', sendJson('DELETE', { deviceId: unitId, driverId: id }), FRIENDLY)
+    if (link !== null) await request('/api/permissions', sendJson('POST', { deviceId: unitId, driverId: link }), FRIENDLY)
   },
 
   async getGeofences() {

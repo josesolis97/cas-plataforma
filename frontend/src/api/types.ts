@@ -253,6 +253,11 @@ export interface LiveHandlers {
   onStatus: (status: LiveSocketStatus) => void
 }
 
+export interface Driver {
+  id: number
+  name: string
+}
+
 export interface PlatformApi {
   getServerInfo(): Promise<ServerInfo>
   /** Devuelve null si no hay sesión activa */
@@ -266,6 +271,21 @@ export interface PlatformApi {
   updateUnitAttributes(unitId: number, patch: Record<string, unknown>): Promise<Unit>
   getLatestPositions(): Promise<Position[]>
   getGroups(): Promise<Group[]>
+  createGroup(name: string): Promise<Group>
+  renameGroup(id: number, name: string): Promise<Group>
+  deleteGroup(id: number): Promise<void>
+  /** Unidades visibles y subgrupos de un grupo (`all` solo lo aceptan administradores y gerentes) */
+  getGroupUsage(id: number, opts?: { all?: boolean }): Promise<{ devices: number; childGroups: number }>
+  /** Cambia solo el grupo de la unidad (null = sin grupo) */
+  setUnitGroup(unitId: number, groupId: number | null): Promise<Unit>
+  getDrivers(): Promise<Driver[]>
+  createDriver(name: string): Promise<Driver>
+  renameDriver(id: number, name: string): Promise<Driver>
+  deleteDriver(id: number): Promise<void>
+  /** Conductores visibles vinculados a la unidad */
+  getUnitDriverIds(unitId: number): Promise<number[]>
+  /** Deja a lo sumo un conductor en la unidad (null = ninguno) */
+  setUnitDriver(unitId: number, driverId: number | null): Promise<void>
   getGeofences(): Promise<Geofence[]>
   createGeofence(input: GeofenceInput): Promise<Geofence>
   updateGeofence(id: number, input: GeofenceInput): Promise<Geofence>
