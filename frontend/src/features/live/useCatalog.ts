@@ -5,7 +5,8 @@ import { api, type Group, type Unit } from '@/api'
 // Datos que cambian poco: se piden una vez y se refrescan cada 5 minutos
 const STALE = 5 * 60_000
 
-export const useGroups = () => useQuery({ queryKey: ['groups'], queryFn: api.getGroups, staleTime: STALE })
+export const useGroups = (enabled = true) =>
+  useQuery({ queryKey: ['groups'], queryFn: api.getGroups, staleTime: STALE, enabled })
 export const useGeofences = () => useQuery({ queryKey: ['geofences'], queryFn: api.getGeofences, staleTime: STALE })
 
 /** Nombre completo de cada grupo incluyendo sus padres: "Clientes / Logística" */
