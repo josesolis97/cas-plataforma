@@ -1,3 +1,5 @@
+import { fold } from '@/lib/search'
+
 export interface GroupedUnit {
   id: number
   groupId: number | null
@@ -18,8 +20,6 @@ export function planGroupAssignment(units: GroupedUnit[], groupId: number, selec
   }
   return plan
 }
-
-const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
 
 /** Búsqueda por nombre sin distinguir tildes ni mayúsculas; una consulta vacía devuelve todo */
 export function filterUnits<T extends { name: string }>(units: T[], query: string): T[] {

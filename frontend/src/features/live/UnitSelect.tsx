@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
-import type { Unit } from '@/api'
-import { Select } from '@/components/ui/input'
-import { ALL_UNITS, GROUP_PREFIX, useGroupNames, useGroups } from './useCatalog'
+import { Combobox } from '@/components/Combobox'
+import { useGroupNames, useGroups } from './useCatalog'
+import { buildUnitGroups } from './unitOptions'
 import { useUnitRows } from './useUnitRows'
 
 interface Props {
@@ -14,56 +14,25 @@ interface Props {
   all?: boolean
 }
 
-/** Selector de unidad, agrupadas por grupo; las que no tienen grupo van al final sin encabezado */
+/**
+ * Selector de unidad con búsqueda (por nombre o por grupo), agrupadas por grupo; las que no tienen grupo van al final sin encabezado.
+ * No usa <select>: con 50+ opciones el popup nativo de Chrome se cierra solo en pantallas de ~768px de alto.
+ */
 export function UnitSelect({ id, value, onChange, groups = false, all = false }: Props) {
   const rows = useUnitRows()
   const groupNames = useGroupNames(useGroups().data)
-  const sortedGroups = useMemo(
-    () => [...groupNames].sort(([, a], [, b]) => a.localeCompare(b, 'es', { numeric: true })),
-    [groupNames],
+  const options = useMemo(
+    () => buildUnitGroups({ units: rows.map((r) => r.unit), groupNames, groups, all }),
+    [rows, groupNames, groups, all],
   )
-
-  const options = useMemo(() => {
-    const map = new Map<string, Unit[]>()
-    for (const { unit } of rows) {
-      const g = (unit.groupId && groupNames.get(unit.groupId)) || ''
-      map.set(g, [...(map.get(g) ?? []), unit])
-    }
-    return [...map.entries()].sort(([a], [b]) => (!a ? 1 : !b ? -1 : a.localeCompare(b, 'es', { numeric: true })))
-  }, [rows, groupNames])
-
-  const items = (units: Unit[]) =>
-    units.map((u) => (
-      <option key={u.id} value={u.id}>
-        {u.name}
-      </option>
-    ))
-
   return (
-    <Select id={id} value={value} onChange={(e) => onChange(e.target.value)} required={!all}>
-      {all ? (
-        <option value={ALL_UNITS}>Todas las unidades</option>
-      ) : (
-        <option value="">{groups ? 'Elegí una unidad o un grupo…' : 'Elegí una unidad…'}</option>
-      )}
-      {groups && sortedGroups.length > 0 && (
-        <optgroup label="Grupos completos (incluye subgrupos)">
-          {sortedGroups.map(([groupId, name]) => (
-            <option key={groupId} value={`${GROUP_PREFIX}${groupId}`}>
-              Grupo {name}
-            </option>
-          ))}
-        </optgroup>
-      )}
-      {options.map(([group, units]) =>
-        group ? (
-          <optgroup key={group} label={group}>
-            {items(units)}
-          </optgroup>
-        ) : (
-          items(units)
-        ),
-      )}
-    </Select>
+    <Combobox
+      id={id}
+      value={value}
+      onChange={onChange}
+      groups={options}
+      placeholder={groups ? 'Elegí una unidad o un grupo…' : 'Elegí una unidad…'}
+      required={!all}
+    />
   )
 }
