@@ -1,4 +1,5 @@
 import { ApiError } from '@/api'
+import { errorMessage } from '@/api/errors'
 
 // Links compartidos: los gestiona el servicio cas-share (el nginx de la app lo publica en /share-api/).
 // No pasa por el adaptador de Traccar: es un servicio propio, que valida la sesión contra Traccar.
@@ -79,7 +80,7 @@ async function call(path: string, init: RequestInit = {}): Promise<Response> {
     if (body.error === 'already_shared' && body.activeUntil) throw new AlreadySharedError(body.activeUntil)
     if (body.error === 'cooldown' && body.availableAt) throw new CooldownError(body.availableAt)
     if (body.error === 'identity_conflict') {
-      throw new ApiError(409, 'server', 'Hay un usuario con la misma identidad en Traccar: no se eliminó nada')
+      throw new ApiError(409, 'server', 'Ya existe un usuario con la misma identidad en la plataforma: no se eliminó nada')
     }
     throw new ApiError(409, 'server', 'No se pudo completar la operación, probá de nuevo')
   }
@@ -94,7 +95,7 @@ async function call(path: string, init: RequestInit = {}): Promise<Response> {
   if (res.status === 502 || res.status === 503 || res.status === 504) {
     throw new ApiError(res.status, 'unavailable', 'No se pudo completar la operación ahora, probá de nuevo en unos minutos')
   }
-  if (!res.ok && res.status !== 404) throw new ApiError(res.status, 'server', `Error del servidor (${res.status})`)
+  if (!res.ok && res.status !== 404) throw new ApiError(res.status, 'server', errorMessage(res.status))
   return res
 }
 
