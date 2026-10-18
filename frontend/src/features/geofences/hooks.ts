@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { api, type AlertRule, type GeofenceInput, type GeofenceLinkChanges } from '@/api'
+import { api, type AlertRule, type GeofenceInput, type GeofenceLinkChanges, type WebAlert } from '@/api'
+import { overlapOnEnable, runAlertWrite } from '@/lib/alertGate'
 import { mapLimit } from '@/lib/async'
 
 export const GEOFENCE_ALERT_RULES: AlertRule[] = [
@@ -77,10 +78,28 @@ export const useGeofenceAlerts = () =>
 export function useSetGeofenceAlerts() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (changes: { key: string; enabled: boolean }[]) =>
-      Promise.all(
-        changes.map((c) => api.setWebAlert(GEOFENCE_ALERT_RULES.find((r) => r.key === c.key)!, c.enabled)),
-      ),
-    onSettled: () => qc.invalidateQueries({ queryKey: ['web-alerts'] }),
+    mutationFn: async ({
+      changes,
+      alerts,
+      confirmed = false,
+    }: {
+      changes: { key: string; enabled: boolean }[]
+      alerts: WebAlert[]
+      confirmed?: boolean
+    }): Promise<'done' | 'confirm'> => {
+      const enabling = changes.filter((c) => c.enabled).map((c) => c.key)
+      return runAlertWrite(
+        {
+          enable: enabling.length > 0,
+          confirmed,
+          overlap: overlapOnEnable(alerts, enabling),
+          writes: changes.map((c) => ({ rule: GEOFENCE_ALERT_RULES.find((r) => r.key === c.key)!, enabled: c.enabled })),
+        },
+        api,
+      )
+    },
+    // Si solo pidió confirmación no cambió nada: no hace falta releer
+    onSuccess: (result) => (result === 'done' ? qc.invalidateQueries({ queryKey: ['web-alerts'] }) : undefined),
+    onError: () => qc.invalidateQueries({ queryKey: ['web-alerts'] }),
   })
 }

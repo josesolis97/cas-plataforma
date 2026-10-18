@@ -1,8 +1,10 @@
 import { Bell, BellOff, BellRing, Smartphone } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { OverlapConfirm } from '@/components/OverlapConfirm'
 import { Spinner } from '@/components/Spinner'
 import { Switch } from '@/components/ui/switch'
 import { useSession } from '@/features/auth/hooks'
+import { OVERLAP_HINT } from '@/lib/alertGate'
 import { cn } from '@/lib/utils'
 import {
   ALERT_GROUPS,
@@ -12,6 +14,7 @@ import {
   useSetAlertGroup,
   type AlertGroup,
 } from './hooks'
+import { shouldCloseMenu } from './menuClose'
 import { playAlertSound, useSoundPref } from './alertSound'
 
 /** Botón de la barra: push en este dispositivo y qué alertas recibir */
@@ -22,15 +25,14 @@ export function NotificationsMenu() {
 
   useEffect(() => {
     if (!open) return
-    const close = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false)
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (shouldCloseMenu(e, ref.current, !!document.querySelector('[role="dialog"]'))) setOpen(false)
     }
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
     document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', esc)
+    document.addEventListener('keydown', close)
     return () => {
       document.removeEventListener('mousedown', close)
-      document.removeEventListener('keydown', esc)
+      document.removeEventListener('keydown', close)
     }
   }, [open])
 
@@ -171,8 +173,15 @@ function AlertList() {
 function AlertRow({ group, readonly }: { group: AlertGroup; readonly: boolean }) {
   const alerts = useAlerts().data ?? []
   const set = useSetAlertGroup()
-  const { enabled, external, withoutPush } = groupState(group, alerts)
+  const { enabled, external, withoutPush, mayOverlap } = groupState(group, alerts)
+  const [asking, setAsking] = useState(false)
   const error = set.error
+
+  const toggle = (confirmed: boolean) =>
+    set.mutate(
+      { group, enabled: !enabled, alerts, confirmed },
+      { onSuccess: (result) => setAsking(result === 'confirm') },
+    )
 
   const hint = error
     ? `No se pudo cambiar: ${error.message}`
@@ -180,7 +189,9 @@ function AlertRow({ group, readonly }: { group: AlertGroup; readonly: boolean })
       ? withoutPush
         ? 'Configurada desde el backend, sin push: llega solo en pantalla'
         : 'Configurada desde el backend'
-      : group.hint
+      : mayOverlap
+        ? OVERLAP_HINT
+        : group.hint
 
   return (
     <div className="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-elevated">
@@ -195,11 +206,21 @@ function AlertRow({ group, readonly }: { group: AlertGroup; readonly: boolean })
           <Switch
             checked={enabled}
             disabled={readonly || (enabled && external)}
-            onChange={() => set.mutate({ group, enabled: !enabled, alerts })}
+            onChange={() => toggle(false)}
             title={readonly ? 'Tu usuario es de solo lectura' : undefined}
           />
         )}
       </div>
+      {asking && (
+        <OverlapConfirm
+          name={group.label}
+          onCancel={() => setAsking(false)}
+          onConfirm={() => {
+            setAsking(false)
+            toggle(true)
+          }}
+        />
+      )}
     </div>
   )
 }

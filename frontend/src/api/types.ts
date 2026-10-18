@@ -238,6 +238,8 @@ export interface WebAlert {
   managed: boolean
   /** También se manda como push a los dispositivos activados */
   push: boolean
+  /** Hay una alerta del administrador para algunos vehículos: activar la global podría duplicarla */
+  mayOverlap: boolean
 }
 
 export interface LiveUpdate {

@@ -159,3 +159,25 @@ describe('drivers', () => {
     expect((await fail(traccarApi.setUnitDriver(7, 9))).message).toBe('No tenés permiso para hacer este cambio.')
   })
 })
+
+describe('global alert coverage', () => {
+  const notif = (id: number, over: Record<string, unknown> = {}) => ({ id, type: 'deviceOverspeed', always: true, notificators: 'web', attributes: {}, ...over })
+  const rule = { key: 'overspeed', type: 'deviceOverspeed' }
+
+  it('reads off with an overlap flag when only an admin always:false rule exists', async () => {
+    stub({ 'GET /api/notifications': { body: [notif(1, { always: false })] } })
+    expect(await traccarApi.getWebAlerts([rule])).toEqual([
+      { key: 'overspeed', type: 'deviceOverspeed', enabled: false, managed: false, push: false, mayOverlap: true },
+    ])
+  })
+
+  it('setWebAlert(false) deletes only app-managed always:true rules', async () => {
+    const managed = { managedBy: 'plataforma-gps', alertKey: 'overspeed' }
+    const calls = stub({
+      'GET /api/notifications': { body: [notif(1, { always: false }), notif(2, { attributes: managed }), notif(3)] },
+      'DELETE /api/notifications/2': {},
+    })
+    await traccarApi.setWebAlert(rule, false)
+    expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual(['/api/notifications/2'])
+  })
+})

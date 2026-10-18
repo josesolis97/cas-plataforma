@@ -1,6 +1,10 @@
 import { BellRing } from 'lucide-react'
+import { useState } from 'react'
+import { OverlapConfirm } from '@/components/OverlapConfirm'
 import { Spinner } from '@/components/Spinner'
 import { Switch } from '@/components/ui/switch'
+import { OVERLAP_HINT } from '@/lib/alertGate'
+import { errorText } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import { useGeofenceAlerts, useSetGeofenceAlerts } from './hooks'
 
@@ -20,24 +24,34 @@ export function GeofenceAlerts({ readonly }: { readonly: boolean }) {
   const busy = alerts.isPending || setAlerts.isPending
   const canToggle = !readonly && !busy && !(enabled && external)
 
-  const onToggle = () =>
+  const [asking, setAsking] = useState(false)
+  const mayOverlap = list.some((a) => !a.enabled && a.mayOverlap)
+
+  const onToggle = (confirmed: boolean) =>
     setAlerts.mutate(
-      enabled
-        ? list.filter((a) => a.enabled && a.managed).map((a) => ({ key: a.key, enabled: false }))
-        : list.filter((a) => !a.enabled).map((a) => ({ key: a.key, enabled: true })),
+      {
+        changes: enabled
+          ? list.filter((a) => a.enabled && a.managed).map((a) => ({ key: a.key, enabled: false }))
+          : list.filter((a) => !a.enabled).map((a) => ({ key: a.key, enabled: true })),
+        alerts: list,
+        confirmed,
+      },
+      { onSuccess: (result) => setAsking(result === 'confirm') },
     )
 
   const status = alerts.isError
     ? 'No se pudo leer la configuración.'
     : setAlerts.isError
-      ? `No se pudo cambiar: ${setAlerts.error.message}`
+      ? `No se pudo cambiar: ${errorText(setAlerts.error)}`
       : enabled
         ? external
           ? 'Activados (configurados desde el backend).'
           : 'Aviso en pantalla al entrar o salir.'
-        : partial
-          ? 'Solo uno de los dos está activo.'
-          : 'Desactivados.'
+        : mayOverlap
+          ? OVERLAP_HINT
+          : partial
+            ? 'Solo uno de los dos está activo.'
+            : 'Desactivados.'
 
   return (
     <div className="flex items-center gap-3 border-t border-line px-3 py-2.5">
@@ -47,6 +61,7 @@ export function GeofenceAlerts({ readonly }: { readonly: boolean }) {
         <p
           className={cn('truncate text-[11px]', alerts.isError || setAlerts.isError ? 'text-red-400' : 'text-muted')}
           title={status}
+          role={setAlerts.isError ? 'alert' : undefined}
         >
           {status}
         </p>
@@ -54,7 +69,17 @@ export function GeofenceAlerts({ readonly }: { readonly: boolean }) {
       {busy ? (
         <Spinner className="size-4" />
       ) : (
-        <Switch checked={enabled} disabled={!canToggle} onChange={onToggle} />
+        <Switch checked={enabled} disabled={!canToggle} onChange={() => onToggle(false)} />
+      )}
+      {asking && (
+        <OverlapConfirm
+          name="Alertas de entrada y salida"
+          onCancel={() => setAsking(false)}
+          onConfirm={() => {
+            setAsking(false)
+            onToggle(true)
+          }}
+        />
       )}
     </div>
   )

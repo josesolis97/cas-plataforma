@@ -1,6 +1,7 @@
 import { ApiError, type AlertRule, type LiveHandlers, type PlatformApi, type ServerInfo } from '../types'
 import { newDriverUniqueId } from '../../features/drivers/driverId'
 import { planDriverChange } from '../../features/drivers/driverPlan'
+import { channelsOf, coversRule, isLegacyChannel, isManaged, listOf, MANAGED_BY, mayOverlap } from './coverage'
 import { mergeDevice } from './device'
 import { reverseGeocode } from './nominatim'
 import { request } from './request'
@@ -46,35 +47,8 @@ const sendJson = (method: 'POST' | 'PUT' | 'DELETE', body: unknown): RequestInit
   body: JSON.stringify(body),
 })
 
-/** Marca de los avisos que crea esta plataforma, para poder apagarlos sin tocar los configurados en Traccar */
-const MANAGED_BY = 'plataforma-gps'
 /** Canales de las alertas: aviso en la app (WebSocket) y push por Firebase */
 const ALERT_CHANNELS = 'web,firebase'
-/**
- * Notificaciones SMS que dejó la antigua función de avisos externos (attributes.channel = 'whatsapp'):
- * no son alertas de la app ni de push, así que no se muestran ni se tocan.
- */
-const isLegacyChannel = (n: TraccarNotification) => n.attributes?.channel === 'whatsapp'
-
-const listOf = (v: unknown) =>
-  typeof v === 'string' && v ? v.split(',').map((s) => s.trim()).filter(Boolean) : []
-
-const channelsOf = (n: TraccarNotification) => n.notificators.split(',').map((c) => c.trim())
-
-/** La notificación de Traccar cubre la alerta: mismo tipo, aviso en la app y (en alarmas) las alarmas pedidas */
-function coversRule(n: TraccarNotification, rule: AlertRule) {
-  if (n.type !== rule.type || !channelsOf(n).includes('web')) return false
-  if (!rule.alarms) return true
-  const alarms = listOf(n.attributes?.alarms)
-  return alarms.length === 0 || rule.alarms.every((a) => alarms.includes(a))
-}
-
-/** La creó esta plataforma para esta alerta (las anteriores a alertKey se reconocen por el tipo) */
-const isManaged = (n: TraccarNotification, rule: AlertRule) =>
-  n.type === rule.type &&
-  n.attributes?.managedBy === MANAGED_BY &&
-  !isLegacyChannel(n) &&
-  (n.attributes.alertKey === rule.key || (n.attributes.alertKey === undefined && !rule.alarms))
 
 /** Atributos de una notificación creada desde esta plataforma */
 function managedAttributes(rule: AlertRule) {
@@ -334,6 +308,7 @@ export const traccarApi: PlatformApi = {
         enabled: matching.length > 0,
         managed: matching.length > 0 && matching.every((n) => isManaged(n, rule)),
         push: matching.some((n) => channelsOf(n).includes('firebase')),
+        mayOverlap: mayOverlap(rule, all),
       }
     })
   },
