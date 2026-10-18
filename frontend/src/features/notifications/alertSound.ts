@@ -4,6 +4,8 @@ import { persist } from 'zustand/middleware'
 import {
   awaitReady,
   BLOB_WAIT_MS,
+  canCompeteForLock,
+  isCurrent,
   lockHoldMs,
   shouldPlay,
   unlockStep,
@@ -92,21 +94,25 @@ function onGesture() {
     return
   }
   if (!step('trigger').play) return
+  const gen = generation
   a.muted = true
   unlockPromise = a
     .play()
     .then(() => {
+      if (!isCurrent(gen, generation)) return
       a.pause()
       a.currentTime = 0
       a.muted = false
       step('resolved')
     })
-    .catch(() => {
+    .catch((err: unknown) => {
+      if (!isCurrent(gen, generation)) return
       a.muted = false
-      step('rejected')
+      // Solo NotAllowedError (falta un gesto) deja los listeners armados; otro error usa el tono
+      step((err as { name?: string } | null)?.name === 'NotAllowedError' ? 'rejected' : 'failed')
     })
     .finally(() => {
-      unlockPromise = null
+      if (isCurrent(gen, generation)) unlockPromise = null
     })
 }
 
@@ -147,8 +153,10 @@ function teardown() {
   detachUnlock()
   audio?.pause()
   if (blobUrl) URL.revokeObjectURL(blobUrl)
+  if (audio) audio.src = ''
   audio = blobUrl = preloadPromise = unlockPromise = null
   unlockState = 'waiting'
+  clipMs = 0
 }
 
 /**
@@ -158,19 +166,27 @@ function teardown() {
 export async function playAlertSound({ force = false }: { force?: boolean } = {}) {
   const now = Date.now()
   if (!shouldPlay({ enabled: useSoundPref.getState().enabled, force, now, last: lastPlayed })) return
-  lastPlayed = now
-  if (!audio && (await awaitReady(preload(), BLOB_WAIT_MS)) === 'timeout') return playBeep()
+  // El intento solo consume la ventana de 2 s si el clip o el tono realmente arrancó
+  const beep = () => {
+    playBeep()
+    lastPlayed = now
+  }
+  if (!audio && (await awaitReady(preload(), BLOB_WAIT_MS)) === 'timeout') return beep()
   // Si hay un desbloqueo en curso, esperarlo: nunca suena mudo ni lo pausa el desbloqueo
   if (unlockPromise) await unlockPromise
   const a = audio
-  if (!a) return playBeep()
+  if (!a || unlockState === 'broken') return beep()
   a.currentTime = 0
-  a.play().catch(playBeep)
+  await a.play().then(() => {
+    lastPlayed = now
+  }, beep)
 }
 
 /** Con varias pestañas abiertas, suena solo una: la que toma el lock primero */
 function playOnce() {
   if (!navigator.locks) return void playAlertSound()
+  // Una pestaña que no puede sonar no compite: así no le roba el lock a una que sí puede
+  if (!canCompeteForLock({ unlockState, hidden: document.hidden })) return
   void navigator.locks
     .request('cas-alert-sound', { ifAvailable: true }, async (lock) => {
       if (!lock) return

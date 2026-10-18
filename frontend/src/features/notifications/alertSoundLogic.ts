@@ -4,8 +4,9 @@ export const THROTTLE_MS = 2000
 export const MIN_LOCK_HOLD_MS = 1500
 export const BLOB_WAIT_MS = 2000
 
-export type UnlockState = 'waiting' | 'armed' | 'unlocking' | 'unlocked'
-export type UnlockEvent = 'ready' | 'trigger' | 'resolved' | 'rejected'
+export type UnlockState = 'waiting' | 'armed' | 'unlocking' | 'unlocked' | 'broken'
+/** 'rejected' = NotAllowedError (no user activation yet); 'failed' = any other error (decode, unsupported) */
+export type UnlockEvent = 'ready' | 'trigger' | 'resolved' | 'rejected' | 'failed'
 export interface UnlockStep {
   state: UnlockState
   /** Start the muted play() that unlocks audio */
@@ -14,19 +15,21 @@ export interface UnlockStep {
   removeListeners: boolean
 }
 
-/** waiting -> armed (blob ready) -> unlocking (gesture) -> unlocked, or back to armed if play() is rejected */
+/** waiting -> armed (blob ready) -> unlocking (gesture) -> unlocked, back to armed if play() is rejected (NotAllowedError), or broken (beep only) on any other error */
 export function unlockStep(state: UnlockState, event: UnlockEvent): UnlockStep {
   const stay = { state, play: false, removeListeners: false }
   if (state === 'waiting' && event === 'ready') return { ...stay, state: 'armed' }
   if (state === 'armed' && event === 'trigger') return { ...stay, state: 'unlocking', play: true }
   if (state === 'unlocking' && event === 'resolved') return { ...stay, state: 'unlocked', removeListeners: true }
   if (state === 'unlocking' && event === 'rejected') return { ...stay, state: 'armed' }
+  if (state === 'unlocking' && event === 'failed') return { ...stay, state: 'broken', removeListeners: true }
   return stay
 }
 
-/** The pref gates auto-play only; force (test button) ignores it. The throttle always applies */
+/** force (test button / toggle preview) ignores both the pref and the throttle */
 export function shouldPlay(o: { enabled: boolean; force: boolean; now: number; last: number }): boolean {
-  if (!o.enabled && !o.force) return false
+  if (o.force) return true
+  if (!o.enabled) return false
   return o.now - o.last >= THROTTLE_MS
 }
 
@@ -50,4 +53,14 @@ export function awaitReady(preload: Promise<unknown>, timeoutMs: number): Promis
       },
     )
   })
+}
+
+/** Only a tab that can actually play may compete for the single-tab lock: unlocked, or visible */
+export function canCompeteForLock(o: { unlockState: UnlockState; hidden: boolean }): boolean {
+  return o.unlockState === 'unlocked' || !o.hidden
+}
+
+/** False when the async result belongs to a previous mount (generation bumped by teardown) */
+export function isCurrent(gen: number, generation: number): boolean {
+  return gen === generation
 }

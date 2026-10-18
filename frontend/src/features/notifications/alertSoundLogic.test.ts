@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { awaitReady, lockHoldMs, shouldPlay, unlockStep, type UnlockState } from './alertSoundLogic'
+import {
+  awaitReady,
+  canCompeteForLock,
+  isCurrent,
+  lockHoldMs,
+  shouldPlay,
+  unlockStep,
+  type UnlockState,
+} from './alertSoundLogic'
 
 describe('unlockStep', () => {
   it('stays waiting until the blob is ready, then arms', () => {
@@ -21,9 +29,22 @@ describe('unlockStep', () => {
     expect(unlockStep('unlocking', 'rejected')).toEqual({ state: 'armed', play: false, removeListeners: false })
   })
 
+  it('ignores ready and resolved while armed, and ready while unlocking', () => {
+    expect(unlockStep('armed', 'ready')).toEqual({ state: 'armed', play: false, removeListeners: false })
+    expect(unlockStep('armed', 'resolved')).toEqual({ state: 'armed', play: false, removeListeners: false })
+    expect(unlockStep('unlocking', 'ready')).toEqual({ state: 'unlocking', play: false, removeListeners: false })
+  })
+
+  it('gives up on the clip for good when play() fails for a reason other than NotAllowedError', () => {
+    expect(unlockStep('unlocking', 'failed')).toEqual({ state: 'broken', play: false, removeListeners: true })
+    for (const e of ['trigger', 'ready', 'resolved', 'rejected', 'failed'] as const) {
+      expect(unlockStep('broken', e)).toEqual({ state: 'broken', play: false, removeListeners: false })
+    }
+  })
+
   it('does nothing once unlocked', () => {
     const s: UnlockState = 'unlocked'
-    for (const e of ['trigger', 'ready', 'resolved', 'rejected'] as const) {
+    for (const e of ['trigger', 'ready', 'resolved', 'rejected', 'failed'] as const) {
       expect(unlockStep(s, e)).toEqual({ state: 'unlocked', play: false, removeListeners: false })
     }
   })
@@ -37,10 +58,36 @@ describe('shouldPlay', () => {
     expect(shouldPlay({ enabled: false, force: false, now: 5000, last: 0 })).toBe(false)
     expect(shouldPlay({ enabled: false, force: true, now: 5000, last: 0 })).toBe(true)
   })
-  it('throttles inside 2000 ms, even when forced', () => {
+  it('throttles inside 2000 ms unless forced', () => {
     expect(shouldPlay({ enabled: true, force: false, now: 2999, last: 1000 })).toBe(false)
-    expect(shouldPlay({ enabled: true, force: true, now: 2999, last: 1000 })).toBe(false)
+    expect(shouldPlay({ enabled: true, force: true, now: 2999, last: 1000 })).toBe(true)
     expect(shouldPlay({ enabled: true, force: false, now: 3000, last: 1000 })).toBe(true)
+  })
+})
+
+describe('canCompeteForLock', () => {
+  it('lets an unlocked tab compete, hidden or not', () => {
+    expect(canCompeteForLock({ unlockState: 'unlocked', hidden: true })).toBe(true)
+    expect(canCompeteForLock({ unlockState: 'unlocked', hidden: false })).toBe(true)
+  })
+  it('lets a visible tab compete even if still locked (the clip play() may work or the beep falls back)', () => {
+    for (const unlockState of ['waiting', 'armed', 'unlocking', 'broken'] as const) {
+      expect(canCompeteForLock({ unlockState, hidden: false })).toBe(true)
+    }
+  })
+  it('keeps a hidden, not unlocked tab out so it never steals the lock', () => {
+    for (const unlockState of ['waiting', 'armed', 'unlocking', 'broken'] as const) {
+      expect(canCompeteForLock({ unlockState, hidden: true })).toBe(false)
+    }
+  })
+})
+
+describe('isCurrent', () => {
+  it('accepts the same generation', () => {
+    expect(isCurrent(2, 2)).toBe(true)
+  })
+  it('rejects a stale resolve, reject or finally after a remount', () => {
+    expect(isCurrent(1, 2)).toBe(false)
   })
 })
 
