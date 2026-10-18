@@ -32,7 +32,7 @@ export const formatCoords = (lat: number, lng: number) => `${lat.toFixed(6)}, ${
 export const formatCourse = (deg: number) =>
   ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'][Math.round(((deg % 360) + 360) % 360 / 45) % 8]
 
-const EVENT_LABELS: Record<string, string> = {
+export const EVENT_LABELS: Record<string, string> = {
   deviceOnline: 'Conectado',
   deviceOffline: 'Desconectado',
   deviceUnknown: 'Estado desconocido',
@@ -55,10 +55,11 @@ const EVENT_LABELS: Record<string, string> = {
   queuedCommandSent: 'Comando en cola enviado',
 }
 
-const ALARM_LABELS: Record<string, string> = {
+export const ALARM_LABELS: Record<string, string> = {
   sos: 'SOS',
   powerCut: 'Corte de alimentación',
   powerOff: 'Equipo apagado',
+  tow: 'Remolque',
   lowBattery: 'Batería baja',
   lowPower: 'Alimentación baja',
   vibration: 'Vibración',

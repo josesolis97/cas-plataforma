@@ -28,10 +28,26 @@ describe('alertLabel', () => {
     expect(l.title).toBe('Exceso de velocidad')
     expect(JSON.stringify(l)).not.toMatch(/traccar/i)
   })
-  it('builds alarm labels from the alarm list and drops unknown alarms', () => {
-    expect(alertLabel(a({ type: 'alarm', alarms: ['sos', 'powerCut', 'zzz'] })).title).toBe('Alarma: SOS / pánico, Corte de alimentación')
-    expect(alertLabel(a({ type: 'alarm', alarms: [] })).title).toBe('Alarma')
-    expect(alertLabel(a({ type: 'alarm', alarms: ['zzz'] })).title).toBe('Alarma')
+  it('hides the vendor name in any casing', () => {
+    for (const description of ['TRACCAR', 'traccar', 'Alerta TRACCAR', 'Traccar']) {
+      expect(alertLabel(a({ description })).title).toBe('Exceso de velocidad')
+    }
+  })
+  it('never generates a label containing the vendor name', () => {
+    for (const type of ['alarm', 'deviceOverspeed', 'weird', 'ignitionOn']) {
+      for (const description of [undefined, 'TRACCAR', 'traccar']) {
+        const l = alertLabel(a({ type, description, alarms: ['sos', 'tow', 'zzz'], channels: ['web', 'traccar'] }))
+        expect(`${l.title} ${l.channels}`).not.toMatch(/traccar/i)
+      }
+    }
+  })
+  it('builds alarm labels from the alarm list and keeps unknown keys raw', () => {
+    expect(alertLabel(a({ type: 'alarm', alarms: ['sos', 'powerCut', 'tow'] })).title).toBe('Alarma: SOS, Corte de alimentación, Remolque')
+    expect(alertLabel(a({ type: 'alarm', alarms: ['sos', 'zzz'] })).title).toBe('Alarma: SOS, zzz')
+    expect(alertLabel(a({ type: 'alarm', alarms: ['zzz'] })).title).toBe('Alarma: zzz')
+  })
+  it('labels an alarm rule with an empty list as all alarms', () => {
+    expect(alertLabel(a({ type: 'alarm', alarms: [] })).title).toBe('Alarma: todas')
   })
   it('falls back for unknown types', () => {
     expect(alertLabel(a({ type: 'weird' })).title).toBe('Otra alerta')

@@ -16,11 +16,13 @@ export function toVehicleAlerts(
   const seen = new Set<number>()
   const rows: VehicleAlert[] = []
   for (const n of visible) {
-    if (seen.has(n.id) || isLegacyChannel(n)) continue
+    // Una regla legacy always:true con canal web sí cubre la alerta (igual que coversRule), así que se muestra como global; las demás siguen ocultas
+    if (seen.has(n.id) || (isLegacyChannel(n) && !(n.always === true && channelsOf(n).includes('web')))) continue
     seen.add(n.id)
     const appliesToAll = n.always === true
     const linked = directIds.has(n.id)
-    const byGroup = !appliesToAll && !linked && groupIds.has(n.id)
+    // Si llega por el grupo no hay interruptor que pueda apagarla, aunque también esté vinculada directo
+    const byGroup = !appliesToAll && groupIds.has(n.id)
     rows.push({
       id: n.id,
       type: n.type,

@@ -28,10 +28,14 @@ describe('toVehicleAlerts', () => {
     const r = toVehicleAlerts([n({ id: 1 }), n({ id: 2 })], new Set([1]), none)
     expect(r.map((a) => [a.id, a.kind])).toEqual([[1, 'on'], [2, 'off']])
   })
-  it('shows a group link as byGroup, unless linked directly', () => {
-    const r = toVehicleAlerts([n({ id: 1 }), n({ id: 2 })], new Set([2]), new Set([1, 2]))
+  it('shows a group link as byGroup', () => {
+    const r = toVehicleAlerts([n({ id: 1 }), n({ id: 2 })], new Set([2]), new Set([1]))
     expect(r.find((a) => a.id === 1)?.kind).toBe('byGroup')
     expect(r.find((a) => a.id === 2)?.kind).toBe('on')
+  })
+  it('keeps byGroup even when also linked directly (a switch could not turn it off)', () => {
+    const [a] = toVehicleAlerts([n({ id: 1 })], new Set([1]), new Set([1]))
+    expect(a).toMatchObject({ kind: 'byGroup', byGroup: true, linked: true })
   })
   it('global wins when the rule is also linked', () => {
     const [a] = toVehicleAlerts([n({ always: true })], new Set([1]), new Set([1]))
@@ -41,8 +45,13 @@ describe('toVehicleAlerts', () => {
     const r = toVehicleAlerts([n({ id: 1 }), n({ id: 1 })], new Set([1]), new Set([1]))
     expect(r).toHaveLength(1)
   })
-  it('drops legacy whatsapp rules', () => {
+  it('drops legacy whatsapp rules that are not always-on', () => {
     expect(toVehicleAlerts([n({ attributes: { channel: 'whatsapp' } })], none, none)).toEqual([])
+    expect(toVehicleAlerts([n({ always: true, notificators: 'sms', attributes: { channel: 'whatsapp' } })], none, none)).toEqual([])
+  })
+  it('shows a legacy always-on web rule as global, like coversRule', () => {
+    const [a] = toVehicleAlerts([n({ always: true, attributes: { channel: 'whatsapp' } })], none, none)
+    expect(a.kind).toBe('global')
   })
   it('parses alarms, channels and optional ids', () => {
     const [a] = toVehicleAlerts(

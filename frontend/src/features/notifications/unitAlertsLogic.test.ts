@@ -28,14 +28,16 @@ describe('unitAlertsKey / unitAlertsEnabled', () => {
 })
 
 describe('unitAlertsEmpty', () => {
-  it('is empty when there is no always:false notification at all', () => {
+  it('is empty when nothing is assignable (no on/off rows)', () => {
     expect(unitAlertsEmpty([])).toBe(true)
     expect(unitAlertsEmpty([a('global')])).toBe(true)
+    expect(unitAlertsEmpty([a('byGroup')])).toBe(true)
+    expect(unitAlertsEmpty([a('global'), a('byGroup')])).toBe(true)
   })
-  it('is not empty with any toggleable or group row', () => {
+  it('is not empty with any on/off row', () => {
     expect(unitAlertsEmpty([a('off')])).toBe(false)
     expect(unitAlertsEmpty([a('on')])).toBe(false)
-    expect(unitAlertsEmpty([a('byGroup')])).toBe(false)
+    expect(unitAlertsEmpty([a('global'), a('off')])).toBe(false)
   })
 })
 

@@ -12,5 +12,5 @@ export const unitAlertsKey = (unitId: number, ancestorIds: number[]) => ['web-al
 
 export const unitAlertsEnabled = (open: boolean, groupsLoaded: boolean) => open && groupsLoaded
 
-/** No always:false notification at all (global rows alone give nothing to assign). */
-export const unitAlertsEmpty = (alerts: VehicleAlert[]) => alerts.every((a) => a.kind === 'global')
+/** Nada asignable: sin filas on/off (las globales y las de grupo no tienen interruptor). */
+export const unitAlertsEmpty = (alerts: VehicleAlert[]) => !alerts.some((a) => a.kind === 'on' || a.kind === 'off')
