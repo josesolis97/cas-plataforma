@@ -6,8 +6,22 @@ export const deleteDriverCopy = (name: string) =>
 
 export const SHARED_HINT = 'Los conductores pueden compartirse con otros usuarios. Acá solo ves los que tenés habilitados.'
 
-/** Driver shown for a vehicle: the lowest linked id (legacy multi-link), or null */
-export const driverSelection = (linkedIds: number[]): number | null => (linkedIds.length ? Math.min(...linkedIds) : null)
+export const HIDDEN_DRIVER_LABEL = 'Conductor asignado por otro usuario'
+
+export type DriverSelection = { kind: 'none' } | { kind: 'visible'; id: number } | { kind: 'hidden' }
+
+/**
+ * Driver shown for a vehicle: the lowest linked id among the ones the user can see (legacy multi-link).
+ * Links exist but none is visible when another user assigned the driver.
+ */
+export function driverSelection(linkedIds: number[], visibleIds: number[]): DriverSelection {
+  if (!linkedIds.length) return { kind: 'none' }
+  const visible = linkedIds.filter((id) => visibleIds.includes(id))
+  return visible.length ? { kind: 'visible', id: Math.min(...visible) } : { kind: 'hidden' }
+}
+
+/** Value of the driver select to a driver id; the empty option means "Sin conductor" */
+export const parseDriverChoice = (value: string): number | null => (value ? Number(value) : null)
 
 /** Error text for a driver name, or null when it is valid; `selfId` excludes the driver being renamed */
 export function validateDriverName(name: string, drivers: Driver[], selfId?: number): string | null {

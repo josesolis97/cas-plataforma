@@ -64,7 +64,7 @@ export function DriverDeleteDialog({ driver, onClose }: { driver: Driver; onClos
         </Button>
         <Button type="button" disabled={remove.isPending} onClick={() => remove.mutate(driver.id, { onSuccess: onClose })}>
           {remove.isPending && <Spinner />}
-          Eliminar
+          {remove.isError ? 'Reintentar' : 'Eliminar'}
         </Button>
       </div>
     </Shell>

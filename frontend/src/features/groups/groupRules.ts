@@ -95,6 +95,9 @@ export function groupOptions(groups: Group[], fullNames: Map<number, string>) {
   return [{ value: '', label: 'Sin grupo' }, ...rest]
 }
 
+/** Value of the group select to a group id; the empty option means "Sin grupo" */
+export const parseGroupChoice = (value: string): number | null => (value ? Number(value) : null)
+
 /** Query keys that go stale when the group of a vehicle changes (inherited alerts and driver links) */
 export const afterGroupChangeInvalidations = (unitId: number) =>
   [

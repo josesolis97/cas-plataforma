@@ -6,6 +6,7 @@ import {
   deleteReducer,
   groupBlocked,
   groupOptions,
+  parseGroupChoice,
   runDeleteStep,
   sortGroups,
   validateGroupName,
@@ -196,5 +197,12 @@ describe('afterGroupChangeInvalidations', () => {
       ['web-alerts', 'unit', 7],
       ['unit-drivers', 7],
     ])
+  })
+})
+
+describe('parseGroupChoice', () => {
+  it('maps the empty value to null and numeric values to ids', () => {
+    expect(parseGroupChoice('')).toBeNull()
+    expect(parseGroupChoice('4')).toBe(4)
   })
 })

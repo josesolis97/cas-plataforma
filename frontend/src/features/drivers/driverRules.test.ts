@@ -6,6 +6,7 @@ import {
   deleteDriverCopy,
   driverOptions,
   driverSelection,
+  parseDriverChoice,
   sortDrivers,
   validateDriverName,
 } from './driverRules'
@@ -13,11 +14,22 @@ import {
 const d = (id: number, name: string): Driver => ({ id, name })
 
 describe('driverSelection', () => {
-  it('shows the lowest id when several drivers are linked', () => {
-    expect(driverSelection([9, 3, 5])).toBe(3)
+  it('picks the lowest linked id among the visible ones', () => {
+    expect(driverSelection([9, 3, 5], [5, 9])).toEqual({ kind: 'visible', id: 5 })
   })
-  it('is null when nothing is linked', () => {
-    expect(driverSelection([])).toBeNull()
+  it('is none when nothing is linked', () => {
+    expect(driverSelection([], [1, 2])).toEqual({ kind: 'none' })
+  })
+  it('is hidden when links exist but none is visible', () => {
+    expect(driverSelection([7], [1, 2])).toEqual({ kind: 'hidden' })
+    expect(driverSelection([7], [])).toEqual({ kind: 'hidden' })
+  })
+})
+
+describe('parseDriverChoice', () => {
+  it('maps the empty value to null and numeric values to ids', () => {
+    expect(parseDriverChoice('')).toBeNull()
+    expect(parseDriverChoice('12')).toBe(12)
   })
 })
 
