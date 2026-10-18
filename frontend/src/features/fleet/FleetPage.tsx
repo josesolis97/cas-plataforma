@@ -2,11 +2,11 @@ import { useSearchParams } from 'react-router'
 import { cn } from '@/lib/utils'
 
 const TABS = [
-  ['grupos', 'Grupos'],
-  ['conductores', 'Conductores'],
+  { id: 'grupos', label: 'Grupos' },
+  { id: 'conductores', label: 'Conductores' },
 ] as const
 
-type Tab = (typeof TABS)[number][0]
+type Tab = (typeof TABS)[number]['id']
 
 /** "Flota": administración de grupos y conductores. Las pestañas se enlazan con ?tab=grupos|conductores */
 export function FleetPage() {
@@ -21,17 +21,19 @@ export function FleetPage() {
           <p className="text-xs text-muted">Organizá tus unidades en grupos y asignales conductores.</p>
         </div>
 
-        <nav className="glass flex w-fit gap-1 rounded-xl p-1">
-          {TABS.map(([id, label]) => (
+        <nav aria-label="Secciones de flota" className="glass flex w-fit gap-1 rounded-xl p-1">
+          {TABS.map((t) => (
             <button
-              key={id}
-              onClick={() => setParams({ tab: id }, { replace: true })}
+              key={t.id}
+              type="button"
+              aria-pressed={tab === t.id}
+              onClick={() => setParams({ tab: t.id }, { replace: true })}
               className={cn(
                 'rounded-lg px-3 py-1.5 text-xs font-medium transition-all',
-                tab === id ? 'bg-brand/15 text-brand' : 'text-muted hover:text-fg',
+                tab === t.id ? 'bg-brand/15 text-brand' : 'text-muted hover:text-fg',
               )}
             >
-              {label}
+              {t.label}
             </button>
           ))}
         </nav>
