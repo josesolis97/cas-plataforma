@@ -36,6 +36,36 @@ export function ReportTabs() {
   )
 }
 
+/** Sub-vistas de un reporte ya generado (Por día | Viajes, Resumen | Detalle…) */
+export function SubTabs<T extends string>({
+  tabs,
+  value,
+  onChange,
+}: {
+  tabs: readonly { id: T; label: string }[]
+  value: T
+  onChange: (id: T) => void
+}) {
+  return (
+    <nav aria-label="Secciones del reporte" className="glass flex w-fit gap-1 rounded-xl p-1">
+      {tabs.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          aria-pressed={value === t.id}
+          onClick={() => onChange(t.id)}
+          className={cn(
+            'rounded-lg px-3 py-1.5 text-xs font-medium transition-all',
+            value === t.id ? 'bg-brand/15 text-brand' : 'text-muted hover:text-fg',
+          )}
+        >
+          {t.label}
+        </button>
+      ))}
+    </nav>
+  )
+}
+
 export function Field({ label, htmlFor, children }: { label: string; htmlFor: string; children: ReactNode }) {
   return (
     <div className="min-w-0 space-y-1.5">
