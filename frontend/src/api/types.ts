@@ -306,6 +306,10 @@ export interface PlatformApi {
   getUnitDriverIds(unitId: number): Promise<number[]>
   /** Deja a lo sumo un conductor en la unidad (null = ninguno) */
   setUnitDriver(unitId: number, driverId: number | null): Promise<void>
+  /** Alertas visibles para la unidad, con la cadena de grupos ancestros ya resuelta por quien llama */
+  getUnitAlerts(unitId: number, ancestorGroupIds: number[]): Promise<VehicleAlert[]>
+  /** Vincula o desvincula una alerta existente de la unidad; no escribe si el servidor ya está en ese estado */
+  setUnitAlert(unitId: number, notificationId: number, enabled: boolean): Promise<void>
   getGeofences(): Promise<Geofence[]>
   createGeofence(input: GeofenceInput): Promise<Geofence>
   updateGeofence(id: number, input: GeofenceInput): Promise<Geofence>

@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react'
 import type { Unit } from '@/api'
 import { cn } from '@/lib/utils'
 import { UnitDriverSelect } from '@/features/drivers/UnitDriverSelect'
+import { UnitAlertsSection } from '@/features/notifications/UnitAlertsSection'
 import { UnitGroupSelect } from '@/features/groups/UnitGroupSelect'
 
 /** Collapsible block: its content mounts (and fetches) only once the user expands it */
@@ -30,6 +31,7 @@ export function UnitFleetSection({ unit }: { unit: Unit }) {
     <section className="space-y-2">
       <Collapsible title="Grupo">{() => <UnitGroupSelect unit={unit} />}</Collapsible>
       <Collapsible title="Conductor">{() => <UnitDriverSelect unit={unit} />}</Collapsible>
+      <Collapsible title="Alertas">{() => <UnitAlertsSection unit={unit} />}</Collapsible>
     </section>
   )
 }
