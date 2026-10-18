@@ -26,3 +26,23 @@ export function filterUnits<T extends { name: string }>(units: T[], query: strin
   const q = fold(query)
   return q ? units.filter((u) => fold(u.name).includes(q)) : units
 }
+
+export interface DriverAssignmentPlan {
+  link: { unitId: number; replaces?: number }[]
+  unlink: number[]
+}
+
+/**
+ * Diff de una asignación de vehículos a un conductor. `unitDrivers` es el conductor actual de cada vehículo ya leído
+ * (null: sin conductor); los vehículos que no figuran todavía no se tocan. Un vehículo tiene un solo conductor:
+ * tildar uno que tiene otro lo reemplaza.
+ */
+export function planDriverAssignment(unitDrivers: Map<number, number | null>, driverId: number, selectedIds: Iterable<number>): DriverAssignmentPlan {
+  const selected = new Set(selectedIds)
+  const plan: DriverAssignmentPlan = { link: [], unlink: [] }
+  for (const [unitId, current] of unitDrivers) {
+    if (selected.has(unitId) && current !== driverId) plan.link.push(current === null ? { unitId } : { unitId, replaces: current })
+    else if (!selected.has(unitId) && current === driverId) plan.unlink.push(unitId)
+  }
+  return plan
+}

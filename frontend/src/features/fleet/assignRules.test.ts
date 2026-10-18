@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { filterUnits, planGroupAssignment } from './assignRules'
+import { filterUnits, planDriverAssignment, planGroupAssignment } from './assignRules'
 
 const u = (id: number, groupId: number | null, name = `U${id}`) => ({ id, groupId, name })
 
@@ -44,5 +44,29 @@ describe('filterUnits', () => {
 
   it('returns everything for a blank query', () => {
     expect(filterUnits(list, '  ')).toEqual(list)
+  })
+})
+
+describe('planDriverAssignment', () => {
+  // unidad -> conductor actual (null: sin conductor)
+  const current = new Map<number, number | null>([[1, 9], [2, 4], [3, null], [4, 9]])
+
+  it('links ticked vehicles, flagging the driver they replace', () => {
+    expect(planDriverAssignment(current, 9, [1, 2, 3, 4])).toEqual({
+      link: [{ unitId: 2, replaces: 4 }, { unitId: 3 }],
+      unlink: [],
+    })
+  })
+
+  it('unlinks unticked vehicles that had this driver', () => {
+    expect(planDriverAssignment(current, 9, [1])).toEqual({ link: [], unlink: [4] })
+  })
+
+  it('is empty when nothing changed', () => {
+    expect(planDriverAssignment(current, 9, [1, 4])).toEqual({ link: [], unlink: [] })
+  })
+
+  it('ignores vehicles whose driver is not known yet', () => {
+    expect(planDriverAssignment(current, 9, [1, 4, 77])).toEqual({ link: [], unlink: [] })
   })
 })
