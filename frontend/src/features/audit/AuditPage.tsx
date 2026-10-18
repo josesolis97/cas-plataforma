@@ -4,7 +4,9 @@ import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { api, type AuditAction } from '@/api'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
-import { Input, Select } from '@/components/ui/input'
+import { Combobox } from '@/components/Combobox'
+import { Input } from '@/components/ui/input'
+import { userOptions } from './userOptions'
 import { Empty, Field, Td, Th } from '@/features/reports/ui'
 import { dayjs, formatDateTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -87,6 +89,7 @@ export function AuditPage() {
     () => collectUsers(visitsQuery.data ?? [], actionsQuery.data ?? []),
     [visitsQuery.data, actionsQuery.data],
   )
+  const userChoices = useMemo(() => userOptions(users), [users])
   const selected = userId === 'all' ? null : Number(userId)
   const visits = useMemo(
     () => (visitsQuery.data ?? []).filter((v) => selected === null || v.userId === selected),
@@ -138,14 +141,7 @@ export function AuditPage() {
               <Input id="a-to" type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} />
             </Field>
             <Field label="Usuario" htmlFor="a-user">
-              <Select id="a-user" value={userId} onChange={(e) => setUserId(e.target.value)}>
-                <option value="all">Todos los usuarios</option>
-                {users.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.label}
-                  </option>
-                ))}
-              </Select>
+              <Combobox id="a-user" value={userId} onChange={setUserId} groups={userChoices} placeholder="Elegí un usuario…" />
             </Field>
             <Button type="submit" disabled={!!rangeError || fetching}>
               {fetching ? <Spinner className="text-current" /> : <Search />}
