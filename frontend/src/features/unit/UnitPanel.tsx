@@ -42,6 +42,7 @@ import { sensorViews } from './sensorConfig'
 import { sensorIcon } from './sensorIcons'
 import { SensorEditor } from './SensorEditor'
 import { SensorGrid } from './SensorGrid'
+import { UnitEventsSection } from './UnitEventsSection'
 import { UnitFleetSection } from './UnitFleetSection'
 import { useAddress } from './useAddress'
 
@@ -114,6 +115,8 @@ export function UnitPanel({ unit, position, state, follow, onToggleFollow, onClo
         )}
 
         <UnitFleetSection unit={unit} />
+
+        <UnitEventsSection unitId={unit.id} />
 
         {position && <Attributes attributes={position.attributes} />}
       </div>
