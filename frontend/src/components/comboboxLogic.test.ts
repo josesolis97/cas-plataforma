@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { filterOptions, moveActive, placement, type OptionGroup } from './comboboxLogic'
+import { effectiveValue, filterOptions, moveActive, panelRect, placement, type OptionGroup } from './comboboxLogic'
 
 const groups: OptionGroup[] = [
   { label: 'Norte', options: [{ value: '1', label: 'Camión 1', keywords: 'Norte' }, { value: '2', label: 'Grúa' }] },
@@ -59,4 +59,45 @@ describe('placement', () => {
     expect(placement(200, 120, 320)).toEqual({ side: 'bottom', maxHeight: 200 })
     expect(placement(100, 250, 320)).toEqual({ side: 'top', maxHeight: 250 })
   })
+})
+
+describe('panelRect', () => {
+  const vp = { width: 1000, height: 800 }
+  const trigger = (o: Partial<{ top: number; bottom: number; left: number; width: number }> = {}) => ({
+    top: 100, bottom: 140, left: 50, width: 200, ...o,
+  })
+
+  it('opens below the trigger when there is room', () => {
+    expect(panelRect(trigger(), vp, 320)).toEqual({ side: 'bottom', top: 144, left: 50, width: 256, maxHeight: 320 })
+  })
+
+  it('flips up when there is more room above', () => {
+    const r = panelRect(trigger({ top: 600, bottom: 640 }), { width: 1000, height: 700 }, 320)
+    expect(r.side).toBe('top')
+    expect(r.maxHeight).toBe(320)
+    expect(r.bottom).toBe(700 - 600 + 4)
+  })
+
+  it('never goes under 120px of height on a tiny viewport', () => {
+    expect(panelRect(trigger({ top: 40, bottom: 80 }), { width: 400, height: 100 }, 320).maxHeight).toBe(120)
+  })
+
+  it('clamps left so the panel stays on screen near the right edge', () => {
+    const r = panelRect(trigger({ left: 300, width: 40 }), { width: 360, height: 800 }, 320)
+    expect(r.width).toBe(256)
+    expect(r.left).toBe(360 - 256 - 12)
+  })
+
+  it('shrinks the panel on viewports narrower than its minimum', () => {
+    const r = panelRect(trigger({ left: 10, width: 100 }), { width: 200, height: 800 }, 320)
+    expect(r.left).toBeGreaterThanOrEqual(0)
+    expect(r.left + r.width).toBeLessThanOrEqual(200)
+  })
+})
+
+describe('effectiveValue', () => {
+  const opts: OptionGroup[] = [{ options: [{ value: '1', label: 'A' }] }]
+  it('keeps a known value', () => expect(effectiveValue('1', opts)).toBe('1'))
+  it('treats an unknown value as empty', () => expect(effectiveValue('9', opts)).toBe(''))
+  it('keeps empty as empty', () => expect(effectiveValue('', opts)).toBe(''))
 })

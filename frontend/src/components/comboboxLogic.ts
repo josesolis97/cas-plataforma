@@ -38,3 +38,45 @@ export function placement(spaceBelow: number, spaceAbove: number, desired: numbe
   const side = spaceBelow >= desired || spaceBelow >= spaceAbove ? ('bottom' as const) : ('top' as const)
   return { side, maxHeight: Math.min(desired, side === 'bottom' ? spaceBelow : spaceAbove) }
 }
+
+const GAP = 4
+const EDGE = 12
+const MIN_WIDTH = 256
+const MIN_HEIGHT = 120
+
+interface Rect {
+  top: number
+  bottom: number
+  left: number
+  width: number
+}
+
+export interface PanelRect {
+  side: 'bottom' | 'top'
+  top?: number
+  bottom?: number
+  left: number
+  width: number
+  maxHeight: number
+}
+
+/**
+ * Posición `fixed` del panel respecto de la ventana: abajo del botón o, si arriba hay más lugar, flip hacia arriba.
+ * El ancho nunca es menor a 256px (salvo que la ventana sea más angosta) y el panel no se sale por los costados.
+ */
+export function panelRect(trigger: Rect, viewport: { width: number; height: number }, desired: number): PanelRect {
+  const width = Math.min(Math.max(trigger.width, MIN_WIDTH), Math.max(0, viewport.width - EDGE * 2))
+  const left = Math.max(EDGE, Math.min(trigger.left, viewport.width - width - EDGE))
+  const below = viewport.height - trigger.bottom - GAP - EDGE
+  const above = trigger.top - GAP - EDGE
+  const side = below >= desired || below >= above ? ('bottom' as const) : ('top' as const)
+  const maxHeight = Math.max(MIN_HEIGHT, Math.min(desired, side === 'bottom' ? below : above))
+  return side === 'bottom'
+    ? { side, top: trigger.bottom + GAP, left, width, maxHeight }
+    : { side, bottom: viewport.height - trigger.top + GAP, left, width, maxHeight }
+}
+
+/** Un valor que no está entre las opciones cuenta como vacío (el input requerido bloquea el envío) */
+export function effectiveValue(value: string, groups: OptionGroup[]): string {
+  return groups.some((g) => g.options.some((o) => o.value === value)) ? value : ''
+}
