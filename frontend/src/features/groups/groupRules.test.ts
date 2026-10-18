@@ -6,12 +6,10 @@ import {
   descendantIds,
   deleteReducer,
   groupBlocked,
-  groupOptions,
   groupTree,
   parentOptions,
   parseGroupChoice,
   runDeleteStep,
-  sortGroups,
   validateGroupName,
   type DeleteState,
 } from './groupRules'
@@ -92,18 +90,6 @@ describe('runDeleteStep', () => {
   })
 })
 
-describe('sortGroups', () => {
-  it('sorts by full name in es without mutating the input', () => {
-    const gs = [
-      { id: 1, name: 'b' },
-      { id: 2, name: 'a' },
-      { id: 3, name: 'z' },
-    ] as Group[]
-    const names = new Map([[3, 'A / z']])
-    expect(sortGroups(gs, names).map((g) => g.id)).toEqual([2, 3, 1])
-    expect(gs.map((g) => g.id)).toEqual([1, 2, 3])
-  })
-})
 
 describe('delete guard', () => {
   it('disables Delete while checking and when the check errored', () => {
@@ -176,23 +162,6 @@ describe('validateGroupName', () => {
   })
 })
 
-describe('groupOptions', () => {
-  it('starts with "Sin grupo" and sorts the rest by full name', () => {
-    const groups = [
-      { id: 2, name: 'B', parentId: null },
-      { id: 1, name: 'A', parentId: null },
-    ]
-    const names = new Map([[1, 'A'], [2, 'B']])
-    expect(groupOptions(groups, names)).toEqual([
-      { value: '', label: 'Sin grupo' },
-      { value: '1', label: 'A' },
-      { value: '2', label: 'B' },
-    ])
-  })
-  it('falls back to the plain name when no full name is known', () => {
-    expect(groupOptions([{ id: 3, name: 'Z', parentId: null }], new Map())[1].label).toBe('Z')
-  })
-})
 
 describe('afterGroupChangeInvalidations', () => {
   it('returns the exact keys of the unit', () => {

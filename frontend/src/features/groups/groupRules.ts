@@ -141,16 +141,6 @@ export function groupTree(groups: Group[]): GroupRow[] {
   return rows
 }
 
-/** Groups ordered by full name; returns a new array */
-export const sortGroups = (groups: Group[], fullNames: Map<number, string>) =>
-  [...groups].sort((a, b) => (fullNames.get(a.id) ?? a.name).localeCompare(fullNames.get(b.id) ?? b.name, 'es'))
-
-/** Options of the vehicle group select: "Sin grupo" first, then groups by full name */
-export function groupOptions(groups: Group[], fullNames: Map<number, string>) {
-  const rest = sortGroups(groups, fullNames).map((g) => ({ value: String(g.id), label: fullNames.get(g.id) ?? g.name }))
-  return [{ value: '', label: 'Sin grupo' }, ...rest]
-}
-
 /** Value of the group select to a group id; the empty option means "Sin grupo" */
 export const parseGroupChoice = (value: string): number | null => (value ? Number(value) : null)
 
