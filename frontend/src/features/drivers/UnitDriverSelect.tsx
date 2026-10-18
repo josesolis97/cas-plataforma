@@ -1,5 +1,6 @@
 import type { Unit } from '@/api'
 import { Spinner } from '@/components/Spinner'
+import { Select } from '@/components/ui/input'
 import { useSession } from '@/features/auth/hooks'
 import { Link } from 'react-router'
 import { driverOptions, driverSelection, HIDDEN_DRIVER_LABEL, parseDriverChoice } from './driverRules'
@@ -39,12 +40,11 @@ export function UnitDriverSelect({ unit }: { unit: Unit }) {
 
   return (
     <div className="space-y-1.5">
-      <select
+      <Select
         aria-label="Conductor de la unidad"
         value={current.kind === 'visible' ? String(current.id) : current.kind === 'hidden' ? 'hidden' : ''}
         disabled={save.isPending}
         onChange={(e) => save.mutate(parseDriverChoice(e.target.value))}
-        className="h-9 w-full rounded-lg border border-line bg-elevated px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 disabled:opacity-40"
       >
         {current.kind === 'hidden' && (
           <option value="hidden" disabled>
@@ -56,7 +56,7 @@ export function UnitDriverSelect({ unit }: { unit: Unit }) {
             {o.label}
           </option>
         ))}
-      </select>
+      </Select>
       {visible.length === 0 && (
         <p className="text-xs text-muted">
           Creá conductores en <Link to="/fleet?tab=conductores" className="font-medium text-brand hover:underline">Flota → Conductores</Link>.
