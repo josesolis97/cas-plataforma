@@ -34,7 +34,11 @@ export interface UnitTimeline {
 
 const isGeofenceEvent = (e: UnitEvent) => !!e.geofenceId && (e.type === 'geofenceEnter' || e.type === 'geofenceExit')
 
-/** Eventos sin repetidos, del más viejo al más nuevo y con las salidas antes que las entradas a igual hora */
+/**
+ * Eventos sin repetidos, del más viejo al más nuevo. A igual hora, en la misma geocerca la entrada va antes
+ * que la salida (así una estadía de duración cero empareja bien); el orden entre geocercas distintas no
+ * afecta el emparejamiento.
+ */
 function normalize(events: UnitEvent[]): UnitEvent[] {
   const seen = new Set<string>()
   const unique = events.filter((e) => {
@@ -44,8 +48,10 @@ function normalize(events: UnitEvent[]): UnitEvent[] {
     seen.add(key)
     return true
   })
-  const rank = (e: UnitEvent) => (e.type === 'geofenceExit' ? 0 : 1)
-  return unique.sort((a, b) => Date.parse(a.time) - Date.parse(b.time) || rank(a) - rank(b))
+  const rank = (e: UnitEvent) => (e.type === 'geofenceEnter' ? 0 : 1)
+  return unique.sort(
+    (a, b) => Date.parse(a.time) - Date.parse(b.time) || a.geofenceId! - b.geofenceId! || rank(a) - rank(b),
+  )
 }
 
 /**
@@ -61,14 +67,31 @@ export function toTimeline(
 ): UnitTimeline[] {
   const byUnit = new Map<number, Visit[]>()
   for (const v of toVisits(normalize(events), from, to)) {
-    if (v.durationMs < minStayMs) continue
+    // Una estadía recortada por el período (sin entrada o sin salida) solo tiene un mínimo: no se descarta
+    if (v.enter && v.exit && v.durationMs < minStayMs) continue
     byUnit.set(v.unitId, [...(byUnit.get(v.unitId) ?? []), v])
   }
 
-  return [...byUnit].sort(([a], [b]) => a - b).map(([unitId, visits]) => unitTimeline(unitId, visits, from))
+  const limit = Math.min(to.getTime(), Date.now())
+  return [...byUnit].sort(([a], [b]) => a - b).map(([unitId, visits]) => unitTimeline(unitId, visits, from, limit))
 }
 
-function unitTimeline(unitId: number, visits: Visit[], from: Date): UnitTimeline {
+/** Largo de la unión de intervalos [inicio, fin], recortada a [min, max] */
+function unionMs(spans: { start: number; end: number }[], min: number, max: number): number {
+  let total = 0
+  let reach = min
+  for (const span of [...spans].sort((a, b) => a.start - b.start)) {
+    const start = Math.max(span.start, reach)
+    const end = Math.min(span.end, max)
+    if (end > start) {
+      total += end - start
+      reach = end
+    }
+  }
+  return total
+}
+
+function unitTimeline(unitId: number, visits: Visit[], from: Date, limit: number): UnitTimeline {
   const stays = visits
     .map((visit) => {
       const start = visit.enter ? Date.parse(visit.enter) : from.getTime()
@@ -77,6 +100,7 @@ function unitTimeline(unitId: number, visits: Visit[], from: Date): UnitTimeline
     .sort((a, b) => a.start - b.start)
 
   const rows: TimelineRow[] = []
+  const rowVisit = new Map<TimelineRow, Visit>()
   const totals: TimelineTotals = { entries: 0, insideMs: 0, travelMs: 0 }
   // Hasta cuándo hubo alguna geocerca cubriendo a la unidad
   let covered: number | null = null
@@ -88,7 +112,7 @@ function unitTimeline(unitId: number, visits: Visit[], from: Date): UnitTimeline
       const travelMs = covered === null || start < covered ? null : start - covered
       totals.entries++
       totals.travelMs += travelMs ?? 0
-      rows.push({
+      const row: TimelineRow = {
         ...base,
         time: v.enter,
         kind: 'enter',
@@ -96,10 +120,12 @@ function unitTimeline(unitId: number, visits: Visit[], from: Date): UnitTimeline
         travelMs,
         beforePeriod: false,
         stillInside: !v.exit,
-      })
+      }
+      rows.push(row)
+      rowVisit.set(row, v)
     }
     if (v.exit) {
-      rows.push({
+      const row: TimelineRow = {
         ...base,
         time: v.exit,
         kind: 'exit',
@@ -107,13 +133,22 @@ function unitTimeline(unitId: number, visits: Visit[], from: Date): UnitTimeline
         travelMs: null,
         beforePeriod: !v.enter,
         stillInside: false,
-      })
+      }
+      rows.push(row)
+      rowVisit.set(row, v)
     }
-    totals.insideMs += v.durationMs
     covered = Math.max(covered ?? end, end)
   }
 
-  const rank = (r: TimelineRow) => (r.kind === 'exit' ? 0 : 1)
-  rows.sort((a, b) => Date.parse(a.time) - Date.parse(b.time) || rank(a) - rank(b))
+  // Tiempo adentro de la unidad: unión de las estadías, no la suma por geocerca (que cuenta doble lo solapado)
+  totals.insideMs = unionMs(stays, from.getTime(), limit)
+
+  // A igual hora: primero las salidas de estadías que venían de antes, después las entradas y al final
+  // las salidas de estadías de duración cero, para que cada una quede después de su entrada
+  const zero = new Set(
+    stays.filter(({ visit: v, start, end }) => v.enter && v.exit && start === end).map((s) => s.visit),
+  )
+  const rank = (r: TimelineRow) => (r.kind === 'enter' ? 1 : zero.has(rowVisit.get(r)!) ? 2 : 0)
+  rows.sort((a, b) => Date.parse(a.time) - Date.parse(b.time) || rank(a) - rank(b) || a.geofenceId - b.geofenceId)
   return { unitId, rows, totals }
 }

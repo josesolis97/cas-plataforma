@@ -205,10 +205,12 @@ function Results({ visits, names, fileName }: { visits: Visit[]; names: Names; f
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SubTabs tabs={VIEWS} value={view} onChange={setView} />
-        <ExportButtons
-          onCsv={() => downloadGeofenceCsv(visits, names, fileName('csv'))}
-          onXlsx={() => downloadGeofenceXlsx(visits, totals, names, fileName('xlsx'))}
-        />
+        {view === 'detail' && (
+          <ExportButtons
+            onCsv={() => downloadGeofenceCsv(visits, names, fileName('csv'))}
+            onXlsx={() => downloadGeofenceXlsx(visits, totals, names, fileName('xlsx'))}
+          />
+        )}
       </div>
 
       {view === 'summary' && (
@@ -251,7 +253,6 @@ function Results({ visits, names, fileName }: { visits: Visit[]; names: Names; f
 
       {view === 'detail' && (
         <section className="glass overflow-hidden rounded-2xl">
-          <h3 className="eyebrow border-b border-line px-4 py-2.5">Detalle</h3>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
