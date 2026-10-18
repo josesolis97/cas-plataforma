@@ -1,8 +1,9 @@
-import { ClipboardList, History, Link2, Radio, ShieldCheck, Users, WifiOff } from 'lucide-react'
+import { ClipboardList, History, Link2, MoreHorizontal, Radio, ShieldCheck, Users, WifiOff } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { NavLink, Outlet } from 'react-router'
+import { NavLink, Outlet, useLocation } from 'react-router'
 import { isUnreachable } from '@/api'
 import { LogoMark } from '@/components/Logo'
+import { Popover } from '@/components/Popover'
 import { ServerDown } from '@/components/ServerDown'
 import { FullScreenSpinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
@@ -17,6 +18,7 @@ import { cn } from '@/lib/utils'
 import { useLive } from '@/stores/live'
 import { EventToasts } from './EventToasts'
 import { InstallButton } from './InstallButton'
+import { isGroupActive, navLayout } from './navLayout'
 import { UserMenu } from './UserMenu'
 
 const SOCKET_META = {
@@ -25,10 +27,31 @@ const SOCKET_META = {
   closed: { label: 'Sin conexión', color: '#ef4444' },
 } as const
 
+const NAV_ITEMS = [
+  { to: '/', icon: <Radio />, label: 'En vivo' },
+  { to: '/history', icon: <History />, label: 'Historial' },
+  { to: '/reports', icon: <ClipboardList />, label: 'Reportes' },
+  { to: '/fleet', icon: <Users />, label: 'Flota' },
+  {
+    to: '/shared',
+    icon: <Link2 />,
+    label: 'Compartidos',
+    group: 'more' as const,
+  },
+  {
+    to: '/audit',
+    icon: <ShieldCheck />,
+    label: 'Auditoría',
+    group: 'more' as const,
+    adminOnly: true,
+  },
+]
+
 export function AppShell() {
   const user = useSession().data
   const initial = useLiveConnection()
   usePushRefresh()
+  const { inline, more } = navLayout(NAV_ITEMS, !!user?.admin)
   useAlertSound()
 
   // Sesión que ya estaba iniciada al abrir la app (el ingreso con contraseña lo registra useLogin)
@@ -51,12 +74,10 @@ export function AppShell() {
         </div>
 
         <nav className="flex shrink-0 items-center gap-1 rounded-xl border border-line bg-elevated p-1">
-          <NavItem to="/" icon={<Radio />} label="En vivo" />
-          <NavItem to="/history" icon={<History />} label="Historial" />
-          <NavItem to="/reports" icon={<ClipboardList />} label="Reportes" />
-          <NavItem to="/shared" icon={<Link2 />} label="Compartidos" />
-          <NavItem to="/fleet" icon={<Users />} label="Flota" />
-          {user?.admin && <NavItem to="/audit" icon={<ShieldCheck />} label="Auditoría" />}
+          {inline.map((i) => (
+            <NavItem key={i.to} to={i.to} icon={i.icon} label={i.label} />
+          ))}
+          {more.length > 0 && <MoreMenu items={more} />}
         </nav>
 
         <div className="ml-auto flex items-center gap-2 sm:gap-4">
@@ -95,6 +116,55 @@ export function AppShell() {
   )
 }
 
+const NAV_BASE =
+  'flex h-7 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-sm font-medium leading-none transition-all [&_svg]:size-4 [&_svg]:shrink-0'
+const navState = (active: boolean) =>
+  active
+    ? 'bg-brand/15 text-brand shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-brand)_35%,transparent)]'
+    : 'text-muted hover:text-fg'
+
+/** Secciones secundarias agrupadas; el disparador se marca activo si la ruta es una de ellas */
+function MoreMenu({ items }: { items: typeof NAV_ITEMS }) {
+  const [open, setOpen] = useState(false)
+  const active = isGroupActive(
+    useLocation().pathname,
+    items.map((i) => i.to),
+  )
+  return (
+    <Popover
+      open={open}
+      onOpenChange={setOpen}
+      className="sm:right-auto sm:left-0 sm:w-48"
+      trigger={(props) => (
+        <button
+          {...props}
+          type="button"
+          title="Más secciones"
+          aria-label="Más secciones"
+          className={cn(NAV_BASE, navState(active))}
+        >
+          <MoreHorizontal />
+          <span className="max-sm:hidden">Más</span>
+        </button>
+      )}
+    >
+      <div className="flex flex-col gap-1 p-1.5">
+        {items.map((i) => (
+          <NavLink
+            key={i.to}
+            to={i.to}
+            onClick={() => setOpen(false)}
+            className={({ isActive }) => cn(NAV_BASE, 'justify-start', navState(isActive))}
+          >
+            {i.icon}
+            {i.label}
+          </NavLink>
+        ))}
+      </div>
+    </Popover>
+  )
+}
+
 function NavItem({ to, icon, label }: { to: string; icon: React.ReactNode; label: string }) {
   return (
     <NavLink
@@ -103,14 +173,7 @@ function NavItem({ to, icon, label }: { to: string; icon: React.ReactNode; label
       // En pantallas chicas solo queda el ícono: el nombre accesible sale de acá
       aria-label={label}
       title={label}
-      className={({ isActive }) =>
-        cn(
-          'flex h-7 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-sm font-medium leading-none transition-all [&_svg]:size-4 [&_svg]:shrink-0',
-          isActive
-            ? 'bg-brand/15 text-brand shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-brand)_35%,transparent)]'
-            : 'text-muted hover:text-fg',
-        )
-      }
+      className={({ isActive }) => cn(NAV_BASE, navState(isActive))}
     >
       {icon}
       <span className="max-sm:hidden">{label}</span>
