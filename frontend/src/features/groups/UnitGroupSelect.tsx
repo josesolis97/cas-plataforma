@@ -2,13 +2,13 @@ import type { Unit } from '@/api'
 import { Spinner } from '@/components/Spinner'
 import { useSession } from '@/features/auth/hooks'
 import { useGroupNames, useGroups } from '@/features/live/useCatalog'
-import { groupOptions, shouldFetch } from './groupRules'
+import { groupOptions } from './groupRules'
 import { useSetUnitGroup } from './hooks'
 
-/** Group of a vehicle: a native select for writers, plain text for readonly users. Fetches only while `open` */
-export function UnitGroupSelect({ unit, open }: { unit: Unit; open: boolean }) {
+/** Group of a vehicle: a native select for writers, plain text for readonly users. Mounts only while its section is open */
+export function UnitGroupSelect({ unit }: { unit: Unit }) {
   const writer = !(useSession().data?.readonly ?? true)
-  const groups = useGroups(shouldFetch(open))
+  const groups = useGroups()
   const names = useGroupNames(groups.data)
   const save = useSetUnitGroup(unit.id)
 
@@ -40,7 +40,7 @@ export function UnitGroupSelect({ unit, open }: { unit: Unit; open: boolean }) {
           </option>
         ))}
       </select>
-      {save.isError && <p className="text-xs text-red-400">{save.error.message}</p>}
+      {save.isError && <p role="alert" className="text-xs text-red-400">{save.error.message}</p>}
     </div>
   )
 }

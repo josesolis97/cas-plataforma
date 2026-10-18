@@ -27,7 +27,7 @@ function Collapsible({ title, children }: { title: string; children: (open: bool
 export function UnitFleetSection({ unit }: { unit: Unit }) {
   return (
     <section className="space-y-2">
-      <Collapsible title="Grupo">{(open) => <UnitGroupSelect unit={unit} open={open} />}</Collapsible>
+      <Collapsible title="Grupo">{() => <UnitGroupSelect unit={unit} />}</Collapsible>
     </section>
   )
 }
