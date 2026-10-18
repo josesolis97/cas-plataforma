@@ -5,6 +5,7 @@ import { AuditPage } from '@/features/audit/AuditPage'
 import { RequireAdmin } from '@/features/audit/RequireAdmin'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { RequireAuth } from '@/features/auth/RequireAuth'
+import { FleetPage } from '@/features/fleet/FleetPage'
 import { HistoryPage } from '@/features/history/HistoryPage'
 import { LivePage } from '@/features/live/LivePage'
 import { GeofenceReportPage } from '@/features/reports/GeofenceReportPage'
@@ -45,6 +46,7 @@ export default function App() {
             <Route path="reports" element={<GeofenceReportPage />} />
             <Route path="reports/inputs" element={<InputsReportPage />} />
             <Route path="reports/km" element={<KmReportPage />} />
+            <Route path="fleet" element={<FleetPage />} />
             <Route path="shared" element={<SharedLinksPage />} />
             <Route
               path="audit"

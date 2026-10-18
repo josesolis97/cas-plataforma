@@ -1,4 +1,4 @@
-import { ClipboardList, History, Link2, LogOut, Radio, ShieldCheck, WifiOff } from 'lucide-react'
+import { ClipboardList, History, Link2, LogOut, Radio, ShieldCheck, Users, WifiOff } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet } from 'react-router'
 import { isUnreachable } from '@/api'
@@ -55,6 +55,7 @@ export function AppShell() {
           <NavItem to="/history" icon={<History />} label="Historial" />
           <NavItem to="/reports" icon={<ClipboardList />} label="Reportes" />
           <NavItem to="/shared" icon={<Link2 />} label="Compartidos" />
+          <NavItem to="/fleet" icon={<Users />} label="Flota" />
           {user?.admin && <NavItem to="/audit" icon={<ShieldCheck />} label="Auditoría" />}
         </nav>
 
@@ -107,6 +108,9 @@ function NavItem({ to, icon, label }: { to: string; icon: React.ReactNode; label
     <NavLink
       to={to}
       end={to === '/'}
+      // En pantallas chicas solo queda el ícono: el nombre accesible sale de acá
+      aria-label={label}
+      title={label}
       className={({ isActive }) =>
         cn(
           'flex h-7 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-sm font-medium leading-none transition-all [&_svg]:size-4 [&_svg]:shrink-0',
