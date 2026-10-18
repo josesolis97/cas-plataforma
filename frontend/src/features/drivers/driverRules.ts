@@ -20,9 +20,6 @@ export function driverSelection(linkedIds: number[], visibleIds: number[]): Driv
   return visible.length ? { kind: 'visible', id: Math.min(...visible) } : { kind: 'hidden' }
 }
 
-/** Value of the driver select to a driver id; the empty option means "Sin conductor" */
-export const parseDriverChoice = (value: string): number | null => (value ? Number(value) : null)
-
 /** Error text for a driver name, or null when it is valid; `selfId` excludes the driver being renamed */
 export function validateDriverName(name: string, drivers: Driver[], selfId?: number): string | null {
   const clean = name.trim()
@@ -34,15 +31,6 @@ export function validateDriverName(name: string, drivers: Driver[], selfId?: num
 
 /** Drivers ordered by name; returns a new array */
 export const sortDrivers = (drivers: Driver[]) => [...drivers].sort((a, b) => a.name.localeCompare(b.name, 'es'))
-
-/** Options of the vehicle driver select: "Sin conductor" first, then drivers by name */
-export const driverOptions = (drivers: Driver[]) => [
-  { value: '', label: 'Sin conductor' },
-  ...sortDrivers(drivers).map((x) => ({ value: String(x.id), label: x.name })),
-]
-
-/** Query keys that go stale when the driver of a vehicle changes */
-export const afterDriverChangeInvalidations = (unitId: number) => [['drivers'], ['unit-drivers', unitId]] as const
 
 /** A deleted driver disappears from the list and from every vehicle it was linked to */
 export const afterDriverDeleteInvalidations = () => [['drivers'], ['unit-drivers']] as const

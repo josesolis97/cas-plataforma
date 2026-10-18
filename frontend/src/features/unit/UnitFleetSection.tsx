@@ -36,7 +36,7 @@ function FleetLine({ unit }: { unit: Unit }) {
         <Value text={line.driver} failed={drivers.isError || linked.isError} />
       </span>
       {writer && (
-        <Link to="/fleet?tab=grupos" className="text-xs text-muted hover:text-brand hover:underline">
+        <Link to="/fleet" className="text-xs text-muted hover:text-brand hover:underline">
           Editar en Flota
         </Link>
       )}
