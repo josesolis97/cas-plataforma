@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { useDeleteTrip, useUpdateTripNote } from './hooks'
 import { formatShort, noteLength, NOTE_MAX, tripKm } from './partial'
 import type { Trip } from './service'
-import { useModal } from './useModal'
+import { useModal } from '@/lib/useModal'
 
 interface Props {
   trips: Trip[]

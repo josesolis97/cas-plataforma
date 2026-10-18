@@ -8,7 +8,7 @@ import { Input, Label } from '@/components/ui/input'
 import { useResetMeter } from './hooks'
 import { formatKmOrDash, noteLength, NOTE_MAX, type MeterDisplay } from './partial'
 import { OdometerError, type Meter } from './service'
-import { useModal } from './useModal'
+import { useModal } from '@/lib/useModal'
 
 interface Props {
   unitName: string
