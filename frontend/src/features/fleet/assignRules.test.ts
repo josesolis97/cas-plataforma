@@ -26,6 +26,14 @@ describe('planGroupAssignment', () => {
   })
 })
 
+describe('planGroupAssignment against the opening snapshot', () => {
+  it('never clears a unit that joined the group after the dialog opened', () => {
+    const snapshot = [u(1, 5), u(4, 5)]
+    expect(planGroupAssignment(snapshot, 5, [1, 4]).clear).toEqual([])
+    expect(planGroupAssignment(snapshot, 5, [1]).clear).toEqual([4])
+  })
+})
+
 describe('filterUnits', () => {
   const list = [u(1, null, 'Camión Álvarez'), u(2, null, 'Pickup 02')]
 
