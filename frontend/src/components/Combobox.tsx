@@ -166,7 +166,7 @@ export function Combobox({ id, name, value, onChange, groups, placeholder, requi
         }}
         className={cn(fieldClass, 'flex items-center justify-between gap-2 pr-3 text-left', className)}
       >
-        <span id={valueId} className={cn('truncate', !selected && 'text-faint')}>
+        <span id={valueId} className={cn('truncate', (!selected || selected.value === '') && 'text-faint')}>
           {selected?.label ?? placeholder}
         </span>
         <ChevronDown className="size-4 shrink-0 text-muted" aria-hidden />
@@ -186,6 +186,7 @@ export function Combobox({ id, name, value, onChange, groups, placeholder, requi
         createPortal(
           <div
             ref={panel}
+            data-floating-panel
             style={{
               position: 'fixed',
               top: place.top,
@@ -223,7 +224,7 @@ export function Combobox({ id, name, value, onChange, groups, placeholder, requi
                   const i = o.disabled ? -1 : indexOf.get(o.value)!
                   if (o.disabled)
                     return (
-                      <div key={o.value} role="option" aria-disabled aria-selected={o.value === current} className="truncate px-3 py-1.5 text-sm text-faint">
+                      <div key={o.value} role="option" aria-disabled onMouseDown={(e) => e.preventDefault()} aria-selected={o.value === current} className="truncate px-3 py-1.5 text-sm text-faint">
                         {o.label}
                       </div>
                     )

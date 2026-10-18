@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronDown, SlidersHorizontal, Search, X } from 'lucide-react'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { shouldCloseMenu } from '@/lib/popover'
 import { UnitAvatar } from '@/components/StateBadge'
 import { Combobox } from '@/components/Combobox'
 import { Input, Label } from '@/components/ui/input'
@@ -299,15 +300,14 @@ function FilterMenu({
 
   useEffect(() => {
     if (!open) return
-    const close = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false)
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (shouldCloseMenu(e, ref.current, !!document.querySelector('[role="dialog"]'))) setOpen(false)
     }
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
     document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', esc)
+    document.addEventListener('keydown', close)
     return () => {
       document.removeEventListener('mousedown', close)
-      document.removeEventListener('keydown', esc)
+      document.removeEventListener('keydown', close)
     }
   }, [open])
 
