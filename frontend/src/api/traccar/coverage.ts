@@ -16,7 +16,7 @@ export const isLegacyChannel = (n: TraccarNotification) => n.attributes?.channel
  * Only always:true notifications count; per-vehicle (always:false) ones never switch the global toggle on.
  */
 export function coversRule(n: TraccarNotification, rule: AlertRule) {
-  if (!n.always || isLegacyChannel(n) || n.type !== rule.type || !channelsOf(n).includes('web')) return false
+  if (!n.always || n.type !== rule.type || !channelsOf(n).includes('web')) return false
   if (!rule.alarms) return true
   const alarms = listOf(n.attributes?.alarms)
   return alarms.length === 0 || rule.alarms.every((a) => alarms.includes(a))

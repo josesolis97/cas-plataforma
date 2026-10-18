@@ -54,8 +54,10 @@ describe('mayOverlap', () => {
 
 describe('legacy whatsapp notifications', () => {
   const legacy = n({ attributes: { channel: 'whatsapp' } })
-  it('do not count as coverage even when always:true', () => {
-    expect(coversRule(legacy, speed)).toBe(false)
+  // Igual que antes de este cambio: una regla vieja always:true con aviso en la app sigue cubriendo la alerta,
+  // así el interruptor global no se apaga y no se crea una segunda regla que avise dos veces
+  it('keep counting as coverage when always:true with the web channel', () => {
+    expect(coversRule(legacy, speed)).toBe(true)
   })
   it('do not count as a possible overlap', () => {
     expect(mayOverlap(speed, [{ ...legacy, always: false }])).toBe(false)
