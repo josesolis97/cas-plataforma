@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils'
 import { useLive } from '@/stores/live'
 import { EventToasts } from './EventToasts'
 import { InstallButton } from './InstallButton'
-import { isGroupActive, navLayout } from './navLayout'
+import { isGroupActive, isNavActive, navLayout } from './navLayout'
 import { UserMenu } from './UserMenu'
 
 const SOCKET_META = {
@@ -166,14 +166,16 @@ function MoreMenu({ items }: { items: typeof NAV_ITEMS }) {
 }
 
 function NavItem({ to, icon, label }: { to: string; icon: React.ReactNode; label: string }) {
+  // La regla de activo es propia (isNavActive): NavLink no sabe que /units/:id también es "En vivo"
+  const active = isNavActive(to, useLocation().pathname)
   return (
     <NavLink
       to={to}
-      end={to === '/'}
       // En pantallas chicas solo queda el ícono: el nombre accesible sale de acá
       aria-label={label}
       title={label}
-      className={({ isActive }) => cn(NAV_BASE, navState(isActive))}
+      aria-current={active ? 'page' : undefined}
+      className={cn(NAV_BASE, navState(active))}
     >
       {icon}
       <span className="max-sm:hidden">{label}</span>

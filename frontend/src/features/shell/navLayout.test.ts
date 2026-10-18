@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isGroupActive, navLayout } from './navLayout'
+import { isGroupActive, isNavActive, navLayout } from './navLayout'
 
 describe('isGroupActive', () => {
   it('matches exact paths and nested routes', () => {
@@ -32,5 +32,21 @@ describe('navLayout', () => {
     const l = navLayout(items, false)
     expect(l.inline.map((i) => i.to)).toEqual(['/', '/shared'])
     expect(l.more).toEqual([])
+  })
+})
+
+describe('isNavActive', () => {
+  it('keeps En vivo active on a unit, which is the same live page', () => {
+    expect(isNavActive('/', '/')).toBe(true)
+    expect(isNavActive('/', '/units/5')).toBe(true)
+    expect(isNavActive('/', '/history')).toBe(false)
+    expect(isNavActive('/', '/unitsx')).toBe(false)
+  })
+  it('matches other items on the exact path or nested routes only', () => {
+    expect(isNavActive('/reports', '/reports/km')).toBe(true)
+    expect(isNavActive('/shared', '/share/abc')).toBe(false)
+  })
+  it('makes a group active through a unit page too', () => {
+    expect(isGroupActive('/units/5', ['/'])).toBe(true)
   })
 })

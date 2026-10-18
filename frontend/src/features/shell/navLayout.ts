@@ -6,9 +6,17 @@ interface NavEntry {
   adminOnly?: boolean
 }
 
-/** Misma regla que NavLink: "/" es exacto; el resto también activa en rutas anidadas */
+/**
+ * ¿El ítem `to` está activo en `pathname`? "/" (En vivo) cubre también /units/:id, que es la misma página en vivo
+ * con una unidad abierta; el resto activa en la ruta exacta o en sus rutas anidadas.
+ */
+export function isNavActive(to: string, pathname: string) {
+  if (to === '/') return pathname === '/' || pathname.startsWith('/units/')
+  return pathname === to || pathname.startsWith(`${to}/`)
+}
+
 export function isGroupActive(pathname: string, paths: string[]) {
-  return paths.some((p) => (p === '/' ? pathname === '/' : pathname === p || pathname.startsWith(`${p}/`)))
+  return paths.some((p) => isNavActive(p, pathname))
 }
 
 /** Con un solo ítem agrupado visible no hay "Más": ese ítem queda inline */
