@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { shouldCloseMenu } from './popover'
+import { shouldCloseMenu, shouldYieldTo } from './popover'
 
 const node = (inside: boolean, inDialog = false) => ({ closest: (sel: string) => (inDialog && sel === '[role="dialog"]' ? {} : null), inside })
 const menu = { contains: (t: { inside: boolean }) => t.inside }
@@ -18,5 +18,14 @@ describe('shouldCloseMenu', () => {
     expect(shouldCloseMenu({ type: 'keydown', key: 'Escape' }, menu, false)).toBe(true)
     expect(shouldCloseMenu({ type: 'keydown', key: 'Escape' }, menu, true)).toBe(false)
     expect(shouldCloseMenu({ type: 'keydown', key: 'a' }, menu, false)).toBe(false)
+  })
+})
+
+describe('shouldYieldTo', () => {
+  it('yields when another popover opened', () => {
+    expect(shouldYieldTo('a', 'b')).toBe(true)
+  })
+  it('stays open on its own open event', () => {
+    expect(shouldYieldTo('a', 'a')).toBe(false)
   })
 })

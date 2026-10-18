@@ -1,5 +1,5 @@
-import { useEffect, useRef, type ReactNode } from 'react'
-import { shouldCloseMenu } from '@/lib/popover'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { shouldCloseMenu, useExclusiveOpen } from '@/lib/popover'
 import { cn } from '@/lib/utils'
 
 interface PopoverProps {
@@ -17,6 +17,7 @@ interface PopoverProps {
 /** Disparador + panel flotante; se cierra con clic afuera o Esc (salvo que haya un diálogo abierto) */
 export function Popover({ open, onOpenChange, trigger, children, haspopup, className }: PopoverProps) {
   const ref = useRef<HTMLDivElement>(null)
+  useExclusiveOpen(useId(), open, () => onOpenChange(false))
 
   useEffect(() => {
     if (!open) return

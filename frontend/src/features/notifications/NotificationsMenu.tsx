@@ -1,11 +1,11 @@
 import { Bell, BellOff, BellRing, Smartphone } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { OverlapConfirm } from '@/components/OverlapConfirm'
 import { Spinner } from '@/components/Spinner'
 import { Switch } from '@/components/ui/switch'
 import { useSession } from '@/features/auth/hooks'
 import { OVERLAP_HINT } from '@/lib/alertGate'
-import { shouldCloseMenu } from '@/lib/popover'
+import { shouldCloseMenu, useExclusiveOpen } from '@/lib/popover'
 import { cn } from '@/lib/utils'
 import {
   ALERT_GROUPS,
@@ -22,6 +22,7 @@ export function NotificationsMenu() {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const push = usePush()
+  useExclusiveOpen(useId(), open, () => setOpen(false))
 
   useEffect(() => {
     if (!open) return
