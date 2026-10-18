@@ -70,7 +70,7 @@ describe('groups', () => {
   it('passes all=true only when asked', async () => {
     const calls = stub({ 'GET /api/devices': { body: [] }, 'GET /api/groups': { body: [] } })
     await traccarApi.getGroupUsage(2, { all: true })
-    expect(calls.map((c) => c.path)).toContain('/api/devices?all=true')
+    expect(calls.map((c) => c.path).sort()).toEqual(['/api/devices?all=true', '/api/groups'])
   })
 
   it('sets the unit group from a fresh GET, changing only groupId', async () => {
@@ -129,12 +129,23 @@ describe('drivers', () => {
       'POST /api/permissions': {},
     })
     await traccarApi.setUnitDriver(7, 9)
-    expect(calls.map((c) => [c.method, c.body])).toEqual([
-      ['GET', undefined],
-      ['DELETE', { deviceId: 7, driverId: 1 }],
-      ['DELETE', { deviceId: 7, driverId: 2 }],
-      ['POST', { deviceId: 7, driverId: 9 }],
+    expect(calls.map((c) => [c.method, c.path, c.body])).toEqual([
+      ['GET', '/api/drivers?deviceId=7', undefined],
+      ['DELETE', '/api/permissions', { deviceId: 7, driverId: 1 }],
+      ['DELETE', '/api/permissions', { deviceId: 7, driverId: 2 }],
+      ['POST', '/api/permissions', { deviceId: 7, driverId: 9 }],
     ])
+  })
+
+  it('stops and sends no link when an unlink fails', async () => {
+    const calls = stub({
+      'GET /api/drivers': { body: [{ ...driver, id: 1 }] },
+      'DELETE /api/permissions': { status: 500, body: 'Traccar boom' },
+      'POST /api/permissions': {},
+    })
+    const err = await fail(traccarApi.setUnitDriver(7, 9))
+    expect(err.message).toBe('No pudimos completar la acción. Intentá de nuevo más tarde.')
+    expect(calls.map((c) => c.method)).toEqual(['GET', 'DELETE'])
   })
 
   it('sends nothing when already linked to the target', async () => {

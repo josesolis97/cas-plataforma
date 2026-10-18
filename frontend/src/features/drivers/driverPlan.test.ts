@@ -29,4 +29,12 @@ describe('planDriverChange', () => {
   it('only unlinks the ids it was given', () => {
     expect(planDriverChange([5], 6).unlink).toEqual([5])
   })
+
+  it('unlinks a duplicated link only once', () => {
+    expect(planDriverChange([1, 1], 2)).toEqual({ unlink: [1], link: 2 })
+  })
+
+  it('is a no-op when the target is duplicated', () => {
+    expect(planDriverChange([2, 2], 2)).toEqual({ unlink: [], link: null })
+  })
 })
