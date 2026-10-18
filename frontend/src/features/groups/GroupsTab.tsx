@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { useSession } from '@/features/auth/hooks'
 import { useGroupNames, useGroups } from '@/features/live/useCatalog'
 import { DeleteDialog, NameDialog } from './GroupDialog'
+import { sortGroups } from './groupRules'
 
 type Dialog = { kind: 'new' } | { kind: 'rename' | 'delete'; group: Group }
 
@@ -15,9 +16,7 @@ export function GroupsTab() {
   const names = useGroupNames(groups.data)
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const close = () => setDialog(null)
-  const list = [...(groups.data ?? [])].sort((a, b) =>
-    (names.get(a.id) ?? a.name).localeCompare(names.get(b.id) ?? b.name, 'es'),
-  )
+  const list = sortGroups(groups.data ?? [], names)
 
   return (
     <section className="space-y-3">
@@ -45,10 +44,10 @@ export function GroupsTab() {
               <span className="min-w-0 flex-1 truncate text-sm">{names.get(g.id) ?? g.name}</span>
               {writer && (
                 <>
-                  <Button variant="ghost" size="icon-sm" title="Renombrar" aria-label={`Renombrar ${g.name}`} onClick={() => setDialog({ kind: 'rename', group: g })}>
+                  <Button variant="ghost" size="icon-sm" className="max-sm:size-11" title="Renombrar" aria-label={`Renombrar ${names.get(g.id) ?? g.name}`} onClick={() => setDialog({ kind: 'rename', group: g })}>
                     <Pencil />
                   </Button>
-                  <Button variant="ghost" size="icon-sm" title="Eliminar" aria-label={`Eliminar ${g.name}`} onClick={() => setDialog({ kind: 'delete', group: g })}>
+                  <Button variant="ghost" size="icon-sm" className="max-sm:size-11" title="Eliminar" aria-label={`Eliminar ${names.get(g.id) ?? g.name}`} onClick={() => setDialog({ kind: 'delete', group: g })}>
                     <Trash2 />
                   </Button>
                 </>
@@ -59,7 +58,7 @@ export function GroupsTab() {
       )}
       {dialog?.kind === 'new' && <NameDialog groups={groups.data ?? []} onClose={close} />}
       {dialog?.kind === 'rename' && <NameDialog group={dialog.group} groups={groups.data ?? []} onClose={close} />}
-      {dialog?.kind === 'delete' && <DeleteDialog group={dialog.group} onClose={close} />}
+      {dialog?.kind === 'delete' && <DeleteDialog group={dialog.group} fullName={names.get(dialog.group.id) ?? dialog.group.name} onClose={close} />}
     </section>
   )
 }

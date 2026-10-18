@@ -6,10 +6,8 @@ import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { Input, Label } from '@/components/ui/input'
 import { useModal } from '@/lib/useModal'
-import { BLOCKED_COPY, canDelete, deleteCopy, deleteReducer, validateGroupName } from './groupRules'
+import { BLOCKED_COPY, canDelete, deleteCopy, deleteReducer, errorText, isUnchangedName, runDeleteStep, validateGroupName } from './groupRules'
 import { useGroupMutations } from './hooks'
-
-const errorText = (e: unknown) => (e instanceof Error ? e.message : 'No pudimos completar la acción. Intentá de nuevo más tarde.')
 
 function Shell({ title, busy, onClose, children }: { title: string; busy: boolean; onClose: () => void; children: React.ReactNode }) {
   const close = () => {
@@ -26,12 +24,12 @@ function Shell({ title, busy, onClose, children }: { title: string; busy: boolea
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="glass w-full max-w-md space-y-4 rounded-2xl p-5"
+        className="glass max-h-[90dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl p-5"
         onClick={(e) => e.stopPropagation()}
       >
         <header className="flex items-start justify-between gap-3">
           <h2 className="text-base font-semibold">{title}</h2>
-          <Button variant="ghost" size="icon-sm" onClick={close} disabled={busy} title="Cerrar" aria-label="Cerrar">
+          <Button variant="ghost" size="icon-sm" className="max-sm:size-11" onClick={close} disabled={busy} title="Cerrar" aria-label="Cerrar">
             <X />
           </Button>
         </header>
@@ -48,8 +46,9 @@ export function NameDialog({ group, groups, onClose }: { group?: Group; groups: 
   const [name, setName] = useState(group?.name ?? '')
   const m = group ? rename : create
   const invalid = validateGroupName(name, groups, group?.id)
+  const unchanged = isUnchangedName(name, group?.name)
   const submit = () => {
-    if (invalid || m.isPending) return
+    if (invalid || unchanged || m.isPending) return
     const done = { onSuccess: onClose }
     if (group) rename.mutate({ id: group.id, name: name.trim() }, done)
     else create.mutate(name.trim(), done)
@@ -66,14 +65,14 @@ export function NameDialog({ group, groups, onClose }: { group?: Group; groups: 
         <div className="space-y-1.5">
           <Label htmlFor="group-name">Nombre</Label>
           <Input id="group-name" value={name} onChange={(e) => setName(e.target.value)} />
-          {name && invalid && <p className="text-xs text-red-400">{invalid}</p>}
+          {name && invalid && <p role="alert" className="text-xs text-red-400">{invalid}</p>}
         </div>
-        {m.isError && <p className="text-xs text-red-400">{errorText(m.error)}</p>}
-        <div className="flex justify-end gap-2">
+        {m.isError && <p role="alert" className="text-xs text-red-400">{errorText(m.error)}</p>}
+        <div className="flex flex-wrap justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose} disabled={m.isPending}>
             Cancelar
           </Button>
-          <Button type="submit" disabled={!!invalid || m.isPending}>
+          <Button type="submit" disabled={!!invalid || unchanged || m.isPending}>
             {m.isPending && <Spinner />}
             Guardar
           </Button>
@@ -84,7 +83,7 @@ export function NameDialog({ group, groups, onClose }: { group?: Group; groups: 
 }
 
 /** Confirm dialog driven by the delete-guard state machine (check on open, re-check before DELETE) */
-export function DeleteDialog({ group, onClose }: { group: Group; onClose: () => void }) {
+export function DeleteDialog({ group, fullName, onClose }: { group: Group; fullName: string; onClose: () => void }) {
   const removeGroup = useGroupMutations().remove.mutateAsync
   const [state, dispatch] = useReducer(deleteReducer, { phase: 'checking' })
   const { phase } = state
@@ -92,18 +91,9 @@ export function DeleteDialog({ group, onClose }: { group: Group; onClose: () => 
   useEffect(() => {
     if (phase !== 'checking' && phase !== 'rechecking' && phase !== 'deleting') return
     let live = true
-    const run =
-      phase === 'deleting'
-        ? removeGroup(group.id).then(
-            () => live && dispatch({ type: 'deleted' }),
-            (e) => live && dispatch({ type: 'deleteFailed', message: errorText(e) }),
-          )
-        : // `all` is safe for any user: they only get what they may see
-          api.getGroupUsage(group.id, { all: true }).then(
-            (usage) => live && dispatch({ type: 'checked', usage }),
-            (e) => live && dispatch({ type: 'checkFailed', message: errorText(e) }),
-          )
-    void run
+    void runDeleteStep(phase, group.id, { getGroupUsage: (id, opts) => api.getGroupUsage(id, opts), deleteGroup: removeGroup }).then((event) => {
+      if (live) dispatch(event)
+    })
     return () => {
       live = false
     }
@@ -116,16 +106,16 @@ export function DeleteDialog({ group, onClose }: { group: Group; onClose: () => 
   const busy = phase === 'checking' || phase === 'rechecking' || phase === 'deleting'
   return (
     <Shell title="Eliminar grupo" busy={phase === 'deleting'} onClose={onClose}>
-      <p className="text-sm text-muted">{deleteCopy(group.name)}</p>
+      <p className="text-sm text-muted">{deleteCopy(fullName)}</p>
       {busy && (
-        <p className="flex items-center gap-2 text-xs text-muted">
+        <p aria-live="polite" className="flex items-center gap-2 text-xs text-muted">
           <Spinner className="size-3.5" />
           {phase === 'deleting' ? 'Eliminando…' : 'Verificando el grupo…'}
         </p>
       )}
-      {phase === 'blocked' && <p className="text-xs text-amber-400">{BLOCKED_COPY}</p>}
-      {(state.phase === 'error' || state.phase === 'failed') && <p className="text-xs text-red-400">{state.message}</p>}
-      <div className="flex justify-end gap-2">
+      {phase === 'blocked' && <p role="alert" className="text-xs text-amber-400">{BLOCKED_COPY}</p>}
+      {(state.phase === 'error' || state.phase === 'failed') && <p role="alert" className="text-xs text-red-400">{state.message}</p>}
+      <div className="flex flex-wrap justify-end gap-2">
         {phase === 'error' && (
           <Button type="button" variant="outline" onClick={() => dispatch({ type: 'retry' })}>
             Reintentar

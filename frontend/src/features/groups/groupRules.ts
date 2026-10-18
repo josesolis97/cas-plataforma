@@ -15,9 +15,6 @@ export const deleteCopy = (name: string) =>
 /** A group with devices or child groups cannot be deleted */
 export const groupBlocked = (u: GroupUsage) => u.devices > 0 || u.childGroups > 0
 
-/** Collapsible panel sections fetch only while expanded */
-export const shouldFetch = (open: boolean) => open
-
 export type DeleteState =
   | { phase: 'checking' | 'ready' | 'rechecking' | 'blocked' | 'deleting' | 'done' }
   | { phase: 'error' | 'failed'; message: string }
@@ -53,7 +50,36 @@ export function deleteReducer(s: DeleteState, e: DeleteEvent): DeleteState {
   }
 }
 
+export const errorText = (e: unknown) => (e instanceof Error ? e.message : 'No pudimos completar la acción. Intentá de nuevo más tarde.')
+
+/** The two calls the delete flow needs; the dialog passes the real API and the mutation */
+export interface DeleteApi {
+  getGroupUsage: (id: number, opts: { all: true }) => Promise<GroupUsage>
+  deleteGroup: (id: number) => Promise<unknown>
+}
+
+/** Runs the API call of a delete phase and returns the event for the reducer; never throws */
+export async function runDeleteStep(phase: 'checking' | 'rechecking' | 'deleting', groupId: number, api: DeleteApi): Promise<DeleteEvent> {
+  if (phase === 'deleting') {
+    try {
+      await api.deleteGroup(groupId)
+      return { type: 'deleted' }
+    } catch (e) {
+      return { type: 'deleteFailed', message: errorText(e) }
+    }
+  }
+  try {
+    // `all` is safe for any user: they only get what they may see
+    return { type: 'checked', usage: await api.getGroupUsage(groupId, { all: true }) }
+  } catch (e) {
+    return { type: 'checkFailed', message: errorText(e) }
+  }
+}
+
 export const canDelete = (s: DeleteState) => s.phase === 'ready' || s.phase === 'failed'
+
+/** Renaming to the same trimmed name changes nothing, so it must not send a PUT */
+export const isUnchangedName = (name: string, current?: string) => current !== undefined && name.trim() === current.trim()
 
 /** Error text for a group name, or null when it is valid; `selfId` excludes the group being renamed */
 export function validateGroupName(name: string, groups: Group[], selfId?: number): string | null {
@@ -64,11 +90,13 @@ export function validateGroupName(name: string, groups: Group[], selfId?: number
   return taken ? 'Ya existe un grupo con ese nombre.' : null
 }
 
+/** Groups ordered by full name; returns a new array */
+export const sortGroups = (groups: Group[], fullNames: Map<number, string>) =>
+  [...groups].sort((a, b) => (fullNames.get(a.id) ?? a.name).localeCompare(fullNames.get(b.id) ?? b.name, 'es'))
+
 /** Options of the vehicle group select: "Sin grupo" first, then groups by full name */
 export function groupOptions(groups: Group[], fullNames: Map<number, string>) {
-  const rest = groups
-    .map((g) => ({ value: String(g.id), label: fullNames.get(g.id) ?? g.name }))
-    .sort((a, b) => a.label.localeCompare(b.label, 'es'))
+  const rest = sortGroups(groups, fullNames).map((g) => ({ value: String(g.id), label: fullNames.get(g.id) ?? g.name }))
   return [{ value: '', label: 'Sin grupo' }, ...rest]
 }
 

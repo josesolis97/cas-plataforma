@@ -1,11 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { Group } from '@/api'
 import {
   afterGroupChangeInvalidations,
   canDelete,
   deleteReducer,
   groupBlocked,
   groupOptions,
-  shouldFetch,
+  isUnchangedName,
+  runDeleteStep,
+  sortGroups,
   validateGroupName,
   type DeleteState,
 } from './groupRules'
@@ -23,10 +26,87 @@ describe('groupBlocked', () => {
   })
 })
 
-describe('shouldFetch', () => {
-  it('only fetches while the section is open', () => {
-    expect(shouldFetch(false)).toBe(false)
-    expect(shouldFetch(true)).toBe(true)
+const mkApi = (usage: Array<{ devices: number; childGroups: number } | Error>, del: Error | null = null) => {
+  const queue = [...usage]
+  return {
+    getGroupUsage: vi.fn(async () => {
+      const next = queue.shift()!
+      if (next instanceof Error) throw next
+      return next
+    }),
+    deleteGroup: vi.fn(async () => {
+      if (del) throw del
+    }),
+  }
+}
+
+describe('runDeleteStep', () => {
+  it('on open it checks usage with all: true', async () => {
+    const api = mkApi([empty])
+    const e = await runDeleteStep('checking', 7, api)
+    expect(api.getGroupUsage).toHaveBeenCalledWith(7, { all: true })
+    expect(e).toEqual({ type: 'checked', usage: empty })
+    expect(api.deleteGroup).not.toHaveBeenCalled()
+  })
+
+  it('on confirm it re-checks and deletes only if the re-check is empty', async () => {
+    const api = mkApi([empty, empty])
+    let s = deleteReducer(start, await runDeleteStep('checking', 7, api))
+    s = deleteReducer(s, { type: 'confirm' })
+    s = deleteReducer(s, await runDeleteStep('rechecking', 7, api))
+    expect(s.phase).toBe('deleting')
+    expect(api.deleteGroup).not.toHaveBeenCalled()
+    s = deleteReducer(s, await runDeleteStep('deleting', 7, api))
+    expect(api.deleteGroup).toHaveBeenCalledWith(7)
+    expect(s.phase).toBe('done')
+  })
+
+  it('never calls deleteGroup when the re-check is blocked', async () => {
+    const api = mkApi([empty, { devices: 1, childGroups: 0 }])
+    let s = deleteReducer(start, await runDeleteStep('checking', 7, api))
+    s = deleteReducer(s, { type: 'confirm' })
+    s = deleteReducer(s, await runDeleteStep('rechecking', 7, api))
+    expect(s.phase).toBe('blocked')
+    expect(api.deleteGroup).not.toHaveBeenCalled()
+  })
+
+  it('a failed check yields checkFailed and Reintentar re-runs the check', async () => {
+    const api = mkApi([new Error('boom'), empty])
+    const failed = await runDeleteStep('checking', 7, api)
+    expect(failed).toEqual({ type: 'checkFailed', message: 'boom' })
+    let s = deleteReducer(start, failed)
+    expect(s.phase).toBe('error')
+    s = deleteReducer(s, { type: 'retry' })
+    expect(s.phase).toBe('checking')
+    s = deleteReducer(s, await runDeleteStep(s.phase as 'checking', 7, api))
+    expect(s.phase).toBe('ready')
+    expect(api.getGroupUsage).toHaveBeenCalledTimes(2)
+  })
+
+  it('a failed delete yields deleteFailed', async () => {
+    const api = mkApi([], new Error('nope'))
+    expect(await runDeleteStep('deleting', 7, api)).toEqual({ type: 'deleteFailed', message: 'nope' })
+  })
+})
+
+describe('sortGroups', () => {
+  it('sorts by full name in es without mutating the input', () => {
+    const gs = [
+      { id: 1, name: 'b' },
+      { id: 2, name: 'a' },
+      { id: 3, name: 'z' },
+    ] as Group[]
+    const names = new Map([[3, 'A / z']])
+    expect(sortGroups(gs, names).map((g) => g.id)).toEqual([2, 3, 1])
+    expect(gs.map((g) => g.id)).toEqual([1, 2, 3])
+  })
+})
+
+describe('isUnchangedName', () => {
+  it('treats the same trimmed name as a no-op rename', () => {
+    expect(isUnchangedName('  Norte ', 'Norte')).toBe(true)
+    expect(isUnchangedName('Norte 2', 'Norte')).toBe(false)
+    expect(isUnchangedName('x', undefined)).toBe(false)
   })
 })
 
