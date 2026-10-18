@@ -254,8 +254,13 @@ describe('groupTree', () => {
   it('renders orphans (parent not visible) at the root', () => {
     expect(groupTree([g(2, 'X', 99)]).map((r) => [r.group.id, r.depth])).toEqual([[2, 0]])
   })
-  it('does not loop on cycles and drops nothing it can reach', () => {
-    expect(groupTree([g(1, 'A', 2), g(2, 'B', 1), g(3, 'C')]).map((r) => r.group.id)).toEqual([3])
+  it('does not loop on cycles and never hides a group, so a broken chain can still be fixed', () => {
+    expect(groupTree([g(1, 'A', 2), g(2, 'B', 1), g(3, 'C')]).map((r) => [r.group.id, r.depth])).toEqual([
+      [3, 0],
+      [1, 0],
+      [2, 1],
+    ])
+    expect(groupTree([g(4, 'Self', 4)]).map((r) => [r.group.id, r.depth])).toEqual([[4, 0]])
   })
 })
 

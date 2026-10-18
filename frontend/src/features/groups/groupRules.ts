@@ -142,13 +142,18 @@ export function groupTree(groups: Group[]): GroupRow[] {
   const children = childrenByParent(groups)
   const byName = (a: Group, b: Group) => a.name.localeCompare(b.name, 'es')
   const rows: GroupRow[] = []
+  const seen = new Set<number>()
   const walk = (list: Group[], depth: number) => {
     for (const group of [...list].sort(byName)) {
+      if (seen.has(group.id)) continue
+      seen.add(group.id)
       rows.push({ group, depth })
       walk(children.get(group.id) ?? [], depth + 1)
     }
   }
   walk(groups.filter((g) => !g.parentId || !ids.has(g.parentId)), 0)
+  // Datos con ciclos (A dentro de B dentro de A): ningún grupo queda oculto, así se puede corregir desde acá
+  walk(groups.filter((g) => !seen.has(g.id)), 0)
   return rows
 }
 
