@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/api'
-import { afterDriverChangeInvalidations, afterDriverDeleteInvalidations } from './driverRules'
+import { afterDriverDeleteInvalidations } from './driverRules'
 
 /** Fast network copy instead of waiting on the offline queue */
 const ALWAYS = { networkMode: 'always' } as const
@@ -27,16 +27,4 @@ export function useDriverMutations() {
     },
   })
   return { create, rename, remove }
-}
-
-export function useSetUnitDriver(unitId: number) {
-  const qc = useQueryClient()
-  return useMutation({
-    ...ALWAYS,
-    mutationFn: (driverId: number | null) => api.setUnitDriver(unitId, driverId),
-    // A partial failure can leave the links half changed, so refetch on success and on error
-    onSettled: () => {
-      for (const queryKey of afterDriverChangeInvalidations(unitId)) qc.invalidateQueries({ queryKey: [...queryKey] })
-    },
-  })
 }
