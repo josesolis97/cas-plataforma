@@ -5,16 +5,19 @@ export function Switch({
   disabled,
   onChange,
   title,
+  'aria-label': ariaLabel,
 }: {
   checked: boolean
   disabled?: boolean
   onChange: () => void
   title?: string
+  'aria-label'?: string
 }) {
   return (
     <button
       role="switch"
       aria-checked={checked}
+      aria-label={ariaLabel}
       disabled={disabled}
       onClick={onChange}
       title={title ?? (checked ? 'Desactivar' : 'Activar')}

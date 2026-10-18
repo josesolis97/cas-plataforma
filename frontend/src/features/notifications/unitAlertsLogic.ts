@@ -1,4 +1,5 @@
 import type { VehicleAlert } from '../../api/types'
+import { alertLabel } from './alertLabel'
 
 export const SHARED_LINK_HINT = 'El cambio aplica a todos los usuarios que ven este vehículo.'
 export const NO_ALERTS_TO_ASSIGN = 'No hay alertas para asignar a esta unidad. Pedile al administrador que las cree.'
@@ -26,4 +27,33 @@ export function alertRow(a: VehicleAlert, writer: boolean): AlertRowView {
   if (a.kind === 'byGroup') return { chip: GROUP_CHIP }
   const on = a.kind === 'on'
   return writer ? { switch: true, on } : { state: on ? 'Activa' : 'Inactiva' }
+}
+
+export type AlertsViewRow = {
+  id: number
+  title: string
+  channels: string
+  view: AlertRowView
+  /** Solo las filas con interruptor */
+  switchTitle?: string
+}
+
+/** Todo lo que renderiza la sección: filas, aviso de vínculo compartido y estado vacío. */
+export function alertsView(rows: VehicleAlert[], writer: boolean) {
+  const switchable = !unitAlertsEmpty(rows)
+  return {
+    showHint: writer && switchable,
+    showEmpty: !switchable,
+    rows: rows.map((a): AlertsViewRow => {
+      const view = alertRow(a, writer)
+      const { title, channels } = alertLabel(a)
+      return {
+        id: a.id,
+        title,
+        channels,
+        view,
+        ...('switch' in view && { switchTitle: view.on ? 'Quitar de esta unidad' : 'Asignar a esta unidad' }),
+      }
+    }),
+  }
 }

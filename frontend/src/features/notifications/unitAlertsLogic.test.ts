@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { VehicleAlert } from '../../api/types'
-import { alertRow, GLOBAL_CHIP, GROUP_CHIP, planAlertToggle, SHARED_LINK_HINT, unitAlertsEnabled, unitAlertsKey, unitAlertsEmpty } from './unitAlertsLogic'
+import { alertRow, alertsView, GLOBAL_CHIP, GROUP_CHIP, planAlertToggle, SHARED_LINK_HINT, unitAlertsEnabled, unitAlertsKey, unitAlertsEmpty } from './unitAlertsLogic'
 
 const a = (kind: VehicleAlert['kind']): VehicleAlert => ({
   id: 1, type: 't', alarms: [], channels: [], appliesToAll: kind === 'global', byGroup: kind === 'byGroup', linked: kind === 'on', kind,
@@ -56,5 +56,44 @@ describe('alertRow', () => {
     expect(alertRow({ ...base, kind: 'off' }, true)).toEqual({ switch: true, on: false })
     expect(alertRow({ ...base, kind: 'on' }, false)).toEqual({ state: 'Activa' })
     expect(alertRow({ ...base, kind: 'off' }, false)).toEqual({ state: 'Inactiva' })
+  })
+})
+
+describe('alertsView', () => {
+  const rows = [
+    { ...a('on'), id: 1 },
+    { ...a('off'), id: 2 },
+    { ...a('global'), id: 3 },
+    { ...a('byGroup'), id: 4 },
+  ]
+
+  it('writer: switches with titles, hint shown, no empty state', () => {
+    const v = alertsView(rows, true)
+    expect(v.showHint).toBe(true)
+    expect(v.showEmpty).toBe(false)
+    expect(v.rows.map((r) => r.view)).toEqual([
+      { switch: true, on: true },
+      { switch: true, on: false },
+      { chip: GLOBAL_CHIP },
+      { chip: GROUP_CHIP },
+    ])
+    expect(v.rows[0].switchTitle).toBe('Quitar de esta unidad')
+    expect(v.rows[1].switchTitle).toBe('Asignar a esta unidad')
+    expect(v.rows[2].switchTitle).toBeUndefined()
+  })
+  it('readonly: no switches, no hint', () => {
+    const v = alertsView(rows, false)
+    expect(v.showHint).toBe(false)
+    expect(v.rows.map((r) => r.view)).toEqual([{ state: 'Activa' }, { state: 'Inactiva' }, { chip: GLOBAL_CHIP }, { chip: GROUP_CHIP }])
+    expect(v.rows.every((r) => r.switchTitle === undefined)).toBe(true)
+  })
+  it('only global/byGroup rows: empty state, no hint', () => {
+    const v = alertsView([{ ...a('global'), id: 3 }, { ...a('byGroup'), id: 4 }], true)
+    expect(v.showEmpty).toBe(true)
+    expect(v.showHint).toBe(false)
+    expect(v.rows).toHaveLength(2)
+  })
+  it('no rows at all: empty state', () => {
+    expect(alertsView([], true)).toMatchObject({ showEmpty: true, showHint: false, rows: [] })
   })
 })
