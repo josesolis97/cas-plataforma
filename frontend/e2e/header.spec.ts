@@ -139,5 +139,13 @@ for (const role of ['admin', 'user'] as const) {
       if (role === 'admin') await expect.poll(() => highlight(trigger)).toBe(false)
       else await expect(trigger).toBeHidden()
     })
+
+    test('the logo takes you back to the start page', async ({ page }) => {
+      await open(page, 360)
+      await page.getByRole('link', { name: 'Reportes' }).click()
+      await expect(page).toHaveURL(/\/reports$/)
+      await page.getByRole('link', { name: 'Ir al inicio' }).click()
+      await expect(page).toHaveURL(/\/$/)
+    })
   })
 }
