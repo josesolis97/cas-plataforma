@@ -92,14 +92,67 @@ test.describe('geofence report', () => {
     )
   })
 
-  test('keeps Resumen and Por unidad with their own exports', async ({ page }) => {
+  const stat = (page: Page, label: string) =>
+    page
+      .locator('div.eyebrow')
+      .filter({ hasText: new RegExp(`^${label.replace(/[()]/g, (c) => `\\${c}`)}$`) })
+      .locator('xpath=following-sibling::div[contains(@class,"data")]')
+  const unitBlock = (page: Page, name: string) => page.locator('details', { hasText: name })
+  const readDownload = async (page: Page, button: string) => {
+    const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: button }).click()])
+    const stream = await download.createReadStream()
+    let text = ''
+    for await (const chunk of stream) text += chunk
+    return { name: download.suggestedFilename(), text }
+  }
+
+  test('Resumen shows the real numbers, with and without "Solo visitas completas"', async ({ page }) => {
     await generate(page)
     await page.getByRole('button', { name: 'Resumen' }).click()
-    await expect(page.getByRole('heading', { name: 'Por geocerca' })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'CSV' })).toBeVisible()
+    // 5 stays, 3 units; inside time is the per-unit union: 65 + 270 + 240 min, a lower bound
+    await expect(stat(page, 'Visitas')).toHaveText('5')
+    await expect(stat(page, 'Unidades')).toHaveText('3')
+    await expect(stat(page, 'Adentro (sin solapar)')).toHaveText('≥ 9 h 35 min')
+    const csv = await readDownload(page, 'CSV')
+    expect(csv.name).toBe('geocercas-resumen_Grupo_Distribución_urbana_todas_20261008-20261015.csv')
+    expect(csv.text.replace(/^\uFEFF/, '').split('\r\n')).toEqual([
+      'Geocerca;Visitas;Unidades;Tiempo adentro',
+      'Depósito central - Parque Industrial Pilar;3;3;≥ 6 h 45 min',
+      'Zona de reparto sur;2;2;2 h 50 min',
+    ])
+
+    await page.getByRole('switch', { name: 'Solo visitas completas' }).click()
+    await expect(stat(page, 'Visitas')).toHaveText('3')
+    await expect(stat(page, 'Unidades')).toHaveText('2')
+    await expect(stat(page, 'Adentro (sin solapar)')).toHaveText('3 h 35 min')
+  })
+
+  test('Por unidad shows the real entries, inside time and travel, with and without the toggle', async ({ page }) => {
+    await generate(page)
     await page.getByRole('button', { name: 'Por unidad' }).click()
-    await expect(page.getByText(/en traslado/).first()).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Excel' })).toBeVisible()
+    const furgon = unitBlock(page, 'Furgón Renault Master - 01')
+    const hilux = unitBlock(page, 'Camioneta Toyota Hilux SRV - 02')
+    await expect(furgon.locator('summary')).toContainText('2 entradas · adentro 1 h 5 min · en traslado 27 h 15 min')
+    // The stay that began before the period is not an entry, and its time is clipped to the period
+    await expect(hilux.locator('summary')).toContainText('1 entrada · adentro 4 h 30 min · en traslado 152 h 0 min')
+
+    await page.getByRole('switch', { name: 'Solo visitas completas' }).click()
+    await expect(furgon.locator('summary')).toContainText('2 entradas · adentro 1 h 5 min · en traslado 27 h 15 min')
+    await expect(hilux.locator('summary')).toContainText('1 entrada · adentro 2 h 30 min · en traslado 0 min')
+  })
+
+  test('Resumen and Por unidad share the minimum duration', async ({ page }) => {
+    await generate(page)
+    await page.getByRole('button', { name: 'Resumen' }).click()
+    await expect(stat(page, 'Visitas')).toHaveText('5')
+    await page.getByLabel('Duración mínima').selectOption({ label: '5 min' })
+    // The 20 min and 45 min visits stay; only complete visits shorter than 5 min would go
+    await expect(stat(page, 'Visitas')).toHaveText('5')
+    await page.getByLabel('Duración mínima').selectOption({ label: '10 min' })
+    await expect(stat(page, 'Visitas')).toHaveText('5')
+    await page.getByRole('button', { name: 'Por unidad' }).click()
+    await expect(page.getByLabel('Duración mínima')).toHaveValue('600000')
+    await expect(page.locator('details')).toHaveCount(3)
   })
 })
 
