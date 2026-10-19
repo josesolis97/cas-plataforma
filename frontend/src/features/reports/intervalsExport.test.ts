@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest'
+import { dayjs, formatDateTime } from '@/lib/format'
+import type { Stay, UnitStays } from './intervals'
+import {
+  STAYS_CSV_HEADER,
+  UNIT_STAYS_CSV_HEADER,
+  geofenceTotalsCsvRows,
+  geofenceTotalsXlsxRows,
+  staysCsvRows,
+  staysXlsxRows,
+  unitStaysCsvRows,
+  unitStaysXlsxRows,
+  unitStaysXlsxTotals,
+} from './intervalsExport'
+
+const MIN = 60_000
+const names = { unit: (id: number) => `U${id}`, geofence: (id: number) => `G${id}` }
+const START = '2026-03-02T09:00:00.000Z'
+const END = '2026-03-02T10:30:00.000Z'
+
+const stay = (over: Partial<Stay>): Stay => ({
+  unitId: 1,
+  geofenceId: 10,
+  start: START,
+  end: END,
+  beforePeriod: false,
+  stillInside: false,
+  durationMs: 90 * MIN,
+  partial: false,
+  spanStart: 0,
+  spanEnd: 0,
+  ...over,
+})
+
+const list = [
+  stay({}),
+  stay({ geofenceId: 20, beforePeriod: true, partial: true, durationMs: 30 * MIN }),
+  stay({ geofenceId: 30, end: null, stillInside: true, partial: true, durationMs: 45 * MIN }),
+]
+
+describe('staysCsvRows', () => {
+  const rows = staysCsvRows(list, names)
+
+  it('has the on-screen columns', () => {
+    expect(STAYS_CSV_HEADER).toEqual(['Unidad', 'Geocerca', 'Entrada', 'Salida', 'Duración'])
+    expect(rows.every((r) => r.length === STAYS_CSV_HEADER.length)).toBe(true)
+  })
+
+  it('writes dates and duration like the screen', () => {
+    expect(rows[0]).toEqual(['U1', 'G10', formatDateTime(START), formatDateTime(END), '1 h 30 min'])
+  })
+
+  it('marks the period edges with text and "≥"', () => {
+    expect(rows[1][2]).toBe('Antes del período')
+    expect(rows[1][4]).toBe('≥ 30 min')
+    expect(rows[2][3]).toBe('Sigue adentro')
+    expect(rows[2][4]).toBe('≥ 45 min')
+  })
+})
+
+describe('staysXlsxRows', () => {
+  const rows = staysXlsxRows(list, names)
+
+  it('writes real date cells and the shared duration cell', () => {
+    expect(rows[0][2]).toMatchObject({ type: Date, format: 'dd/mm/yyyy hh:mm:ss' })
+    expect(rows[0][3]).toMatchObject({ type: Date })
+    expect(rows[0][4]).toMatchObject({ value: 90 / 1440, format: '[h]:mm:ss' })
+  })
+
+  it('keeps the local wall-clock time of the screen in the date cell', () => {
+    const cell = rows[0][2] as { value: Date }
+    expect(dayjs(cell.value.toISOString().replace('Z', '')).format('DD/MM/YYYY HH:mm:ss')).toBe(formatDateTime(START))
+  })
+
+  it('writes text on the edges and flags partial durations', () => {
+    expect(rows[1][2]).toBe('Antes del período')
+    expect(rows[2][3]).toBe('Sigue adentro')
+    expect(rows.map((r) => r[5])).toEqual(['No', 'Sí', 'Sí'])
+  })
+})
+
+describe('geofence totals', () => {
+  const totals = [{ geofenceId: 10, visits: 3, units: 2, durationMs: 100 * MIN }]
+
+  it('writes csv rows with the on-screen columns', () => {
+    expect(geofenceTotalsCsvRows(totals, names)).toEqual([['G10', '3', '2', '1 h 40 min']])
+  })
+
+  it('writes xlsx rows with a duration cell', () => {
+    const [row] = geofenceTotalsXlsxRows(totals, names)
+    expect(row.slice(0, 3)).toEqual(['G10', 3, 2])
+    expect(row[3]).toMatchObject({ value: 100 / 1440, format: '[h]:mm:ss' })
+  })
+})
+
+describe('per unit view', () => {
+  const units: UnitStays[] = [
+    {
+      unitId: 1,
+      stays: [
+        { ...stay({}), travelMs: null },
+        { ...stay({ geofenceId: 20, end: null, stillInside: true, partial: true, durationMs: 30 * MIN }), travelMs: 45 * MIN },
+      ],
+      totals: { entries: 2, insideMs: 120 * MIN, travelMs: 45 * MIN },
+    },
+    { unitId: 2, stays: [{ ...stay({ unitId: 2 }), travelMs: null }], totals: { entries: 1, insideMs: 90 * MIN, travelMs: 0 } },
+  ]
+
+  it('csv: adds the travel column and a totals row after each unit', () => {
+    const rows = unitStaysCsvRows(units, names)
+    expect(UNIT_STAYS_CSV_HEADER).toEqual(['Unidad', 'Geocerca', 'Entrada', 'Salida', 'Duración', 'Traslado'])
+    expect(rows[0][5]).toBe('')
+    expect(rows[1][5]).toBe('45 min')
+    expect(rows[2]).toEqual(['U1', 'Totales', '2 entradas', '', '2 h 0 min', '45 min'])
+    expect(rows[4]).toEqual(['U2', 'Totales', '1 entrada', '', '1 h 30 min', '0 min'])
+    expect(rows).toHaveLength(5)
+  })
+
+  it('xlsx: writes travel and partial flag as cells', () => {
+    const rows = unitStaysXlsxRows(units, names)
+    expect(rows).toHaveLength(3)
+    expect(rows[0][5]).toBe('')
+    expect(rows[1][5]).toMatchObject({ value: 45 / 1440, format: '[h]:mm:ss' })
+    expect(rows.map((r) => r[6])).toEqual(['No', 'Sí', 'No'])
+  })
+
+  it('xlsx: one totals row per unit', () => {
+    const rows = unitStaysXlsxTotals(units, names)
+    expect(rows.map((r) => [r[0], r[1]])).toEqual([
+      ['U1', 2],
+      ['U2', 1],
+    ])
+    expect(rows[0][2]).toMatchObject({ value: 120 / 1440, format: '[h]:mm:ss' })
+  })
+})

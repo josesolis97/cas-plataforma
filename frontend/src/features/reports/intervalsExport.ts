@@ -1,0 +1,95 @@
+import type { Cell } from 'write-excel-file/browser'
+import { formatDateTime, formatDuration } from '@/lib/format'
+import { xlsxDateTime, xlsxDuration } from './excel'
+import type { GeofenceTotals, Stay, UnitStays } from './intervals'
+
+export interface StayNames {
+  unit: (id: number) => string
+  geofence: (id: number) => string
+}
+
+export const BEFORE_PERIOD = 'Antes del período'
+export const STILL_INSIDE = 'Sigue adentro'
+
+/** Entrada en pantalla: la fecha, o "Antes del período" si la estadía toca el inicio */
+export const entryText = (s: Stay) => (s.beforePeriod ? BEFORE_PERIOD : formatDateTime(s.start))
+
+/** Salida en pantalla: la fecha, o "Sigue adentro" si falta o toca el fin del período */
+export const exitText = (s: Stay) => (s.stillInside || !s.end ? STILL_INSIDE : formatDateTime(s.end))
+
+/** Duración en pantalla; con "≥" cuando es un mínimo */
+export const durationText = (s: Stay) => `${s.partial ? '≥ ' : ''}${formatDuration(s.durationMs)}`
+
+const entryCell = (s: Stay): Cell => (s.beforePeriod ? BEFORE_PERIOD : xlsxDateTime(s.start))
+const exitCell = (s: Stay): Cell => (s.stillInside || !s.end ? STILL_INSIDE : xlsxDateTime(s.end))
+
+const entriesText = (n: number) => `${n} ${n === 1 ? 'entrada' : 'entradas'}`
+
+// Cronológico
+
+export const STAYS_CSV_HEADER = ['Unidad', 'Geocerca', 'Entrada', 'Salida', 'Duración']
+
+export const staysCsvRows = (stays: Stay[], names: StayNames): string[][] =>
+  stays.map((s) => [names.unit(s.unitId), names.geofence(s.geofenceId), entryText(s), exitText(s), durationText(s)])
+
+/** La duración parcial va en su propia columna para poder filtrarla */
+export const staysXlsxRows = (stays: Stay[], names: StayNames): Cell[][] =>
+  stays.map((s) => [
+    names.unit(s.unitId),
+    names.geofence(s.geofenceId),
+    entryCell(s),
+    exitCell(s),
+    xlsxDuration(s.durationMs),
+    s.partial ? 'Sí' : 'No',
+  ])
+
+// Resumen
+
+export const GEOFENCE_TOTALS_CSV_HEADER = ['Geocerca', 'Visitas', 'Unidades', 'Tiempo adentro']
+
+export const geofenceTotalsCsvRows = (totals: GeofenceTotals[], names: StayNames): string[][] =>
+  totals.map((t) => [names.geofence(t.geofenceId), String(t.visits), String(t.units), formatDuration(t.durationMs)])
+
+export const geofenceTotalsXlsxRows = (totals: GeofenceTotals[], names: StayNames): Cell[][] =>
+  totals.map((t) => [names.geofence(t.geofenceId), t.visits, t.units, xlsxDuration(t.durationMs)])
+
+// Por unidad
+
+export const UNIT_STAYS_CSV_HEADER = ['Unidad', 'Geocerca', 'Entrada', 'Salida', 'Duración', 'Traslado']
+
+/** Filas del CSV: las de cada unidad seguidas de su fila de totales */
+export const unitStaysCsvRows = (units: UnitStays[], names: StayNames): string[][] =>
+  units.flatMap((u) => [
+    ...u.stays.map((s) => [
+      names.unit(s.unitId),
+      names.geofence(s.geofenceId),
+      entryText(s),
+      exitText(s),
+      durationText(s),
+      s.travelMs === null ? '' : formatDuration(s.travelMs),
+    ]),
+    [
+      names.unit(u.unitId),
+      'Totales',
+      entriesText(u.totals.entries),
+      '',
+      formatDuration(u.totals.insideMs),
+      formatDuration(u.totals.travelMs),
+    ],
+  ])
+
+export const unitStaysXlsxRows = (units: UnitStays[], names: StayNames): Cell[][] =>
+  units.flatMap((u) =>
+    u.stays.map((s) => [
+      names.unit(s.unitId),
+      names.geofence(s.geofenceId),
+      entryCell(s),
+      exitCell(s),
+      xlsxDuration(s.durationMs),
+      s.travelMs === null ? '' : xlsxDuration(s.travelMs),
+      s.partial ? 'Sí' : 'No',
+    ]),
+  )
+
+export const unitStaysXlsxTotals = (units: UnitStays[], names: StayNames): Cell[][] =>
+  units.map((u) => [names.unit(u.unitId), u.totals.entries, xlsxDuration(u.totals.insideMs), xlsxDuration(u.totals.travelMs)])
