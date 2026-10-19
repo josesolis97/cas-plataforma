@@ -1,58 +1,57 @@
 import { useMemo, useState } from 'react'
-import type { UnitEvent } from '@/api'
 import { Select } from '@/components/ui/input'
-import { formatDateTime, formatDuration } from '@/lib/format'
+import { formatDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { downloadCsv } from './csv'
 import { downloadXlsx } from './excel'
-import { toTimeline, DEFAULT_MIN_STAY_MS, type TimelineRow, type UnitTimeline } from './timeline'
+import { DEFAULT_MIN_STAY_MS, toUnitStays, type Stay, type UnitStay, type UnitStays } from './intervals'
 import {
-  CSV_HEADER,
-  eventText,
-  insideText,
-  note,
-  timelineCsvRows,
-  timelineXlsxRows,
-  timelineXlsxTotals,
-  type TimelineNames,
-} from './timelineExport'
+  UNIT_STAYS_CSV_HEADER,
+  durationText,
+  entryText,
+  exitText,
+  unitStaysCsvRows,
+  unitStaysXlsxRows,
+  unitStaysXlsxTotals,
+  type StayNames,
+} from './intervalsExport'
 import { Empty, ExportButtons, Field, Td, Th } from './ui'
 
-/** Filas del cronológico que se dibujan; el CSV y el Excel llevan todas */
+/** Filas que se dibujan; el CSV y el Excel llevan todas */
 const MAX_ROWS = 1000
 
 const MIN_STAY_OPTIONS = [0, 1, 2, 5, 10]
 
-/** Cronológico de entradas y salidas por unidad; recalcula en local al cambiar la duración mínima */
-export function GeofenceTimeline({
-  events,
+/** Estadías agrupadas por unidad, con el traslado entre una y otra; recalcula en local al cambiar la duración mínima */
+export function GeofenceByUnit({
+  stays,
   from,
   to,
   names,
   fileName,
 }: {
-  events: UnitEvent[]
+  stays: Stay[]
   from: Date
   to: Date
-  names: TimelineNames
+  names: StayNames
   fileName: (ext: string) => string
 }) {
   const [minStayMs, setMinStayMs] = useState(DEFAULT_MIN_STAY_MS)
   const units = useMemo(
     () =>
-      toTimeline(events, from, to, { minStayMs }).sort((a, b) =>
+      toUnitStays(stays, from, to, { minStayMs }).sort((a, b) =>
         names.unit(a.unitId).localeCompare(names.unit(b.unitId), 'es', { numeric: true }),
       ),
-    [events, from, to, minStayMs, names],
+    [stays, from, to, minStayMs, names],
   )
-  const total = units.reduce((n, u) => n + u.rows.length, 0)
+  const total = units.reduce((n, u) => n + u.stays.length, 0)
   let left = MAX_ROWS
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <Field label="Duración mínima" htmlFor="tl-min-stay">
-          <Select id="tl-min-stay" value={minStayMs} onChange={(e) => setMinStayMs(Number(e.target.value))}>
+        <Field label="Duración mínima" htmlFor="bu-min-stay">
+          <Select id="bu-min-stay" value={minStayMs} onChange={(e) => setMinStayMs(Number(e.target.value))}>
             {MIN_STAY_OPTIONS.map((m) => (
               <option key={m} value={m * 60_000}>
                 {m === 0 ? 'Mostrar todas' : `${m} min`}
@@ -61,8 +60,8 @@ export function GeofenceTimeline({
           </Select>
         </Field>
         <ExportButtons
-          onCsv={() => downloadTimelineCsv(units, names, fileName('csv'))}
-          onXlsx={() => downloadTimelineXlsx(units, names, fileName('xlsx'))}
+          onCsv={() => downloadCsv(fileName('csv'), [UNIT_STAYS_CSV_HEADER, ...unitStaysCsvRows(units, names)])}
+          onXlsx={() => downloadByUnitXlsx(units, names, fileName('xlsx'))}
         />
       </div>
 
@@ -72,7 +71,7 @@ export function GeofenceTimeline({
         units.map((u) => {
           // Sin presupuesto de filas no se dibuja el bloque (encabezado y tabla vacía)
           if (left <= 0) return null
-          const rows = u.rows.slice(0, left)
+          const rows = u.stays.slice(0, left)
           left -= rows.length
           return <UnitBlock key={u.unitId} unit={u} rows={rows} names={names} />
         })
@@ -86,7 +85,7 @@ export function GeofenceTimeline({
   )
 }
 
-function UnitBlock({ unit, rows, names }: { unit: UnitTimeline; rows: TimelineRow[]; names: TimelineNames }) {
+function UnitBlock({ unit, rows, names }: { unit: UnitStays; rows: UnitStay[]; names: StayNames }) {
   const t = unit.totals
   return (
     <details open className="glass overflow-hidden rounded-2xl">
@@ -101,24 +100,23 @@ function UnitBlock({ unit, rows, names }: { unit: UnitTimeline; rows: TimelineRo
         <table className="w-full text-sm">
           <thead>
             <tr className="eyebrow text-left">
-              <Th>Fecha/hora</Th>
               <Th>Geocerca</Th>
-              <Th>Evento</Th>
-              <Th className="text-right">Tiempo adentro</Th>
+              <Th>Entrada</Th>
+              <Th>Salida</Th>
+              <Th className="text-right">Duración</Th>
               <Th className="text-right">Traslado</Th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((r, i) => (
+            {rows.map((s, i) => (
               <tr key={i} className="border-t border-line hover:bg-hover">
-                <Td className="data">{formatDateTime(r.time)}</Td>
-                <Td>{names.geofence(r.geofenceId)}</Td>
-                <Td className={cn(r.kind === 'enter' ? 'text-green-400' : 'text-muted')} title={note(r) || undefined}>
-                  {eventText(r)}
-                  {note(r) && <span className="ml-2 text-xs text-faint">{note(r)}</span>}
+                <Td>{names.geofence(s.geofenceId)}</Td>
+                <Td className={cn('data', s.beforePeriod && 'text-faint')}>{entryText(s)}</Td>
+                <Td className={cn('data', s.stillInside && 'text-green-400')}>{exitText(s)}</Td>
+                <Td className="data text-right" title={s.partial ? 'Al menos' : undefined}>
+                  {durationText(s)}
                 </Td>
-                <Td className="data text-right">{insideText(r)}</Td>
-                <Td className="data text-right">{r.travelMs === null ? '—' : formatDuration(r.travelMs)}</Td>
+                <Td className="data text-right">{s.travelMs === null ? '—' : formatDuration(s.travelMs)}</Td>
               </tr>
             ))}
           </tbody>
@@ -128,25 +126,20 @@ function UnitBlock({ unit, rows, names }: { unit: UnitTimeline; rows: TimelineRo
   )
 }
 
-function downloadTimelineCsv(units: UnitTimeline[], names: TimelineNames, file: string) {
-  downloadCsv(file, [CSV_HEADER, ...timelineCsvRows(units, names)])
-}
-
-function downloadTimelineXlsx(units: UnitTimeline[], names: TimelineNames, file: string) {
+function downloadByUnitXlsx(units: UnitStays[], names: StayNames, file: string) {
   return downloadXlsx(file, [
     {
-      name: 'Cronológico',
+      name: 'Por unidad',
       columns: [
         { header: 'Unidad', width: 24 },
-        { header: 'Fecha/hora', width: 20 },
         { header: 'Geocerca', width: 26 },
-        { header: 'Evento', width: 10 },
-        { header: 'Tiempo adentro', width: 14 },
-        { header: 'Duración parcial', width: 16 },
+        { header: 'Entrada', width: 20 },
+        { header: 'Salida', width: 20 },
+        { header: 'Duración', width: 12 },
         { header: 'Traslado', width: 12 },
-        { header: 'Nota', width: 18 },
+        { header: 'Duración parcial', width: 16 },
       ],
-      rows: timelineXlsxRows(units, names),
+      rows: unitStaysXlsxRows(units, names),
     },
     {
       name: 'Totales por unidad',
@@ -156,7 +149,7 @@ function downloadTimelineXlsx(units: UnitTimeline[], names: TimelineNames, file:
         { header: 'Tiempo adentro', width: 14 },
         { header: 'Traslado', width: 12 },
       ],
-      rows: timelineXlsxTotals(units, names),
+      rows: unitStaysXlsxTotals(units, names),
     },
   ])
 }
