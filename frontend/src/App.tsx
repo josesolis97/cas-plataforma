@@ -9,7 +9,7 @@ import { FleetPage } from '@/features/fleet/FleetPage'
 import { HistoryPage } from '@/features/history/HistoryPage'
 import { LivePage } from '@/features/live/LivePage'
 import { GeofenceReportPage } from '@/features/reports/GeofenceReportPage'
-import { InputsReportPage } from '@/features/reports/InputsReportPage'
+// import { InputsReportPage } from '@/features/reports/InputsReportPage' // hidden temporarily, see the route below
 import { KmReportPage } from '@/features/reports/KmReportPage'
 import { SharedLinksPage } from '@/features/share/SharedLinksPage'
 import { SharePage } from '@/features/share/SharePage'
@@ -44,7 +44,8 @@ export default function App() {
             <Route path="units/:unitId" element={<LivePage />} />
             <Route path="history" element={<HistoryPage />} />
             <Route path="reports" element={<GeofenceReportPage />} />
-            <Route path="reports/inputs" element={<InputsReportPage />} />
+            {/* Sensores report hidden temporarily: restore the import above and use element={<InputsReportPage />} */}
+            <Route path="reports/inputs" element={<Navigate to="/reports" replace />} />
             <Route path="reports/km" element={<KmReportPage />} />
             <Route path="fleet" element={<FleetPage />} />
             <Route path="shared" element={<SharedLinksPage />} />

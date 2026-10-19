@@ -38,7 +38,8 @@ const apiHandler: Handler = (url, method, role) => {
   if (p === '/api/geofences') return fixture('geofences')
   if (p === '/api/drivers') return fixture('drivers')
   if (p === '/api/notifications') return fixture('notifications')
-  if (p === '/api/reports/events') return fixture('events')
+  // The geofence report asks for enter/exit events by geofence type; every other caller gets the generic fixture
+  if (p === '/api/reports/events') return url.searchParams.getAll('type').some((t) => t === 'geofenceEnter' || t === 'geofenceExit') ? fixture('geofenceEvents') : fixture('events')
   if (p === '/api/reports/summary') return fixture('summary')
   if (p === '/api/audit') return fixture('auditActions')
   if (p === '/audit/visits') return fixture('visits')

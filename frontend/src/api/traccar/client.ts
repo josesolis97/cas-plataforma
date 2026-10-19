@@ -88,6 +88,44 @@ const FLEET_EVENTS_PARALLEL = 4
 const chunks = <T>(items: T[], size: number) =>
   Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size))
 
+/**
+ * Pide varias URLs de reporte (a lo sumo FLEET_EVENTS_PARALLEL a la vez), reintentando una vez lo reintentable.
+ * Un lote perdido dejaría el reporte incompleto sin avisar: se falla completo (un 401 se relanza tal cual).
+ */
+async function requestAll<T>(urls: string[], what: string): Promise<T[]> {
+  let failed = 0
+  let firstError: unknown = null
+  let stop = false
+  const results = await mapLimit(urls, FLEET_EVENTS_PARALLEL, async (url) => {
+    // Tras un fallo definitivo no tiene sentido seguir pidiendo lotes
+    if (stop) return [] as unknown as T
+    try {
+      try {
+        return await request<T>(url)
+      } catch (e) {
+        if (stop || !isRetryable(e)) throw e
+        await new Promise((r) => setTimeout(r, RETRY_DELAY_MS))
+        if (stop) throw e
+        return await request<T>(url)
+      }
+    } catch (e) {
+      failed++
+      firstError ??= e
+      stop = true
+      return [] as unknown as T
+    }
+  })
+  if (firstError instanceof ApiError && firstError.status === 401) throw firstError
+  if (failed > 0) {
+    const message =
+      urls.length === 1
+        ? `No se pudieron obtener ${what}. Intentá de nuevo.`
+        : `No se pudieron obtener ${what} de ${failed} de ${urls.length} lotes de unidades. Intentá de nuevo.`
+    throw new Error(message, { cause: firstError })
+  }
+  return results
+}
+
 function connectSocket({ onUpdate, onStatus }: LiveHandlers): () => void {
   let socket: WebSocket | null = null
   let retry = 0
@@ -395,41 +433,17 @@ export const traccarApi: PlatformApi = {
     await request('/api/notifications/test/firebase', { method: 'POST' })
   },
 
-  async getFleetEvents(unitIds, from, to, types) {
-    const batches = chunks(unitIds, FLEET_EVENTS_CHUNK)
-    let failed = 0
-    let firstError: unknown = null
-    let stop = false
-    const results = await mapLimit(batches, FLEET_EVENTS_PARALLEL, async (ids) => {
-      // Tras un fallo definitivo no tiene sentido seguir pidiendo lotes
-      if (stop) return []
+  async getFleetEvents(target, from, to, types) {
+    // Un grupo (con sus subgrupos) va en un solo pedido; las unidades, en tandas
+    const batches = Array.isArray(target) ? chunks(target, FLEET_EVENTS_CHUNK) : [target]
+    const urls = batches.map((batch) => {
       const q = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() })
-      ids.forEach((id) => q.append('deviceId', String(id)))
+      if (Array.isArray(batch)) batch.forEach((id) => q.append('deviceId', String(id)))
+      else q.append('groupId', String(batch.groupId))
       types.forEach((t) => q.append('type', t))
-      const url = `/api/reports/events?${q}`
-      try {
-        try {
-          return await request<TraccarEvent[]>(url)
-        } catch (e) {
-          if (stop || !isRetryable(e)) throw e
-          await new Promise((r) => setTimeout(r, RETRY_DELAY_MS))
-          if (stop) throw e
-          return await request<TraccarEvent[]>(url)
-        }
-      } catch (e) {
-        failed++
-        firstError ??= e
-        stop = true
-        return []
-      }
+      return `/api/reports/events?${q}`
     })
-    // Un lote perdido dejaría el reporte incompleto sin avisar: se falla completo
-    if (firstError instanceof ApiError && firstError.status === 401) throw firstError
-    if (failed > 0)
-      throw new Error(
-        `No se pudieron obtener los eventos de ${failed} de ${batches.length} lotes de unidades. Intentá de nuevo.`,
-        { cause: firstError },
-      )
+    const results = await requestAll<TraccarEvent[]>(urls, 'los eventos')
     return results
       .flat()
       .map(toEvent)

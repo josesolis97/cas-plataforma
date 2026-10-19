@@ -94,7 +94,7 @@ describe('getFleetEvents', () => {
     const state = stub(() => status(500))
     const run = traccarApi.getFleetEvents(ids(50), from, to, ['geofenceEnter'])
     const assertion = expect(run).rejects.toMatchObject({
-      message: expect.stringContaining('No se pudieron obtener los eventos de 1 de 1 lotes de unidades.'),
+      message: expect.stringContaining('No se pudieron obtener los eventos. Intentá de nuevo.'),
       cause: expect.any(ApiError),
     })
     await vi.runAllTimersAsync()
@@ -126,5 +126,35 @@ describe('getFleetEvents', () => {
     const state = stub(() => status(400))
     await expect(traccarApi.getFleetEvents(ids(50), from, to, ['geofenceEnter'])).rejects.toThrow('No se pudieron obtener')
     expect(state.calls).toBe(1)
+  })
+
+  it('asks a group in a single request with groupId and no deviceId', async () => {
+    const urls: URL[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string) => {
+        urls.push(new URL(path, 'http://x'))
+        return ok([event(1, 1, '2026-03-01T05:00:00Z')])
+      }),
+    )
+    const events = await traccarApi.getFleetEvents({ groupId: 7 }, from, to, ['geofenceEnter', 'geofenceExit'])
+    expect(urls).toHaveLength(1)
+    expect(urls[0].pathname).toBe('/api/reports/events')
+    expect(urls[0].searchParams.getAll('groupId')).toEqual(['7'])
+    expect(urls[0].searchParams.has('deviceId')).toBe(false)
+    expect(urls[0].searchParams.getAll('type')).toEqual(['geofenceEnter', 'geofenceExit'])
+    expect(events).toHaveLength(1)
+  })
+
+  it('does not call the server without units', async () => {
+    const state = stub(() => ok([]))
+    expect(await traccarApi.getFleetEvents([], from, to, ['geofenceEnter'])).toEqual([])
+    expect(state.calls).toBe(0)
+  })
+
+  it('fails a single request without talking about batches', async () => {
+    stub(() => status(400))
+    const err = await traccarApi.getFleetEvents({ groupId: 7 }, from, to, ['geofenceEnter']).catch((e) => e)
+    expect(err.message).toBe('No se pudieron obtener los eventos. Intentá de nuevo.')
   })
 })

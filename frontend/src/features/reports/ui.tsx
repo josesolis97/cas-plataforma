@@ -10,7 +10,6 @@ import { cn } from '@/lib/utils'
 
 const TABS = [
   { to: '/reports', label: 'Geocercas' },
-  { to: '/reports/inputs', label: 'Entradas y salidas' },
   { to: '/reports/km', label: 'Kilometraje' },
 ]
 
@@ -36,7 +35,7 @@ export function ReportTabs() {
   )
 }
 
-/** Sub-vistas de un reporte ya generado (Por día | Viajes, Resumen | Detalle…) */
+/** Sub-vistas de un reporte ya generado (Por día | Viajes, Cronológico | Por unidad | Resumen…) */
 export function SubTabs<T extends string>({
   tabs,
   value,
@@ -84,8 +83,12 @@ export function Stat({ label, value }: { label: string; value: string }) {
   )
 }
 
-export function Th({ children, className }: { children: ReactNode; className?: string }) {
-  return <th className={cn('whitespace-nowrap px-4 py-2 font-medium', className)}>{children}</th>
+export function Th({ children, className, title }: { children: ReactNode; className?: string; title?: string }) {
+  return (
+    <th className={cn('whitespace-nowrap px-4 py-2 font-medium', className)} title={title}>
+      {children}
+    </th>
+  )
 }
 
 export function Td({ children, className, title }: { children: ReactNode; className?: string; title?: string }) {
