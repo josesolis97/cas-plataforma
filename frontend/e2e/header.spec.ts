@@ -1,9 +1,10 @@
 import { expect, test } from './test.ts'
 import type { Page } from '@playwright/test'
 
-// These tests set their own viewport, so they only need to run once: in the laptop project.
+// These tests set their own viewport, so they only need to run once: in the project flagged
+// `runsOnce` in playwright.config.ts (not matched by name, so renaming projects is safe).
 test.beforeEach(({}, info) => {
-  test.skip(info.project.name !== 'laptop', 'sets its own viewport; runs once')
+  test.skip(!info.project.metadata.runsOnce, 'sets its own viewport; runs once')
 })
 
 const WIDTHS = [360, 640, 700, 768, 900, 1023, 1024, 1100, 1280]
@@ -24,7 +25,11 @@ async function headerBoxes(page: Page) {
       if (r.width === 0 || r.height === 0 || getComputedStyle(el).display === 'none') return null
       return { name, x: r.x, y: r.y, w: r.width, h: r.height }
     }
-    const label = (el: Element) => el.getAttribute('aria-label') ?? el.getAttribute('title') ?? el.tagName
+    const label = (el: Element) => {
+      // Popover triggers are wrapped in a div: the name lives on the inner button
+      const named = el.matches('[aria-label],[title]') ? el : el.querySelector('[aria-label],[title]')
+      return named?.getAttribute('aria-label') ?? named?.getAttribute('title') ?? el.tagName
+    }
     const visible = (els: Element[], name: (el: Element) => string) =>
       els.map((el) => rect(el, name(el))).filter((b): b is Box => b !== null)
     const header = document.querySelector('header')!
@@ -53,7 +58,26 @@ async function open(page: Page, width: number) {
   await page.goto('/')
   await expect(page.locator('header')).toBeVisible()
   await page.waitForLoadState('networkidle')
+  // The socket pill changes its content when it connects; measure only once it is settled
+  await expect(page.locator('header [title="En vivo"]').last()).toBeVisible()
 }
+
+/** Nav entries that must be visible: icons only, 3 pinned + Más on phone; Flota inline from sm; the user has no Más from sm */
+function expectedNav(width: number, role: 'admin' | 'user') {
+  const pinned = ['En vivo', 'Historial', 'Reportes']
+  if (width < 640) return [...pinned, 'Más secciones']
+  return role === 'admin' ? [...pinned, 'Flota', 'Más secciones'] : [...pinned, 'Flota', 'Compartidos']
+}
+
+/** The active style paints an inset ring (box-shadow) and a tinted background */
+async function highlight(el: import('@playwright/test').Locator) {
+  return el.evaluate((n) => {
+    const c = getComputedStyle(n)
+    return c.boxShadow !== 'none' && c.backgroundColor !== 'rgba(0, 0, 0, 0)'
+  })
+}
+
+const INSTALL = 'Instalar la plataforma como aplicación'
 
 for (const role of ['admin', 'user'] as const) {
   test.describe(`header layout as ${role}`, () => {
@@ -62,7 +86,16 @@ for (const role of ['admin', 'user'] as const) {
     for (const width of WIDTHS) {
       test(`children do not overlap and stay inside their containers at ${width}px`, async ({ page }) => {
         await open(page, width)
+        // The browser offers the PWA install: the widest the header gets
+        await page.evaluate(() => window.dispatchEvent(new Event('beforeinstallprompt', { cancelable: true })))
+        if (width >= 640) await expect(page.locator(`button[title="${INSTALL}"]`)).toBeVisible()
+        else await expect(page.locator(`button[title="${INSTALL}"]`)).toBeHidden()
         const b = await headerBoxes(page)
+        // Overlap checks pass on missing elements, so pin what must be there first
+        expect(b.nav.map((n) => n.name)).toEqual(expectedNav(width, role))
+        expect(b.right.map((r) => r.name)).toContain('Notificaciones')
+        expect(b.right.some((r) => r.name.startsWith('Cuenta de'))).toBe(true)
+        expect(b.right.map((r) => r.name).includes(INSTALL)).toBe(width >= 640)
         expect(b.scrollWidth).toBeLessThanOrEqual(width)
         for (const box of [...b.header, ...b.right]) expect(box.x + box.w, `${box.name} past the viewport`).toBeLessThanOrEqual(width)
         expectNoOverlap(b.header)
@@ -78,6 +111,7 @@ for (const role of ['admin', 'user'] as const) {
     test('keeps the header intact at 360px with the install button available', async ({ page }) => {
       await open(page, 360)
       await page.evaluate(() => window.dispatchEvent(new Event('beforeinstallprompt', { cancelable: true })))
+      await expect(page.locator(`button[title="${INSTALL}"]`)).toBeHidden()
       const b = await headerBoxes(page)
       expect(b.scrollWidth).toBeLessThanOrEqual(360)
       expectNoOverlap(b.header)
@@ -97,8 +131,13 @@ for (const role of ['admin', 'user'] as const) {
       else await expect(page.getByRole('link', { name: 'Auditoría' })).toHaveCount(0)
       await page.getByRole('link', { name: 'Flota' }).click()
       await expect(page).toHaveURL(/\/fleet/)
-      // The panel closes and the trigger reflects that the current section lives in the menu
       await expect(page.getByRole('link', { name: 'Compartidos' })).toHaveCount(0)
+      // Flota lives inside Más on phone, so the trigger shows the active highlight there...
+      await expect.poll(() => highlight(trigger)).toBe(true)
+      // ...and only there: from sm Flota is inline and the trigger must not leak the state
+      await page.setViewportSize({ width: 700, height: 800 })
+      if (role === 'admin') await expect.poll(() => highlight(trigger)).toBe(false)
+      else await expect(trigger).toBeHidden()
     })
   })
 }
