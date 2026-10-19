@@ -18,7 +18,6 @@ const PAGES: PageCase[] = [
   { name: 'unit', url: '/units/1', ready: header },
   { name: 'history', url: HISTORY, ready: header },
   { name: 'reports', url: '/reports', ready: header },
-  { name: 'reports-inputs', url: '/reports/inputs', ready: header },
   { name: 'reports-km', url: '/reports/km', ready: header },
   { name: 'fleet', url: '/fleet', ready: header },
   { name: 'fleet-drivers', url: '/fleet?tab=conductores', ready: header },

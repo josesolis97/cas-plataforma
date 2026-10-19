@@ -10,7 +10,6 @@ import { cn } from '@/lib/utils'
 
 const TABS = [
   { to: '/reports', label: 'Geocercas' },
-  { to: '/reports/inputs', label: 'Sensores' },
   { to: '/reports/km', label: 'Kilometraje' },
 ]
 
