@@ -13,9 +13,6 @@ const HISTORY = `/history?unit=1&from=${encodeURIComponent('2026-10-15T08:00')}&
 
 const header = (page: import('@playwright/test').Page) => page.locator('header')
 
-/** Viewports where the app shell header does not fit today (audit P1.1) */
-const SHELL_OVERFLOWS = new Set(['phone', 'tablet'])
-
 const PAGES: PageCase[] = [
   { name: 'live', url: '/', ready: header },
   { name: 'unit', url: '/units/1', ready: header },
@@ -40,10 +37,7 @@ for (const c of PAGES) {
       await page.waitForLoadState('networkidle')
     })
 
-    test('has no horizontal overflow', async ({ page }, info) => {
-      // Same root cause as the user menu below (audit P1.1): the app shell header is wider than the
-      // viewport at 360px (~378px) and at 768px (791px, the clock appears at md)
-      test.fail(SHELL_OVERFLOWS.has(info.project.name) && c.name !== 'login', 'responsive-audit P1.1: header overflows')
+    test('has no horizontal overflow', async ({ page }) => {
       const { scrollWidth, innerWidth } = await page.evaluate(() => ({
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
@@ -58,10 +52,7 @@ for (const c of PAGES) {
     })
 
     if (c.name !== 'login') {
-      test('keeps the user menu inside the viewport', async ({ page }, info) => {
-        // Audit P1.1 (responsive-audit): the AppShell header needs ~390px, so at 360px the user menu
-        // is pushed off-screen. Remove this marker when the header is fixed; the suite turns red until then.
-        test.fail(SHELL_OVERFLOWS.has(info.project.name), 'responsive-audit P1.1: header overflows')
+      test('keeps the user menu inside the viewport', async ({ page }) => {
         const box = await page.getByRole('button', { name: /^Cuenta de/ }).boundingBox()
         const width = page.viewportSize()!.width
         expect(box).not.toBeNull()
