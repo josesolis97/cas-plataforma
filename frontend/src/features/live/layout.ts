@@ -39,3 +39,7 @@ export const sameInsets = (a: Partial<Insets>, b: Partial<Insets>) =>
 export function shouldCloseDrawer(e: { key: string; defaultPrevented: boolean }, floatingOpen: boolean) {
   return e.key === 'Escape' && !e.defaultPrevented && !floatingOpen
 }
+
+/** El foco pasa al panel solo si lo abrió la unidad que se eligió en la lista (y no otra selección posterior) */
+export const shouldFocusPanel = (armedId: number | null, panelUnitId: number | undefined) =>
+  armedId !== null && armedId === panelUnitId

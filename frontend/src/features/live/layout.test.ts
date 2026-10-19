@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { listDocked, overlayInsets, sameInsets, shouldCloseDrawer } from './layout'
+import { listDocked, overlayInsets, sameInsets, shouldCloseDrawer, shouldFocusPanel } from './layout'
 
 describe('listDocked', () => {
   it('es un cajón en móvil, con o sin selección', () => {
@@ -79,5 +79,17 @@ describe('sameInsets', () => {
   it('trata un lado ausente como 0', () => {
     expect(sameInsets({ bottom: 0 }, { top: 0, left: 0, right: 0, bottom: 0 })).toBe(true)
     expect(sameInsets({ bottom: 0 }, a)).toBe(false)
+  })
+})
+
+describe('shouldFocusPanel', () => {
+  it('enfoca solo cuando el panel abierto es la unidad elegida en la lista', () => {
+    expect(shouldFocusPanel(2, 2)).toBe(true)
+    expect(shouldFocusPanel(2, 1)).toBe(false)
+  })
+
+  it('no enfoca si no hay pedido pendiente o el panel aún no resolvió', () => {
+    expect(shouldFocusPanel(null, 2)).toBe(false)
+    expect(shouldFocusPanel(2, undefined)).toBe(false)
   })
 })

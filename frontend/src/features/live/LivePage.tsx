@@ -21,7 +21,7 @@ import { STATE_META } from '@/lib/status'
 import { usePersistentState } from '@/lib/usePersistentState'
 import { cn } from '@/lib/utils'
 import { CameraController } from './CameraController'
-import { LG, listDocked, MD, shouldCloseDrawer } from './layout'
+import { LG, listDocked, MD, shouldCloseDrawer, shouldFocusPanel } from './layout'
 import { useGeofences, useGroupNames, useGroups } from './useCatalog'
 import { UnitList, type GroupFilter } from './UnitList'
 import { useUnitRows, type UnitRow } from './useUnitRows'
@@ -153,13 +153,18 @@ export function LivePage() {
 
   // Al elegir una unidad en la lista (o el cajón) el foco pasa al panel, no queda en <body>
   const panelRef = useRef<HTMLDivElement>(null)
-  const focusPanel = useRef(false)
+  /** Unidad elegida en la lista cuyo panel debe recibir el foco al abrirse */
+  const focusPanel = useRef<number | null>(null)
   const panelUnitId = selectedRow?.unit.id
   useEffect(() => {
-    if (!focusPanel.current || panelUnitId === undefined) return
-    focusPanel.current = false
-    panelRef.current?.querySelector<HTMLElement>('[title="Cerrar"]')?.focus()
-  }, [panelUnitId])
+    if (shouldFocusPanel(focusPanel.current, panelUnitId)) {
+      focusPanel.current = null
+      panelRef.current?.querySelector<HTMLElement>('[title="Cerrar"]')?.focus()
+    } else if (focusPanel.current !== selectedId) {
+      // La selección pasó a otra unidad (mapa, URL, Atrás): el pedido ya no vale
+      focusPanel.current = null
+    }
+  }, [panelUnitId, selectedId])
 
   const select = useCallback(
     (id: number) => {
@@ -172,7 +177,7 @@ export function LivePage() {
 
   const selectFromList = (id: number) => {
     if (id === selectedId) panelRef.current?.querySelector<HTMLElement>('[title="Cerrar"]')?.focus()
-    else focusPanel.current = true
+    else focusPanel.current = id
     select(id)
   }
 

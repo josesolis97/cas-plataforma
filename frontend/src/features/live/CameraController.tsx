@@ -30,15 +30,16 @@ export function CameraController({ features, selected, hasPanel, follow }: Props
     if (!mapCtx) return
     const { map } = mapCtx
     let waiting = false
+    const onMoveEnd = () => {
+      waiting = false
+      onResize()
+    }
     const onResize = () => {
       // Un vuelo o seguimiento en curso no se aborta (p. ej. teclado del teléfono): se reaplica al terminar
       if (map.isMoving()) {
         if (!waiting) {
           waiting = true
-          map.once('moveend', () => {
-            waiting = false
-            onResize()
-          })
+          map.once('moveend', onMoveEnd)
         }
         return
       }
@@ -47,7 +48,10 @@ export function CameraController({ features, selected, hasPanel, follow }: Props
       if (!sameInsets(cur, next)) map.easeTo({ padding: next, duration: 0 })
     }
     window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
+    return () => {
+      window.removeEventListener('resize', onResize)
+      map.off('moveend', onMoveEnd)
+    }
   }, [mapCtx])
 
   useEffect(() => {
