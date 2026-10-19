@@ -24,13 +24,16 @@ export function MediaViewer({ files, index, title, onIndexChange, onClose }: Pro
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        onClose()
+      }
       // La lista va del más nuevo al más viejo: izquierda = más viejo
       else if (e.key === 'ArrowLeft' && hasNext) onIndexChange(index + 1)
       else if (e.key === 'ArrowRight' && hasPrev) onIndexChange(index - 1)
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
   }, [index, hasPrev, hasNext, onIndexChange, onClose])
 
   if (!file) return null

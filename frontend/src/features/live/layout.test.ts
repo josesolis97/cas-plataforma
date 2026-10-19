@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { listDocked, overlayInsets } from './layout'
+import { listDocked, overlayInsets, sameInsets, shouldCloseDrawer } from './layout'
 
 describe('listDocked', () => {
   it('es un cajón en móvil, con o sin selección', () => {
@@ -42,5 +42,42 @@ describe('overlayInsets', () => {
     expect(overlayInsets(1023, 768, true)).toEqual({ top: 0, left: 0, right: 420, bottom: 0 })
     expect(overlayInsets(1023, 768, false)).toEqual({ top: 0, left: 360, right: 0, bottom: 0 })
     expect(overlayInsets(1024, 768, true)).toEqual({ top: 0, left: 360, right: 420, bottom: 0 })
+  })
+})
+
+describe('shouldCloseDrawer', () => {
+  const esc = { key: 'Escape', defaultPrevented: false }
+
+  it('cierra con Esc cuando nada más lo consumió', () => {
+    expect(shouldCloseDrawer(esc, false)).toBe(true)
+  })
+
+  it('ignora otras teclas', () => {
+    expect(shouldCloseDrawer({ key: 'Enter', defaultPrevented: false }, false)).toBe(false)
+  })
+
+  it('no cierra si una capa interna ya consumió el Esc', () => {
+    expect(shouldCloseDrawer({ ...esc, defaultPrevented: true }, false)).toBe(false)
+  })
+
+  it('no cierra si hay un diálogo o panel flotante abierto', () => {
+    expect(shouldCloseDrawer(esc, true)).toBe(false)
+  })
+})
+
+describe('sameInsets', () => {
+  const a = { top: 0, left: 360, right: 420, bottom: 0 }
+
+  it('compara los cuatro lados', () => {
+    expect(sameInsets(a, { ...a })).toBe(true)
+    expect(sameInsets(a, { ...a, left: 0 })).toBe(false)
+    expect(sameInsets(a, { ...a, right: 0 })).toBe(false)
+    expect(sameInsets(a, { ...a, top: 1 })).toBe(false)
+    expect(sameInsets(a, { ...a, bottom: 1 })).toBe(false)
+  })
+
+  it('trata un lado ausente como 0', () => {
+    expect(sameInsets({ bottom: 0 }, { top: 0, left: 0, right: 0, bottom: 0 })).toBe(true)
+    expect(sameInsets({ bottom: 0 }, a)).toBe(false)
   })
 })

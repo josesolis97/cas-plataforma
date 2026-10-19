@@ -25,3 +25,17 @@ export function overlayInsets(width: number, height: number, hasPanel: boolean) 
     right: hasPanel ? PANEL_INSET : 0,
   }
 }
+
+type Insets = ReturnType<typeof overlayInsets>
+
+/** MapLibre devuelve el padding con lados opcionales: un lado ausente vale 0 */
+export const sameInsets = (a: Partial<Insets>, b: Partial<Insets>) =>
+  (['top', 'left', 'right', 'bottom'] as const).every((k) => (a[k] ?? 0) === (b[k] ?? 0))
+
+/**
+ * Esc cierra el cajón solo si ninguna capa interna (menú, diálogo, panel flotante) lo consumió:
+ * esas capas llaman a preventDefault, y un diálogo o panel abierto también lo frena.
+ */
+export function shouldCloseDrawer(e: { key: string; defaultPrevented: boolean }, floatingOpen: boolean) {
+  return e.key === 'Escape' && !e.defaultPrevented && !floatingOpen
+}

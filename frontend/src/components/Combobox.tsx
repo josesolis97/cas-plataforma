@@ -119,6 +119,7 @@ export function Combobox({ id, name, value, onChange, groups, placeholder, requi
       if (e.type === 'keydown') {
         // En captura y cortando la propagación: el Esc cierra solo el panel, no el diálogo que lo contiene
         e.stopPropagation()
+        e.preventDefault()
         trigger.current?.focus()
       }
     }

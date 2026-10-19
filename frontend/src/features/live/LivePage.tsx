@@ -1,5 +1,5 @@
 import { Hexagon, List, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import type { Geofence } from '@/api'
 import { GeofenceDrawLayer } from '@/components/map/GeofenceDrawLayer'
@@ -21,7 +21,7 @@ import { STATE_META } from '@/lib/status'
 import { usePersistentState } from '@/lib/usePersistentState'
 import { cn } from '@/lib/utils'
 import { CameraController } from './CameraController'
-import { listDocked } from './layout'
+import { LG, listDocked, MD, shouldCloseDrawer } from './layout'
 import { useGeofences, useGroupNames, useGroups } from './useCatalog'
 import { UnitList, type GroupFilter } from './UnitList'
 import { useUnitRows, type UnitRow } from './useUnitRows'
@@ -32,6 +32,15 @@ type Tab = 'units' | 'geofences'
 const typeOf = (r: UnitRow) => deviceType(r.position?.protocol)
 const modelOf = (r: UnitRow) => r.unit.model
 const ignore = () => {}
+
+/** Avisa al cruzar los cortes md y lg (media queries, no cada resize) */
+function subscribeBreakpoints(onChange: () => void) {
+  const queries = [MD, LG].map((w) => window.matchMedia(`(min-width: ${w}px)`))
+  for (const q of queries) q.addEventListener('change', onChange)
+  return () => {
+    for (const q of queries) q.removeEventListener('change', onChange)
+  }
+}
 
 export function LivePage() {
   const server = useServerInfo()
@@ -112,9 +121,9 @@ export function LivePage() {
   // En tablet (md-lg) la lista cede el lugar al panel de la unidad y pasa a ser un cajón, como en móvil
   // (ver listDocked en ./layout: las clases de abajo deben seguir los mismos cortes)
   const listCompact = selectedRow !== undefined
-  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth)
-  // Con la lista fija no hay cajón: sin cajón no hay nada que abrir, cerrar ni ocultar al teclado
-  const docked = listDocked(viewportWidth, listCompact)
+  // Con la lista fija no hay cajón: sin cajón no hay nada que abrir, cerrar ni ocultar al teclado.
+  // Solo se guarda el booleano: se vuelve a renderizar al cruzar un corte, no en cada resize.
+  const docked = useSyncExternalStore(subscribeBreakpoints, () => listDocked(window.innerWidth, listCompact))
   const drawerClosed = !docked && !listOpen
 
   // Al pasar a la lista fija el cajón queda cerrado, para no reaparecer abierto al volver a achicar
@@ -122,25 +131,35 @@ export function LivePage() {
   useEffect(() => {
     compactRef.current = listCompact
   })
-  useEffect(() => {
-    const onResize = () => {
-      setViewportWidth(window.innerWidth)
-      if (listDocked(window.innerWidth, compactRef.current)) setListOpen(false)
-    }
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [])
+  useEffect(
+    () =>
+      subscribeBreakpoints(() => {
+        if (listDocked(window.innerWidth, compactRef.current)) setListOpen(false)
+      }),
+    [],
+  )
 
+  // En window (burbuja): corre después de los menús y diálogos, que están en document y consumen el Esc
   useEffect(() => {
     if (!listOpen) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (!shouldCloseDrawer(e, !!document.querySelector('[role="dialog"],[data-floating-panel]'))) return
       setListOpen(false)
       toggleRef.current?.focus()
     }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
   }, [listOpen])
+
+  // Al elegir una unidad en la lista (o el cajón) el foco pasa al panel, no queda en <body>
+  const panelRef = useRef<HTMLDivElement>(null)
+  const focusPanel = useRef(false)
+  const panelUnitId = selectedRow?.unit.id
+  useEffect(() => {
+    if (!focusPanel.current || panelUnitId === undefined) return
+    focusPanel.current = false
+    panelRef.current?.querySelector<HTMLElement>('[title="Cerrar"]')?.focus()
+  }, [panelUnitId])
 
   const select = useCallback(
     (id: number) => {
@@ -150,6 +169,12 @@ export function LivePage() {
     },
     [navigate],
   )
+
+  const selectFromList = (id: number) => {
+    if (id === selectedId) panelRef.current?.querySelector<HTMLElement>('[title="Cerrar"]')?.focus()
+    else focusPanel.current = true
+    select(id)
+  }
 
   const focusGeofence = (geofence: Geofence) => {
     setListOpen(false)
@@ -239,7 +264,7 @@ export function LivePage() {
             <UnitList
               rows={rows}
               selectedId={selectedId}
-              onSelect={select}
+              onSelect={selectFromList}
               groupNames={groupNames}
               groupFilter={effectiveGroup}
               onGroupFilter={setGroupFilter}
@@ -299,6 +324,7 @@ export function LivePage() {
 
       {selectedRow && (
         <div
+          ref={panelRef}
           data-testid="live-panel"
           className="absolute z-20 flex flex-col max-md:inset-x-2 max-md:bottom-2 max-md:max-h-[62%] md:bottom-3 md:right-3 md:top-3 md:w-[400px]"
         >

@@ -2,7 +2,7 @@ import { LngLatBounds } from 'maplibre-gl'
 import { useEffect, useRef } from 'react'
 import { useMapContext } from '@/components/map/context'
 import type { UnitFeature } from '@/components/map/UnitsLayer'
-import { overlayInsets } from './layout'
+import { overlayInsets, sameInsets } from './layout'
 
 interface Props {
   features: UnitFeature[]
@@ -29,12 +29,22 @@ export function CameraController({ features, selected, hasPanel, follow }: Props
   useEffect(() => {
     if (!mapCtx) return
     const { map } = mapCtx
+    let waiting = false
     const onResize = () => {
-      const next = insets(map.getContainer(), hasPanelRef.current)
-      const cur = map.getPadding()
-      if (cur.left !== next.left || cur.right !== next.right || cur.top !== next.top || cur.bottom !== next.bottom) {
-        map.easeTo({ padding: next, duration: 0 })
+      // Un vuelo o seguimiento en curso no se aborta (p. ej. teclado del teléfono): se reaplica al terminar
+      if (map.isMoving()) {
+        if (!waiting) {
+          waiting = true
+          map.once('moveend', () => {
+            waiting = false
+            onResize()
+          })
+        }
+        return
       }
+      const cur = map.getPadding()
+      const next = insets(map.getContainer(), hasPanelRef.current)
+      if (!sameInsets(cur, next)) map.easeTo({ padding: next, duration: 0 })
     }
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
