@@ -48,7 +48,10 @@ const noOverflow = (page: Page, width: number) =>
 /** Screen x of unit 1 once the camera has stopped moving */
 async function unitX(page: Page) {
   return page.evaluate((lngLat) => {
-    const map = (document.querySelector('.maplibregl-map') as unknown as { __map: import('maplibre-gl').Map }).__map
+    // The hook exists only in builds made with VITE_E2E=1 (see webServer in playwright.config.ts)
+    const host = document.querySelector('.maplibregl-map') as (Element & { __map?: import('maplibre-gl').Map }) | null
+    const map = host?.__map
+    if (!map) throw new Error('map hook missing: was the app built with VITE_E2E=1?')
     return map.isMoving() ? null : map.project(lngLat).x
   }, UNIT_LNGLAT)
 }
@@ -157,6 +160,33 @@ test.describe('drawer behaviour', () => {
     await expect(list(page)).not.toBeInViewport()
   })
 
+  test('Escape closes an inner menu first and the drawer on the second press', async ({ page }) => {
+    await open(page, 768, '/units/1')
+    await toggle(page).click()
+    await expect(list(page)).toBeInViewport()
+    await list(page).getByTitle('Filtros', { exact: true }).click()
+    const menu = list(page).getByTitle('Filtros', { exact: true })
+    await expect(menu).toHaveClass(/border-brand/)
+    await page.keyboard.press('Escape')
+    await expect(menu).not.toHaveClass(/border-brand/)
+    await expect(toggle(page)).toHaveAttribute('aria-expanded', 'true')
+    await expect(list(page)).toBeInViewport()
+    await page.keyboard.press('Escape')
+    await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false')
+    await expect(list(page)).not.toBeInViewport()
+  })
+
+  test('choosing a unit from the drawer moves focus into the panel', async ({ page }) => {
+    await open(page, 768, '/')
+    await list(page).getByText(UNIT).first().click()
+    await expect(page).toHaveURL(/\/units\/1$/)
+    await expect(panel(page).getByTitle('Cerrar', { exact: true })).toBeFocused()
+    await toggle(page).click()
+    await list(page).getByText(/Camioneta Toyota/).first().click()
+    await expect(page).toHaveURL(/\/units\/2$/)
+    await expect(panel(page).getByTitle('Cerrar', { exact: true })).toBeFocused()
+  })
+
   for (const width of [360, 768]) {
     test(`keyboard cannot reach the closed drawer at ${width}px`, async ({ page }) => {
       await open(page, width, '/units/1')
@@ -203,6 +233,16 @@ test.describe('camera follows the viewport', () => {
     await expectXMax(page, (768 - 420) / 2)
     const panelLeft = await panel(page).evaluate((el) => el.getBoundingClientRect().left)
     expect(await unitX(page)).toBeLessThan(panelLeft)
+  })
+
+  test('a resize in the middle of the flight does not abort it', async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: HEIGHT })
+    await page.goto('/units/1')
+    await expect(panel(page)).toBeVisible()
+    // Resize right away, while the selection flight is still running
+    await page.setViewportSize({ width: 768, height: HEIGHT })
+    await expectX(page, (768 - 420) / 2)
+    await expectXMax(page, (768 - 420) / 2)
   })
 
   test('rotating from 768 to 1024 re-centres the unit in the free map area', async ({ page }) => {
