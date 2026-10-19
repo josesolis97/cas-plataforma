@@ -18,6 +18,7 @@ import { cn } from '@/lib/utils'
 import { useLive } from '@/stores/live'
 import { EventToasts } from './EventToasts'
 import { InstallButton } from './InstallButton'
+import { NAV_ITEMS, PHONE_INLINE } from './navItems'
 import { isGroupActive, isNavActive, navLayout, splitForPhone } from './navLayout'
 import { UserMenu } from './UserMenu'
 
@@ -27,34 +28,21 @@ const SOCKET_META = {
   closed: { label: 'Sin conexión', color: '#ef4444' },
 } as const
 
-/** Ítems inline que entran en teléfono junto al logo y los controles de la derecha */
-const PHONE_INLINE = 3
-
-const NAV_ITEMS = [
-  { to: '/', icon: <Radio />, label: 'En vivo' },
-  { to: '/history', icon: <History />, label: 'Historial' },
-  { to: '/reports', icon: <ClipboardList />, label: 'Reportes' },
-  { to: '/fleet', icon: <Users />, label: 'Flota' },
-  {
-    to: '/shared',
-    icon: <Link2 />,
-    label: 'Compartidos',
-    group: 'more' as const,
-  },
-  {
-    to: '/audit',
-    icon: <ShieldCheck />,
-    label: 'Auditoría',
-    group: 'more' as const,
-    adminOnly: true,
-  },
-]
+const NAV_ICONS: Record<string, React.ReactNode> = {
+  '/': <Radio />,
+  '/history': <History />,
+  '/reports': <ClipboardList />,
+  '/fleet': <Users />,
+  '/shared': <Link2 />,
+  '/audit': <ShieldCheck />,
+}
+const NAV = NAV_ITEMS.map((i) => ({ ...i, icon: NAV_ICONS[i.to] }))
 
 export function AppShell() {
   const user = useSession().data
   const initial = useLiveConnection()
   usePushRefresh()
-  const { inline, more } = navLayout(NAV_ITEMS, !!user?.admin)
+  const { inline, more } = navLayout(NAV, !!user?.admin)
   const { pinned, spill } = splitForPhone(inline, PHONE_INLINE)
   useAlertSound()
 
@@ -77,7 +65,7 @@ export function AppShell() {
           </span>
         </div>
 
-        <nav className="flex min-w-0 items-center gap-1 rounded-xl border border-line bg-elevated p-1 max-sm:gap-0 max-sm:border-0 max-sm:bg-transparent max-sm:p-0">
+        <nav className="flex shrink-0 items-center gap-1 rounded-xl border border-line bg-elevated p-1 max-sm:gap-0 max-sm:border-0 max-sm:bg-transparent max-sm:p-0">
           {pinned.map((i) => (
             <NavItem key={i.to} to={i.to} icon={i.icon} label={i.label} />
           ))}
@@ -89,7 +77,7 @@ export function AppShell() {
         </nav>
 
         <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-4">
-          <InstallButton />
+          <InstallButton className="max-sm:hidden" />
           <NotificationsMenu />
           <SocketStatus />
           <Clock />
@@ -130,9 +118,12 @@ const navState = (active: boolean) =>
   active
     ? 'bg-brand/15 text-brand shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-brand)_35%,transparent)]'
     : 'text-muted hover:text-fg'
+/** Igual que el estado activo, pero solo en teléfono (ítems que desde sm están inline) */
+const NAV_ACTIVE_PHONE_ONLY =
+  'max-sm:bg-brand/15 max-sm:text-brand max-sm:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-brand)_35%,transparent)]'
 
 /** Secciones secundarias agrupadas; el disparador se marca activo si la ruta es una de ellas */
-function MoreMenu({ items, phoneItems }: { items: typeof NAV_ITEMS; phoneItems: typeof NAV_ITEMS }) {
+function MoreMenu({ items, phoneItems }: { items: typeof NAV; phoneItems: typeof NAV }) {
   const [open, setOpen] = useState(false)
   const { pathname } = useLocation()
   const active = isGroupActive(
@@ -156,15 +147,15 @@ function MoreMenu({ items, phoneItems }: { items: typeof NAV_ITEMS; phoneItems: 
           aria-label="Más secciones"
           className={cn(
             NAV_BASE,
-            navState(active || phoneActive),
+            navState(active),
+            // Un ítem que desde sm está inline solo marca el disparador en teléfono
+            !active && phoneActive && NAV_ACTIVE_PHONE_ONLY,
             // Sin ítems agrupados, desde sm el disparador sobra
             items.length === 0 && 'sm:hidden',
-            // Un ítem que desde sm está inline no debe marcar el disparador
-            !active && phoneActive && 'sm:bg-transparent sm:text-muted sm:shadow-none',
           )}
         >
           <MoreHorizontal />
-          <span className="max-sm:hidden">Más</span>
+          <span className="max-xl:hidden">Más</span>
         </button>
       )}
     >
@@ -203,14 +194,14 @@ function NavItem({
   return (
     <NavLink
       to={to}
-      // En pantallas chicas solo queda el ícono: el nombre accesible sale de acá
+      // Por debajo de xl solo queda el ícono (con 5 ítems con nombre la barra no entra): el nombre accesible sale de acá
       aria-label={label}
       title={label}
       aria-current={active ? 'page' : undefined}
       className={cn(NAV_BASE, navState(active), className)}
     >
       {icon}
-      <span className="max-sm:hidden">{label}</span>
+      <span className="max-xl:hidden">{label}</span>
     </NavLink>
   )
 }
