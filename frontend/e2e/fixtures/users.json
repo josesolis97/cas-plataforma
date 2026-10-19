@@ -1,0 +1,18 @@
+{
+ "admin": {
+  "id": 1,
+  "name": "Administrador de la Flota Norte",
+  "email": "admin@example.com",
+  "administrator": true,
+  "readonly": false,
+  "attributes": {}
+ },
+ "user": {
+  "id": 2,
+  "name": "Operador",
+  "email": "operador@example.com",
+  "administrator": false,
+  "readonly": false,
+  "attributes": {}
+ }
+}

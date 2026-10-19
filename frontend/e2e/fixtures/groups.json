@@ -1,0 +1,32 @@
+[
+ {
+  "id": 1,
+  "name": "Transporte de cargas refrigeradas zona norte",
+  "groupId": 0,
+  "attributes": {}
+ },
+ {
+  "id": 2,
+  "name": "Distribución urbana",
+  "groupId": 0,
+  "attributes": {}
+ },
+ {
+  "id": 3,
+  "name": "Camionetas de servicio técnico",
+  "groupId": 0,
+  "attributes": {}
+ },
+ {
+  "id": 4,
+  "name": "Cámaras frigoríficas pesadas",
+  "groupId": 1,
+  "attributes": {}
+ },
+ {
+  "id": 5,
+  "name": "Reparto de última milla Buenos Aires",
+  "groupId": 2,
+  "attributes": {}
+ }
+]

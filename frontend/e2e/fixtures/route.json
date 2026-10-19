@@ -1,0 +1,762 @@
+[
+ {
+  "id": 1000,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:00:00.000Z",
+  "serverTime": "2026-10-15T16:00:00.000Z",
+  "latitude": -34.6,
+  "longitude": -58.45,
+  "speed": 20,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100000000
+  }
+ },
+ {
+  "id": 1001,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:02:00.000Z",
+  "serverTime": "2026-10-15T16:02:00.000Z",
+  "latitude": -34.599000000000004,
+  "longitude": -58.448013306692054,
+  "speed": 21,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100000500
+  }
+ },
+ {
+  "id": 1002,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:04:00.000Z",
+  "serverTime": "2026-10-15T16:04:00.000Z",
+  "latitude": -34.598,
+  "longitude": -58.44610581657692,
+  "speed": 22,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100001000
+  }
+ },
+ {
+  "id": 1003,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:06:00.000Z",
+  "serverTime": "2026-10-15T16:06:00.000Z",
+  "latitude": -34.597,
+  "longitude": -58.44435357526605,
+  "speed": 23,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100001500
+  }
+ },
+ {
+  "id": 1004,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:08:00.000Z",
+  "serverTime": "2026-10-15T16:08:00.000Z",
+  "latitude": -34.596000000000004,
+  "longitude": -58.44282643909101,
+  "speed": 24,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100002000
+  }
+ },
+ {
+  "id": 1005,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:10:00.000Z",
+  "serverTime": "2026-10-15T16:10:00.000Z",
+  "latitude": -34.595,
+  "longitude": -58.44158529015193,
+  "speed": 25,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100002500
+  }
+ },
+ {
+  "id": 1006,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:12:00.000Z",
+  "serverTime": "2026-10-15T16:12:00.000Z",
+  "latitude": -34.594,
+  "longitude": -58.44067960914033,
+  "speed": 26,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100003000
+  }
+ },
+ {
+  "id": 1007,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:14:00.000Z",
+  "serverTime": "2026-10-15T16:14:00.000Z",
+  "latitude": -34.593,
+  "longitude": -58.44014550270012,
+  "speed": 27,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100003500
+  }
+ },
+ {
+  "id": 1008,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:16:00.000Z",
+  "serverTime": "2026-10-15T16:16:00.000Z",
+  "latitude": -34.592,
+  "longitude": -58.44000426396959,
+  "speed": 28,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100004000
+  }
+ },
+ {
+  "id": 1009,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:18:00.000Z",
+  "serverTime": "2026-10-15T16:18:00.000Z",
+  "latitude": -34.591,
+  "longitude": -58.44026152369122,
+  "speed": 29,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100004500
+  }
+ },
+ {
+  "id": 1010,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:20:00.000Z",
+  "serverTime": "2026-10-15T16:20:00.000Z",
+  "latitude": -34.59,
+  "longitude": -58.44090702573175,
+  "speed": 30,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100005000
+  }
+ },
+ {
+  "id": 1011,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:22:00.000Z",
+  "serverTime": "2026-10-15T16:22:00.000Z",
+  "latitude": -34.589,
+  "longitude": -58.441915035961806,
+  "speed": 31,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100005500
+  }
+ },
+ {
+  "id": 1012,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:24:00.000Z",
+  "serverTime": "2026-10-15T16:24:00.000Z",
+  "latitude": -34.588,
+  "longitude": -58.44324536819449,
+  "speed": 20,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100006000
+  }
+ },
+ {
+  "id": 1013,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:26:00.000Z",
+  "serverTime": "2026-10-15T16:26:00.000Z",
+  "latitude": -34.587,
+  "longitude": -58.44484498628179,
+  "speed": 21,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100006500
+  }
+ },
+ {
+  "id": 1014,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:28:00.000Z",
+  "serverTime": "2026-10-15T16:28:00.000Z",
+  "latitude": -34.586,
+  "longitude": -58.44665011849845,
+  "speed": 22,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100007000
+  }
+ },
+ {
+  "id": 1015,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:30:00.000Z",
+  "serverTime": "2026-10-15T16:30:00.000Z",
+  "latitude": -34.585,
+  "longitude": -58.448588799919406,
+  "speed": 23,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100007500
+  }
+ },
+ {
+  "id": 1016,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:32:00.000Z",
+  "serverTime": "2026-10-15T16:32:00.000Z",
+  "latitude": -34.584,
+  "longitude": -58.45058374143428,
+  "speed": 24,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100008000
+  }
+ },
+ {
+  "id": 1017,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:34:00.000Z",
+  "serverTime": "2026-10-15T16:34:00.000Z",
+  "latitude": -34.583,
+  "longitude": -58.45255541102027,
+  "speed": 25,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100008500
+  }
+ },
+ {
+  "id": 1018,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:36:00.000Z",
+  "serverTime": "2026-10-15T16:36:00.000Z",
+  "latitude": -34.582,
+  "longitude": -58.45442520443295,
+  "speed": 26,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100009000
+  }
+ },
+ {
+  "id": 1019,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:38:00.000Z",
+  "serverTime": "2026-10-15T16:38:00.000Z",
+  "latitude": -34.581,
+  "longitude": -58.45611857890943,
+  "speed": 27,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100009500
+  }
+ },
+ {
+  "id": 1020,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:40:00.000Z",
+  "serverTime": "2026-10-15T16:40:00.000Z",
+  "latitude": -34.58,
+  "longitude": -58.45756802495308,
+  "speed": 28,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100010000
+  }
+ },
+ {
+  "id": 1021,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:42:00.000Z",
+  "serverTime": "2026-10-15T16:42:00.000Z",
+  "latitude": -34.579,
+  "longitude": -58.458715757724136,
+  "speed": 29,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100010500
+  }
+ },
+ {
+  "id": 1022,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:44:00.000Z",
+  "serverTime": "2026-10-15T16:44:00.000Z",
+  "latitude": -34.578,
+  "longitude": -58.459516020738896,
+  "speed": 30,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100011000
+  }
+ },
+ {
+  "id": 1023,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:46:00.000Z",
+  "serverTime": "2026-10-15T16:46:00.000Z",
+  "latitude": -34.577,
+  "longitude": -58.45993691003634,
+  "speed": 31,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100011500
+  }
+ },
+ {
+  "id": 1024,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:48:00.000Z",
+  "serverTime": "2026-10-15T16:48:00.000Z",
+  "latitude": -34.576,
+  "longitude": -58.45996164608836,
+  "speed": 20,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100012000
+  }
+ },
+ {
+  "id": 1025,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:50:00.000Z",
+  "serverTime": "2026-10-15T16:50:00.000Z",
+  "latitude": -34.575,
+  "longitude": -58.45958924274663,
+  "speed": 21,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100012500
+  }
+ },
+ {
+  "id": 1026,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:52:00.000Z",
+  "serverTime": "2026-10-15T16:52:00.000Z",
+  "latitude": -34.574,
+  "longitude": -58.458834546557206,
+  "speed": 22,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100013000
+  }
+ },
+ {
+  "id": 1027,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:54:00.000Z",
+  "serverTime": "2026-10-15T16:54:00.000Z",
+  "latitude": -34.573,
+  "longitude": -58.45772764487556,
+  "speed": 23,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100013500
+  }
+ },
+ {
+  "id": 1028,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:56:00.000Z",
+  "serverTime": "2026-10-15T16:56:00.000Z",
+  "latitude": -34.572,
+  "longitude": -58.45631266637873,
+  "speed": 24,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100014000
+  }
+ },
+ {
+  "id": 1029,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T16:58:00.000Z",
+  "serverTime": "2026-10-15T16:58:00.000Z",
+  "latitude": -34.571,
+  "longitude": -58.45464602179414,
+  "speed": 25,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100014500
+  }
+ },
+ {
+  "id": 1030,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T17:00:00.000Z",
+  "serverTime": "2026-10-15T17:00:00.000Z",
+  "latitude": -34.57,
+  "longitude": -58.452794154981994,
+  "speed": 26,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100015000
+  }
+ },
+ {
+  "id": 1031,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T17:02:00.000Z",
+  "serverTime": "2026-10-15T17:02:00.000Z",
+  "latitude": -34.569,
+  "longitude": -58.45083089402818,
+  "speed": 27,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100015500
+  }
+ },
+ {
+  "id": 1032,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T17:04:00.000Z",
+  "serverTime": "2026-10-15T17:04:00.000Z",
+  "latitude": -34.568000000000005,
+  "longitude": -58.448834507951496,
+  "speed": 28,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100016000
+  }
+ },
+ {
+  "id": 1033,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T17:06:00.000Z",
+  "serverTime": "2026-10-15T17:06:00.000Z",
+  "latitude": -34.567,
+  "longitude": -58.44688458636487,
+  "speed": 29,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100016500
+  }
+ },
+ {
+  "id": 1034,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T17:08:00.000Z",
+  "serverTime": "2026-10-15T17:08:00.000Z",
+  "latitude": -34.566,
+  "longitude": -58.445058866488615,
+  "speed": 30,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100017000
+  }
+ },
+ {
+  "id": 1035,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T17:10:00.000Z",
+  "serverTime": "2026-10-15T17:10:00.000Z",
+  "latitude": -34.565000000000005,
+  "longitude": -58.443430134012814,
+  "speed": 31,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100017500
+  }
+ },
+ {
+  "id": 1036,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T17:12:00.000Z",
+  "serverTime": "2026-10-15T17:12:00.000Z",
+  "latitude": -34.564,
+  "longitude": -58.44206332136151,
+  "speed": 20,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100018000
+  }
+ },
+ {
+  "id": 1037,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T17:14:00.000Z",
+  "serverTime": "2026-10-15T17:14:00.000Z",
+  "latitude": -34.563,
+  "longitude": -58.44101291904189,
+  "speed": 21,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100018500
+  }
+ },
+ {
+  "id": 1038,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T17:16:00.000Z",
+  "serverTime": "2026-10-15T17:16:00.000Z",
+  "latitude": -34.562000000000005,
+  "longitude": -58.44032080327969,
+  "speed": 22,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100019000
+  }
+ },
+ {
+  "id": 1039,
+  "protocol": "teltonika",
+  "deviceId": 1,
+  "fixTime": "2026-10-15T17:18:00.000Z",
+  "serverTime": "2026-10-15T17:18:00.000Z",
+  "latitude": -34.561,
+  "longitude": -58.44001456654626,
+  "speed": 23,
+  "course": 40,
+  "altitude": 20,
+  "valid": true,
+  "address": null,
+  "attributes": {
+   "ignition": true,
+   "motion": true,
+   "totalDistance": 100019500
+  }
+ }
+]

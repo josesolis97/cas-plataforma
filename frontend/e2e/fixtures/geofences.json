@@ -1,0 +1,26 @@
+[
+ {
+  "id": 1,
+  "name": "Depósito central - Parque Industrial Pilar",
+  "description": "Zona operativa con una descripción bastante larga",
+  "area": "CIRCLE (-34.45 -58.9, 800)",
+  "calendarId": 0,
+  "attributes": {}
+ },
+ {
+  "id": 2,
+  "name": "Zona de reparto sur",
+  "description": null,
+  "area": "POLYGON ((-34.7 -58.5, -34.7 -58.4, -34.65 -58.4, -34.65 -58.5, -34.7 -58.5))",
+  "calendarId": 0,
+  "attributes": {}
+ },
+ {
+  "id": 3,
+  "name": "Ruta nacional 9 tramo norte",
+  "description": "Zona operativa con una descripción bastante larga",
+  "area": "LINESTRING (-34.4 -58.6, -34.3 -58.7)",
+  "calendarId": 0,
+  "attributes": {}
+ }
+]

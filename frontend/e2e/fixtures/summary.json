@@ -1,0 +1,10 @@
+[
+ {
+  "startTime": "2026-10-14T18:00:00.000Z",
+  "distance": 85000,
+  "maxSpeed": 45,
+  "averageSpeed": 22,
+  "engineHours": 14400000,
+  "spentFuel": 0
+ }
+]

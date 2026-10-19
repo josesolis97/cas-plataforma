@@ -1,0 +1,24 @@
+[
+ {
+  "id": "s1",
+  "kind": "device",
+  "objectId": 1,
+  "objectName": "Camión Mercedes-Benz Actros 2646",
+  "url": "https://example.com/share?token=x",
+  "expiresAt": "2026-10-16T18:00:00.000Z",
+  "createdAt": "2026-10-15T17:00:00.000Z",
+  "ownerName": "Operador",
+  "ownerEmail": "operador@example.com"
+ },
+ {
+  "id": "s2",
+  "kind": "group",
+  "objectId": 2,
+  "objectName": "Distribución urbana",
+  "url": "https://example.com/share?token=y",
+  "expiresAt": "2026-10-15T19:00:00.000Z",
+  "createdAt": "2026-10-15T17:50:00.000Z",
+  "ownerName": "Operador",
+  "ownerEmail": "operador@example.com"
+ }
+]

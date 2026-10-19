@@ -1,0 +1,151 @@
+{
+ "meter": {
+  "deviceId": 1,
+  "baselineKm": 1000,
+  "baselineSource": "device",
+  "baselineAt": "2026-10-14T18:00:00.000Z",
+  "canReset": true,
+  "currentKm": 1085,
+  "currentSource": "device",
+  "positionAt": "2026-10-15T17:59:00.000Z",
+  "partialKm": 85,
+  "sourceMismatch": false,
+  "clamped": false,
+  "todayKm": 42,
+  "liveError": null
+ },
+ "trips": {
+  "trips": [
+   {
+    "id": 1,
+    "deviceId": 1,
+    "startedAt": "2026-10-13T18:00:00.000Z",
+    "endedAt": "2026-10-14T18:00:00.000Z",
+    "km": 120,
+    "source": "device",
+    "sourceMismatch": false,
+    "clamped": false,
+    "userName": "Operador",
+    "note": "Entrega semanal",
+    "canEdit": true
+   }
+  ]
+ },
+ "daily": {
+  "devices": [
+   {
+    "id": 1,
+    "name": "Furgón Renault Master - 01 AB101CD"
+   },
+   {
+    "id": 2,
+    "name": "Camioneta Toyota Hilux SRV - 02 AB102CD"
+   },
+   {
+    "id": 3,
+    "name": "Utilitario Fiat Fiorino - 03 AB103CD"
+   },
+   {
+    "id": 4,
+    "name": "Semirremolque Randon - 04 AB104CD"
+   },
+   {
+    "id": 5,
+    "name": "Iveco Daily 55C16 - 05 AB105CD"
+   }
+  ],
+  "rows": [
+   {
+    "deviceId": 1,
+    "date": "2026-10-12",
+    "km": 81,
+    "source": "device"
+   },
+   {
+    "deviceId": 1,
+    "date": "2026-10-13",
+    "km": 81,
+    "source": "device"
+   },
+   {
+    "deviceId": 1,
+    "date": "2026-10-14",
+    "km": 81,
+    "source": "device"
+   },
+   {
+    "deviceId": 2,
+    "date": "2026-10-12",
+    "km": 82,
+    "source": "device"
+   },
+   {
+    "deviceId": 2,
+    "date": "2026-10-13",
+    "km": 82,
+    "source": "device"
+   },
+   {
+    "deviceId": 2,
+    "date": "2026-10-14",
+    "km": 82,
+    "source": "device"
+   },
+   {
+    "deviceId": 3,
+    "date": "2026-10-12",
+    "km": 83,
+    "source": "device"
+   },
+   {
+    "deviceId": 3,
+    "date": "2026-10-13",
+    "km": 83,
+    "source": "device"
+   },
+   {
+    "deviceId": 3,
+    "date": "2026-10-14",
+    "km": 83,
+    "source": "device"
+   },
+   {
+    "deviceId": 4,
+    "date": "2026-10-12",
+    "km": 84,
+    "source": "device"
+   },
+   {
+    "deviceId": 4,
+    "date": "2026-10-13",
+    "km": 84,
+    "source": "device"
+   },
+   {
+    "deviceId": 4,
+    "date": "2026-10-14",
+    "km": 84,
+    "source": "device"
+   },
+   {
+    "deviceId": 5,
+    "date": "2026-10-12",
+    "km": 85,
+    "source": "device"
+   },
+   {
+    "deviceId": 5,
+    "date": "2026-10-13",
+    "km": 85,
+    "source": "device"
+   },
+   {
+    "deviceId": 5,
+    "date": "2026-10-14",
+    "km": 85,
+    "source": "device"
+   }
+  ],
+  "lastClosedDate": "2026-10-14"
+ }
+}
