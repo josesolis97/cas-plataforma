@@ -3,6 +3,7 @@ import { newDriverUniqueId } from '../../features/drivers/driverId'
 import { planDriverChange } from '../../features/drivers/driverPlan'
 import { channelsOf, coversRule, isLegacyChannel, isManaged, listOf, MANAGED_BY, mayOverlap } from './coverage'
 import { mergeDevice } from './device'
+import { geofenceIntervalQueries } from './geofenceIntervals'
 import { reverseGeocode } from './nominatim'
 import { toVehicleAlerts } from './vehicleAlerts'
 import { planAlertToggle } from '../../features/notifications/unitAlertsLogic'
@@ -16,6 +17,7 @@ import {
   toDriver,
   toEvent,
   toGeofence,
+  toGeofenceInterval,
   toGroup,
   toMediaRef,
   toPosition,
@@ -27,6 +29,7 @@ import {
   type TraccarDevice,
   type TraccarEvent,
   type TraccarGeofence,
+  type TraccarGeofenceInterval,
   type TraccarGroup,
   type TraccarNotification,
   type TraccarPosition,
@@ -87,6 +90,41 @@ const FLEET_EVENTS_PARALLEL = 4
 /** Reparte una lista larga en tandas (los reportes de Traccar reciben las unidades en la URL) */
 const chunks = <T>(items: T[], size: number) =>
   Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size))
+
+/**
+ * Pide varias URLs de reporte (a lo sumo FLEET_EVENTS_PARALLEL a la vez), reintentando una vez lo reintentable.
+ * Un lote perdido dejaría el reporte incompleto sin avisar: se falla completo (un 401 se relanza tal cual).
+ */
+async function requestAll<T>(urls: string[], what: string): Promise<T[]> {
+  let failed = 0
+  let firstError: unknown = null
+  let stop = false
+  const results = await mapLimit(urls, FLEET_EVENTS_PARALLEL, async (url) => {
+    // Tras un fallo definitivo no tiene sentido seguir pidiendo lotes
+    if (stop) return [] as unknown as T
+    try {
+      try {
+        return await request<T>(url)
+      } catch (e) {
+        if (stop || !isRetryable(e)) throw e
+        await new Promise((r) => setTimeout(r, RETRY_DELAY_MS))
+        if (stop) throw e
+        return await request<T>(url)
+      }
+    } catch (e) {
+      failed++
+      firstError ??= e
+      stop = true
+      return [] as unknown as T
+    }
+  })
+  if (firstError instanceof ApiError && firstError.status === 401) throw firstError
+  if (failed > 0)
+    throw new Error(`No se pudieron obtener ${what} ${failed} de ${urls.length} lotes de unidades. Intentá de nuevo.`, {
+      cause: firstError,
+    })
+  return results
+}
 
 function connectSocket({ onUpdate, onStatus }: LiveHandlers): () => void {
   let socket: WebSocket | null = null
@@ -396,44 +434,23 @@ export const traccarApi: PlatformApi = {
   },
 
   async getFleetEvents(unitIds, from, to, types) {
-    const batches = chunks(unitIds, FLEET_EVENTS_CHUNK)
-    let failed = 0
-    let firstError: unknown = null
-    let stop = false
-    const results = await mapLimit(batches, FLEET_EVENTS_PARALLEL, async (ids) => {
-      // Tras un fallo definitivo no tiene sentido seguir pidiendo lotes
-      if (stop) return []
+    const urls = chunks(unitIds, FLEET_EVENTS_CHUNK).map((ids) => {
       const q = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() })
       ids.forEach((id) => q.append('deviceId', String(id)))
       types.forEach((t) => q.append('type', t))
-      const url = `/api/reports/events?${q}`
-      try {
-        try {
-          return await request<TraccarEvent[]>(url)
-        } catch (e) {
-          if (stop || !isRetryable(e)) throw e
-          await new Promise((r) => setTimeout(r, RETRY_DELAY_MS))
-          if (stop) throw e
-          return await request<TraccarEvent[]>(url)
-        }
-      } catch (e) {
-        failed++
-        firstError ??= e
-        stop = true
-        return []
-      }
+      return `/api/reports/events?${q}`
     })
-    // Un lote perdido dejaría el reporte incompleto sin avisar: se falla completo
-    if (firstError instanceof ApiError && firstError.status === 401) throw firstError
-    if (failed > 0)
-      throw new Error(
-        `No se pudieron obtener los eventos de ${failed} de ${batches.length} lotes de unidades. Intentá de nuevo.`,
-        { cause: firstError },
-      )
+    const results = await requestAll<TraccarEvent[]>(urls, 'los eventos de')
     return results
       .flat()
       .map(toEvent)
       .sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
+  },
+
+  async getGeofenceIntervals(scope, from, to, geofenceId) {
+    const urls = geofenceIntervalQueries(scope, from, to, geofenceId).map((q) => `/api/reports/geofences?${q}`)
+    const results = await requestAll<TraccarGeofenceInterval[]>(urls, 'las visitas de')
+    return results.flat().flatMap((i) => toGeofenceInterval(i) ?? [])
   },
 
   async getAuditActions(from, to) {
