@@ -14,7 +14,7 @@ async function generate(page: Page) {
   await page.goto('/reports')
   await page.locator('#r-group').click()
   await page.getByRole('option', { name: GROUP, exact: true }).click()
-  const request = page.waitForRequest((r) => new URL(r.url()).pathname === '/api/reports/geofences')
+  const request = page.waitForRequest((r) => new URL(r.url()).pathname === '/api/reports/events')
   await page.getByRole('button', { name: 'Generar' }).click()
   return request
 }
@@ -31,6 +31,7 @@ test.describe('geofence report', () => {
     const request = new URL((await generate(page)).url())
     expect(request.searchParams.getAll('groupId')).toEqual(['2'])
     expect(request.searchParams.has('deviceId')).toBe(false)
+    expect(request.searchParams.getAll('type')).toEqual(['geofenceEnter', 'geofenceExit'])
   })
 
   test('shows the chronological table by default, sorted by entry time', async ({ page }) => {
@@ -52,6 +53,27 @@ test.describe('geofence report', () => {
       ])
   })
 
+  test('hides the edge stays with "Solo visitas completas", leaving what the server reports', async ({ page }) => {
+    await generate(page)
+    await expect(page.locator('section table tbody tr')).toHaveCount(5)
+    await page.getByRole('switch', { name: 'Solo visitas completas' }).click()
+    const depot = 'Depósito central - Parque Industrial Pilar'
+    const south = 'Zona de reparto sur'
+    await expect
+      .poll(() => rows(page))
+      .toEqual([
+        ['Furgón Renault Master - 01 AB101CD', depot, '13/10/2026 09:00:00', '13/10/2026 09:45:00', '45 min'],
+        ['Camioneta Toyota Hilux SRV - 02 AB102CD', south, '14/10/2026 10:00:00', '14/10/2026 12:30:00', '2 h 30 min'],
+        ['Furgón Renault Master - 01 AB101CD', south, '14/10/2026 13:00:00', '14/10/2026 13:20:00', '20 min'],
+      ])
+    // The export follows the toggle
+    const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'CSV' }).click()])
+    const stream = await download.createReadStream()
+    let text = ''
+    for await (const chunk of stream) text += chunk
+    expect(text.replace(/^\uFEFF/, '').split('\r\n')).toHaveLength(4)
+  })
+
   test('downloads the CSV with the table columns', async ({ page }) => {
     await generate(page)
     await expect(page.locator('section table tbody tr')).toHaveCount(5)
@@ -63,6 +85,8 @@ test.describe('geofence report', () => {
     const lines = text.replace(/^﻿/, '').split('\r\n')
     expect(lines[0]).toBe('Unidad;Geocerca;Entrada;Salida;Duración')
     expect(lines).toHaveLength(6)
+    expect(lines[1]).toBe('Camioneta Toyota Hilux SRV - 02 AB102CD;Depósito central - Parque Industrial Pilar;Antes del período;08/10/2026 02:00:00;≥ 2 h 0 min')
+    expect(lines[5]).toBe('Utilitario Fiat Fiorino - 03 AB103CD;Depósito central - Parque Industrial Pilar;15/10/2026 11:00:00;Sigue adentro;≥ 4 h 0 min')
     expect(lines[2]).toBe(
       'Furgón Renault Master - 01 AB101CD;Depósito central - Parque Industrial Pilar;13/10/2026 09:00:00;13/10/2026 09:45:00;45 min',
     )

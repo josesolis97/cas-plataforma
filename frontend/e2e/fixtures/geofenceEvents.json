@@ -1,0 +1,11 @@
+[
+  { "id": 101, "deviceId": 3, "type": "geofenceEnter", "eventTime": "2026-10-15T14:00:00.000+00:00", "positionId": 0, "geofenceId": 1, "attributes": {} },
+  { "id": 102, "deviceId": 2, "type": "geofenceEnter", "eventTime": "2026-10-14T13:00:00.000+00:00", "positionId": 0, "geofenceId": 2, "attributes": {} },
+  { "id": 103, "deviceId": 1, "type": "geofenceEnter", "eventTime": "2026-10-14T15:00:00.000+00:00", "positionId": 0, "geofenceId": 2, "attributes": {} },
+  { "id": 104, "deviceId": 2, "type": "geofenceExit", "eventTime": "2026-10-14T15:30:00.000+00:00", "positionId": 0, "geofenceId": 2, "attributes": {} },
+  { "id": 105, "deviceId": 1, "type": "geofenceExit", "eventTime": "2026-10-14T16:20:00.000+00:00", "positionId": 0, "geofenceId": 2, "attributes": {} },
+  { "id": 106, "deviceId": 1, "type": "geofenceEnter", "eventTime": "2026-10-14T16:00:00.000+00:00", "positionId": 0, "geofenceId": 2, "attributes": {} },
+  { "id": 107, "deviceId": 1, "type": "geofenceEnter", "eventTime": "2026-10-13T12:00:00.000+00:00", "positionId": 0, "geofenceId": 1, "attributes": {} },
+  { "id": 108, "deviceId": 1, "type": "geofenceExit", "eventTime": "2026-10-13T12:45:00.000+00:00", "positionId": 0, "geofenceId": 1, "attributes": {} },
+  { "id": 109, "deviceId": 2, "type": "geofenceExit", "eventTime": "2026-10-08T05:00:00.000+00:00", "positionId": 0, "geofenceId": 1, "attributes": {} }
+]
