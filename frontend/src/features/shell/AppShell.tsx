@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils'
 import { useLive } from '@/stores/live'
 import { EventToasts } from './EventToasts'
 import { InstallButton } from './InstallButton'
-import { isGroupActive, isNavActive, navLayout } from './navLayout'
+import { isGroupActive, isNavActive, navLayout, splitForPhone } from './navLayout'
 import { UserMenu } from './UserMenu'
 
 const SOCKET_META = {
@@ -26,6 +26,9 @@ const SOCKET_META = {
   connecting: { label: 'Conectando', color: '#f59e0b' },
   closed: { label: 'Sin conexión', color: '#ef4444' },
 } as const
+
+/** Ítems inline que entran en teléfono junto al logo y los controles de la derecha */
+const PHONE_INLINE = 3
 
 const NAV_ITEMS = [
   { to: '/', icon: <Radio />, label: 'En vivo' },
@@ -52,6 +55,7 @@ export function AppShell() {
   const initial = useLiveConnection()
   usePushRefresh()
   const { inline, more } = navLayout(NAV_ITEMS, !!user?.admin)
+  const { pinned, spill } = splitForPhone(inline, PHONE_INLINE)
   useAlertSound()
 
   // Sesión que ya estaba iniciada al abrir la app (el ingreso con contraseña lo registra useLogin)
@@ -62,8 +66,8 @@ export function AppShell() {
 
   return (
     <div className="flex h-full flex-col bg-bg">
-      <header className="relative z-30 flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface-solid/95 px-3 backdrop-blur sm:gap-5 sm:px-4">
-        <div className="flex items-center gap-2.5">
+      <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-line bg-surface-solid/95 px-2 backdrop-blur sm:gap-5 sm:px-4">
+        <div className="flex shrink-0 items-center gap-2.5">
           <LogoMark className="size-7" />
           <span className="hidden items-baseline gap-2 lg:flex">
             <span className="text-[19px] font-bold leading-none tracking-[-0.04em]">cas</span>
@@ -73,14 +77,18 @@ export function AppShell() {
           </span>
         </div>
 
-        <nav className="flex shrink-0 items-center gap-1 rounded-xl border border-line bg-elevated p-1">
-          {inline.map((i) => (
+        <nav className="flex min-w-0 items-center gap-1 rounded-xl border border-line bg-elevated p-1 max-sm:gap-0 max-sm:border-0 max-sm:bg-transparent max-sm:p-0">
+          {pinned.map((i) => (
             <NavItem key={i.to} to={i.to} icon={i.icon} label={i.label} />
           ))}
-          {more.length > 0 && <MoreMenu items={more} />}
+          {/* Los ítems que no entran en teléfono se ven desde sm; en teléfono se listan en "Más" */}
+          {spill.map((i) => (
+            <NavItem key={i.to} to={i.to} icon={i.icon} label={i.label} className="max-sm:hidden" />
+          ))}
+          {(more.length > 0 || spill.length > 0) && <MoreMenu items={more} phoneItems={spill} />}
         </nav>
 
-        <div className="ml-auto flex items-center gap-2 sm:gap-4">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-4">
           <InstallButton />
           <NotificationsMenu />
           <SocketStatus />
@@ -117,18 +125,23 @@ export function AppShell() {
 }
 
 const NAV_BASE =
-  'flex h-7 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-sm font-medium leading-none transition-all [&_svg]:size-4 [&_svg]:shrink-0'
+  'flex h-7 items-center justify-center gap-1.5 max-sm:h-10 max-sm:min-w-10 whitespace-nowrap rounded-lg px-2.5 text-sm font-medium leading-none transition-all [&_svg]:size-4 [&_svg]:shrink-0'
 const navState = (active: boolean) =>
   active
     ? 'bg-brand/15 text-brand shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-brand)_35%,transparent)]'
     : 'text-muted hover:text-fg'
 
 /** Secciones secundarias agrupadas; el disparador se marca activo si la ruta es una de ellas */
-function MoreMenu({ items }: { items: typeof NAV_ITEMS }) {
+function MoreMenu({ items, phoneItems }: { items: typeof NAV_ITEMS; phoneItems: typeof NAV_ITEMS }) {
   const [open, setOpen] = useState(false)
+  const { pathname } = useLocation()
   const active = isGroupActive(
-    useLocation().pathname,
+    pathname,
     items.map((i) => i.to),
+  )
+  const phoneActive = isGroupActive(
+    pathname,
+    phoneItems.map((i) => i.to),
   )
   return (
     <Popover
@@ -141,7 +154,14 @@ function MoreMenu({ items }: { items: typeof NAV_ITEMS }) {
           type="button"
           title="Más secciones"
           aria-label="Más secciones"
-          className={cn(NAV_BASE, navState(active))}
+          className={cn(
+            NAV_BASE,
+            navState(active || phoneActive),
+            // Sin ítems agrupados, desde sm el disparador sobra
+            items.length === 0 && 'sm:hidden',
+            // Un ítem que desde sm está inline no debe marcar el disparador
+            !active && phoneActive && 'sm:bg-transparent sm:text-muted sm:shadow-none',
+          )}
         >
           <MoreHorizontal />
           <span className="max-sm:hidden">Más</span>
@@ -149,12 +169,14 @@ function MoreMenu({ items }: { items: typeof NAV_ITEMS }) {
       )}
     >
       <div className="flex flex-col gap-1 p-1.5">
-        {items.map((i) => (
+        {[...phoneItems.map((i) => ({ ...i, phoneOnly: true })), ...items.map((i) => ({ ...i, phoneOnly: false }))].map((i) => (
           <NavLink
             key={i.to}
             to={i.to}
             onClick={() => setOpen(false)}
-            className={({ isActive }) => cn(NAV_BASE, 'justify-start', navState(isActive))}
+            className={({ isActive }) =>
+              cn(NAV_BASE, 'justify-start max-sm:h-10 max-sm:px-2.5', navState(isActive), i.phoneOnly && 'sm:hidden')
+            }
           >
             {i.icon}
             {i.label}
@@ -165,7 +187,17 @@ function MoreMenu({ items }: { items: typeof NAV_ITEMS }) {
   )
 }
 
-function NavItem({ to, icon, label }: { to: string; icon: React.ReactNode; label: string }) {
+function NavItem({
+  to,
+  icon,
+  label,
+  className,
+}: {
+  to: string
+  icon: React.ReactNode
+  label: string
+  className?: string
+}) {
   // La regla de activo es propia (isNavActive): NavLink no sabe que /units/:id también es "En vivo"
   const active = isNavActive(to, useLocation().pathname)
   return (
@@ -175,7 +207,7 @@ function NavItem({ to, icon, label }: { to: string; icon: React.ReactNode; label
       aria-label={label}
       title={label}
       aria-current={active ? 'page' : undefined}
-      className={cn(NAV_BASE, navState(active))}
+      className={cn(NAV_BASE, navState(active), className)}
     >
       {icon}
       <span className="max-sm:hidden">{label}</span>
@@ -237,7 +269,7 @@ function Clock() {
     return () => clearInterval(t)
   }, [])
   return (
-    <div className="hidden text-right leading-none md:block">
+    <div className="hidden text-right leading-none lg:block">
       <div className="data text-sm font-medium">{now.format('HH:mm:ss')}</div>
       <div className="eyebrow mt-1 !text-[9px]">{now.format('ddd D MMM')}</div>
     </div>

@@ -22,7 +22,7 @@ export function UserMenu() {
           title="Cuenta"
           aria-label={`Cuenta de ${userDisplayName(user)}`}
           className={cn(
-            'flex size-8 items-center justify-center rounded-full transition-shadow hover:ring-2 hover:ring-brand/40',
+            'flex size-10 sm:size-8 items-center justify-center rounded-full transition-shadow hover:ring-2 hover:ring-brand/40',
             open && 'ring-2 ring-brand/60',
           )}
         >
