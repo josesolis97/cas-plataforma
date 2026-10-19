@@ -301,7 +301,10 @@ function FilterMenu({
   useEffect(() => {
     if (!open) return
     const close = (e: MouseEvent | KeyboardEvent) => {
-      if (shouldCloseMenu(e, ref.current, !!document.querySelector('[role="dialog"]'))) setOpen(false)
+      if (!shouldCloseMenu(e, ref.current, !!document.querySelector('[role="dialog"]'))) return
+      // Esc consumido: las capas de más afuera (el cajón de la lista) no deben cerrarse también
+      if (e.type === 'keydown') e.preventDefault()
+      setOpen(false)
     }
     document.addEventListener('mousedown', close)
     document.addEventListener('keydown', close)

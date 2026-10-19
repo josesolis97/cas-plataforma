@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 import { MapContext, type MapContextValue } from './context'
 import { MapErrorBoundary } from './MapErrorBoundary'
 import { addMapImages } from './images'
+import { exposeMapForE2E } from './testHook'
 import './worker'
 import { buildMapStyles, GLYPHS, initialStyleId, type MapStyleDef, type MapStyleGroup } from './styles'
 
@@ -98,6 +99,7 @@ function MapCanvasInner({ center, zoom, className, children, controls, controlsC
       attributionControl: { compact: true },
     })
     mapRef.current = map
+    exposeMapForE2E(map)
     map.addControl(new NavigationControl({ visualizePitch: true }), 'bottom-right')
     map.addControl(new ScaleControl({ unit: 'metric' }), 'bottom-right')
     let disposed = false
@@ -168,7 +170,10 @@ function StylePicker({
   useEffect(() => {
     if (!open) return
     const close = (e: MouseEvent | KeyboardEvent) => {
-      if (shouldCloseMenu(e, ref.current, !!document.querySelector('[role="dialog"]'))) setOpen(false)
+      if (!shouldCloseMenu(e, ref.current, !!document.querySelector('[role="dialog"]'))) return
+      // Esc consumido: las capas de más afuera (el cajón de la lista) no deben cerrarse también
+      if (e.type === 'keydown') e.preventDefault()
+      setOpen(false)
     }
     document.addEventListener('mousedown', close)
     document.addEventListener('keydown', close)

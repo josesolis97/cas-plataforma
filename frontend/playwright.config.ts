@@ -37,7 +37,7 @@ export default defineConfig({
   // Built bundle served by `vite preview`: faster and steadier than the dev server. The proxy to
   // Traccar exists in vite.config.ts but nothing is ever sent to it because every /api call is intercepted.
   webServer: {
-    command: `npm run build && npx vite preview --port ${PORT} --strictPort --host 127.0.0.1`,
+    command: `VITE_E2E=1 npm run build && npx vite preview --port ${PORT} --strictPort --host 127.0.0.1`,
     url: BASE_URL,
     reuseExistingServer: !process.env.CI,
     timeout: 180_000,

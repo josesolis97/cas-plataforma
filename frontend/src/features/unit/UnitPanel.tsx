@@ -72,10 +72,16 @@ export function UnitPanel({ unit, position, state, follow, onToggleFollow, onClo
             </span>
           </div>
         </div>
-        <Button variant="ghost" size="icon-sm" onClick={() => setSharing(true)} title="Compartir ubicación">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="md:max-lg:size-10"
+          onClick={() => setSharing(true)}
+          title="Compartir ubicación"
+        >
           <Share2 />
         </Button>
-        <Button variant="ghost" size="icon-sm" onClick={onClose} title="Cerrar">
+        <Button variant="ghost" size="icon-sm" className="md:max-lg:size-10" onClick={onClose} title="Cerrar">
           <X />
         </Button>
       </header>
