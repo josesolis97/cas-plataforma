@@ -37,7 +37,7 @@ export function InstallMenuItem({ onDone }: { onDone: () => void }) {
         onDone()
         void promptInstall()
       }}
-      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-muted transition-colors hover:bg-hover hover:text-fg sm:hidden"
+      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-sm text-muted transition-colors hover:bg-hover hover:text-fg sm:hidden"
     >
       <MonitorDown className="size-4" />
       Instalar app

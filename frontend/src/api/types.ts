@@ -286,6 +286,8 @@ export interface PlatformApi {
   /** Abre una sesión de solo lectura con el token de un link compartido (reemplaza la sesión actual del navegador) */
   loginWithToken(token: string): Promise<User>
   logout(): Promise<void>
+  /** Cambia la contraseña del usuario de la sesión; verifica antes la actual (falla con 401 si es incorrecta o con `totp_required` si la cuenta pide código) */
+  changePassword(current: string, next: string, code?: string): Promise<void>
   getUnits(): Promise<Unit[]>
   /** Cambia atributos de la unidad sin tocar los demás; null borra el atributo */
   updateUnitAttributes(unitId: number, patch: Record<string, unknown>): Promise<Unit>

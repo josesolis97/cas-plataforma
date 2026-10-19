@@ -57,3 +57,17 @@ export function useClearSessionData(enabled: boolean) {
     qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' && q.queryKey[0] !== 'server' })
   }, [enabled, qc])
 }
+
+/**
+ * Cambia la contraseña de la cuenta en sesión; la sesión no cambia, así que no hay caché que invalidar.
+ * Las contraseñas viajan como variables de la mutación: no se retienen (gcTime 0) y se limpian al desmontar.
+ */
+export function useChangePassword() {
+  const m = useMutation({
+    gcTime: 0,
+    mutationFn: (v: { current: string; next: string; code?: string }) => api.changePassword(v.current, v.next, v.code),
+  })
+  const { reset } = m
+  useEffect(() => reset, [reset])
+  return m
+}
