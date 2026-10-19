@@ -287,8 +287,9 @@ function Results({ events, from, to, names, fileName }: ResultsProps) {
 
       {filtered.length > 0 && view === 'unit' && (
         <GeofenceByUnit
-          stays={stays}
+          stays={all}
           minStayMs={minStayMs}
+          onlyComplete={onlyComplete}
           from={from}
           to={to}
           names={names}

@@ -118,16 +118,22 @@ export function insideMs(stays: Stay[], from: Date, to: Date, now = Date.now()):
   return toUnitStays(stays, from, to, { minStayMs: 0, now }).reduce((t, u) => t + u.totals.insideMs, 0)
 }
 
-/** Estadía en la vista por unidad, con el traslado desde que se salió de la última geocerca */
+/** Estadía en la vista por unidad, con el tiempo entre geocercas que la precede */
 export interface UnitStay extends Stay {
-  /** Tiempo afuera de toda geocerca antes de esta entrada; null si no aplica (primera, solapada o de antes del período) */
-  travelMs: number | null
+  /**
+   * Tiempo desde que la unidad salió de TODAS las geocercas hasta esta entrada. No es tiempo de manejo: incluye
+   * paradas fuera de geocercas. Se calcula una sola vez sobre la línea de tiempo completa de la unidad (con las
+   * estadías de borde y las cortas), así que no cambia con los filtros de pantalla. null = no hay estadía previa,
+   * la entrada cae adentro de otra geocerca o la estadía viene de antes del período; no es lo mismo que 0.
+   */
+  gapMs: number | null
 }
 
 export interface UnitStaysTotals {
   entries: number
   insideMs: number
-  travelMs: number
+  /** Suma de los `gapMs` de las estadías mostradas; null si ninguna tiene */
+  gapMs: number | null
 }
 
 export interface UnitStays {
@@ -152,40 +158,50 @@ function unionMs(spans: { spanStart: number; spanEnd: number }[], min: number, m
 }
 
 /**
- * Estadías por unidad con traslado y totales. El traslado se calcula sobre las estadías que quedan después de
- * filtrar las cortas, y mide el tiempo fuera de TODAS las geocercas (unión de intervalos), así una geocerca grande
- * no corta un viaje. Las estadías que tocan un borde del período nunca se descartan: solo tienen un mínimo.
+ * Estadías por unidad con el tiempo entre geocercas y totales. El hueco de cada estadía se calcula sobre todas las
+ * estadías de la unidad y mide el tiempo fuera de TODAS las geocercas (unión de intervalos), así una geocerca grande
+ * no corta un viaje. Recién después se filtra lo que se muestra (`minStayMs`, `onlyComplete`): las estadías que tocan
+ * un borde del período nunca se descartan por duración, y los totales salen solo de las filas mostradas.
  */
 export function toUnitStays(
   stays: Stay[],
   from: Date,
   to: Date,
-  { minStayMs = DEFAULT_MIN_STAY_MS, now = Date.now() }: { minStayMs?: number; now?: number } = {},
+  {
+    minStayMs = DEFAULT_MIN_STAY_MS,
+    onlyComplete = false,
+    now = Date.now(),
+  }: { minStayMs?: number; onlyComplete?: boolean; now?: number } = {},
 ): UnitStays[] {
   const byUnit = new Map<number, Stay[]>()
-  for (const s of applyMinStay(stays, minStayMs)) byUnit.set(s.unitId, [...(byUnit.get(s.unitId) ?? []), s])
+  for (const s of stays) byUnit.set(s.unitId, [...(byUnit.get(s.unitId) ?? []), s])
 
   const limit = Math.min(to.getTime(), now)
-  return [...byUnit]
-    .sort(([a], [b]) => a - b)
-    .map(([unitId, list]) => {
-      const ordered = [...list].sort((a, b) => a.spanStart - b.spanStart || a.geofenceId - b.geofenceId)
-      const totals: UnitStaysTotals = { entries: 0, insideMs: 0, travelMs: 0 }
-      // Hasta cuándo hubo alguna geocerca cubriendo a la unidad
-      let covered: number | null = null
-      const rows = ordered.map((s): UnitStay => {
-        let travelMs: number | null = null
-        if (!s.beforePeriod) {
-          // Entrar a una geocerca estando adentro de otra no es un traslado
-          travelMs = covered === null || s.spanStart < covered ? null : s.spanStart - covered
-          totals.entries++
-          totals.travelMs += travelMs ?? 0
-        }
-        covered = Math.max(covered ?? s.spanEnd, s.spanEnd)
-        return { ...s, travelMs }
-      })
-      // Tiempo adentro de la unidad: unión de las estadías, no la suma por geocerca (que cuenta doble lo solapado)
-      totals.insideMs = unionMs(ordered, from.getTime(), limit)
-      return { unitId, stays: rows, totals }
+  const out: UnitStays[] = []
+  for (const [unitId, list] of [...byUnit].sort(([a], [b]) => a - b)) {
+    const ordered = [...list].sort((a, b) => a.spanStart - b.spanStart || a.geofenceId - b.geofenceId)
+    // Hasta cuándo hubo alguna geocerca cubriendo a la unidad, contando todas las estadías
+    let covered: number | null = null
+    const timeline = ordered.map((s): UnitStay => {
+      // Entrar a una geocerca estando adentro de otra no es tiempo entre geocercas
+      const gapMs = s.beforePeriod || covered === null || s.spanStart < covered ? null : s.spanStart - covered
+      covered = Math.max(covered ?? s.spanEnd, s.spanEnd)
+      return { ...s, gapMs }
     })
+
+    const shown = applyMinStay(onlyComplete ? timeline.filter((s) => s.complete) : timeline, minStayMs) as UnitStay[]
+    if (shown.length === 0) continue
+    const gaps = shown.flatMap((s) => (s.gapMs === null ? [] : [s.gapMs]))
+    out.push({
+      unitId,
+      stays: shown,
+      totals: {
+        entries: shown.filter((s) => !s.beforePeriod).length,
+        // Tiempo adentro de la unidad: unión de las estadías, no la suma por geocerca (que cuenta doble lo solapado)
+        insideMs: unionMs(shown, from.getTime(), limit),
+        gapMs: gaps.length ? gaps.reduce((t, g) => t + g, 0) : null,
+      },
+    })
+  }
+  return out
 }

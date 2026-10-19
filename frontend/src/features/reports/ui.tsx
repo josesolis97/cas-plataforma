@@ -84,8 +84,12 @@ export function Stat({ label, value }: { label: string; value: string }) {
   )
 }
 
-export function Th({ children, className }: { children: ReactNode; className?: string }) {
-  return <th className={cn('whitespace-nowrap px-4 py-2 font-medium', className)}>{children}</th>
+export function Th({ children, className, title }: { children: ReactNode; className?: string; title?: string }) {
+  return (
+    <th className={cn('whitespace-nowrap px-4 py-2 font-medium', className)} title={title}>
+      {children}
+    </th>
+  )
 }
 
 export function Td({ children, className, title }: { children: ReactNode; className?: string; title?: string }) {

@@ -188,8 +188,8 @@ describe('totalsByGeofence', () => {
 describe('toUnitStays', () => {
   it('computes travel between stays as time outside every geofence', () => {
     const u = unit(flat(iv(1, 10, '09:00', '10:00'), iv(1, 20, '10:45', '11:00')))
-    expect(u.stays.map((s) => s.travelMs)).toEqual([null, 45 * MIN])
-    expect(u.totals).toEqual({ entries: 2, insideMs: 75 * MIN, travelMs: 45 * MIN })
+    expect(u.stays.map((s) => s.gapMs)).toEqual([null, 45 * MIN])
+    expect(u.totals).toEqual({ entries: 2, insideMs: 75 * MIN, gapMs: 45 * MIN })
   })
 
   it('does not count travel while inside a nested geofence', () => {
@@ -200,8 +200,8 @@ describe('toUnitStays', () => {
         iv(1, 2, '11:00', '11:30'),
       ),
     )
-    expect(u.stays.map((s) => s.travelMs)).toEqual([null, null, 30 * MIN])
-    expect(u.totals.travelMs).toBe(30 * MIN)
+    expect(u.stays.map((s) => s.gapMs)).toEqual([null, null, 30 * MIN])
+    expect(u.totals.gapMs).toBe(30 * MIN)
   })
 
   it('counts time inside as the union of overlapping stays', () => {
@@ -212,39 +212,52 @@ describe('toUnitStays', () => {
 
   it('handles overlapping non-nested geofences', () => {
     const u = unit(flat(iv(1, 1, '09:00', '10:00'), iv(1, 2, '09:30', '10:30'), iv(1, 3, '11:00', '11:30')))
-    expect(u.stays.map((s) => s.travelMs)).toEqual([null, null, 30 * MIN])
-    expect(u.totals).toEqual({ entries: 3, insideMs: 120 * MIN, travelMs: 30 * MIN })
+    expect(u.stays.map((s) => s.gapMs)).toEqual([null, null, 30 * MIN])
+    expect(u.totals).toEqual({ entries: 3, insideMs: 120 * MIN, gapMs: 30 * MIN })
   })
 
-  it('drops stays shorter than minStay and measures travel from the previous kept stay', () => {
+  it('a short visit dropped by minStay does not inflate the next gap', () => {
     const u = unit(flat(iv(1, 10, '09:00', '10:00'), iv(1, 20, '10:10', '10:11'), iv(1, 30, '10:40', '11:00')), 2 * MIN)
     expect(u.stays.map((s) => s.geofenceId)).toEqual([10, 30])
-    expect(u.stays[1].travelMs).toBe(40 * MIN)
-    expect(u.totals).toEqual({ entries: 2, insideMs: 80 * MIN, travelMs: 40 * MIN })
+    // el hueco se mide desde la salida de la visita corta (aunque no se muestre), no desde la 10
+    expect(u.stays[1].gapMs).toBe(29 * MIN)
+    expect(u.totals).toEqual({ entries: 2, insideMs: 80 * MIN, gapMs: 29 * MIN })
   })
 
   it('keeps short stays when minStay is 0', () => {
     expect(unit(iv(1, 10, '09:00', '09:01')).stays).toHaveLength(1)
   })
 
-  it('leaves travel null on the first kept stay when minStay removes the earlier one', () => {
+  it('keeps the gap of a stay whose earlier neighbour is dropped by minStay', () => {
     const u = unit(flat(iv(1, 10, '09:00', '09:01'), iv(1, 20, '10:00', '11:00')), 2 * MIN)
-    expect(u.stays[0]).toMatchObject({ geofenceId: 20, travelMs: null })
-    expect(u.totals.travelMs).toBe(0)
+    expect(u.stays[0]).toMatchObject({ geofenceId: 20, gapMs: 59 * MIN })
+  })
+
+  it('anchors a gap on an orphan exit, with or without the complete-only filter', () => {
+    const events = flat([ev(1, 10, 'exit', '09:00')], iv(1, 20, '10:00', '11:00'))
+    const all = unit(events)
+    const complete = toUnitStays(stays(events), FROM, TO, { minStayMs: 0, onlyComplete: true, now: NOW })[0]
+    expect(all.stays.map((s) => s.gapMs)).toEqual([null, 60 * MIN])
+    expect(complete.stays.map((s) => [s.geofenceId, s.gapMs])).toEqual([[20, 60 * MIN]])
+    expect(complete.totals.gapMs).toBe(60 * MIN)
+  })
+
+  it('reports no gap total (null, not zero) when no shown stay has a previous one', () => {
+    expect(unit(iv(1, 10, '09:00', '10:00')).totals.gapMs).toBeNull()
   })
 
   it('never filters an edge stay by minStay', () => {
     const u = unit(flat(iv(1, 10, '07:00', '08:01'), iv(1, 20, '08:30', '09:00'), iv(1, 30, '17:59', null)), 2 * MIN)
     expect(u.stays.map((s) => s.geofenceId)).toEqual([10, 20, 30])
     // el traslado cuenta desde el fin de la estadía recortada; la que viene de antes no tiene traslado
-    expect(u.stays.map((s) => s.travelMs)).toEqual([null, 29 * MIN, 539 * MIN])
+    expect(u.stays.map((s) => s.gapMs)).toEqual([null, 29 * MIN, 539 * MIN])
     expect(u.stays[0]).toMatchObject({ beforePeriod: true, durationMs: MIN })
   })
 
   it('does not count a beforePeriod stay as an entry', () => {
     const u = unit(flat(iv(1, 10, '07:00', '09:00'), iv(1, 20, '09:20', '10:00')))
     expect(u.totals.entries).toBe(1)
-    expect(u.stays[1].travelMs).toBe(20 * MIN)
+    expect(u.stays[1].gapMs).toBe(20 * MIN)
   })
 
   it('isolates units from each other and sorts them by id', () => {
@@ -255,8 +268,8 @@ describe('toUnitStays', () => {
       { minStayMs: 0, now: NOW },
     )
     expect([a.unitId, b.unitId]).toEqual([1, 2])
-    expect(a.stays[1].travelMs).toBe(30 * MIN)
-    expect(b.totals.travelMs).toBe(0)
+    expect(a.stays[1].gapMs).toBe(30 * MIN)
+    expect(b.totals.gapMs).toBeNull()
   })
 
   it('handles a zero-length stay', () => {
@@ -280,8 +293,8 @@ describe('toUnitStays', () => {
       flat(iv(1, 1, '07:00', '08:00'), iv(1, 2, '08:00', '09:00'), iv(1, 3, '09:00', null)),
     ]
     for (const list of cases) {
-      const { insideMs, travelMs } = unit(list).totals
-      expect(insideMs + travelMs).toBeLessThanOrEqual(TO.getTime() - FROM.getTime())
+      const { insideMs, gapMs } = unit(list).totals
+      expect(insideMs + (gapMs ?? 0)).toBeLessThanOrEqual(TO.getTime() - FROM.getTime())
     }
   })
 })
@@ -315,7 +328,7 @@ describe('min stay', () => {
   it('defaults to showing everything, so Resumen and Por unidad agree with the chronological table', () => {
     expect(DEFAULT_MIN_STAY_MS).toBe(0)
     const kept = applyMinStay(list, DEFAULT_MIN_STAY_MS)
-    const units = toUnitStays(kept, FROM, TO, { minStayMs: DEFAULT_MIN_STAY_MS, now: NOW })
+    const units = toUnitStays(list, FROM, TO, { minStayMs: DEFAULT_MIN_STAY_MS, now: NOW })
     expect(kept).toHaveLength(list.length)
     expect(units.reduce((n, u) => n + u.stays.length, 0)).toBe(list.length)
     expect(insideMs(kept, FROM, TO, NOW)).toBe(units.reduce((t, u) => t + u.totals.insideMs, 0))
@@ -324,7 +337,7 @@ describe('min stay', () => {
   it('Resumen and Por unidad agree for any shared min stay', () => {
     for (const min of [0, 2 * MIN, 10 * MIN]) {
       const kept = applyMinStay(list, min)
-      const units = toUnitStays(kept, FROM, TO, { minStayMs: min, now: NOW })
+      const units = toUnitStays(list, FROM, TO, { minStayMs: min, now: NOW })
       expect(units.reduce((n, u) => n + u.stays.length, 0)).toBe(kept.length)
       expect(insideMs(kept, FROM, TO, NOW)).toBe(units.reduce((t, u) => t + u.totals.insideMs, 0))
     }

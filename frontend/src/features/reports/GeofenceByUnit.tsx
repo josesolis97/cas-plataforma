@@ -16,13 +16,17 @@ import {
 } from './intervalsExport'
 import { Empty, ExportButtons, Td, Th } from './ui'
 
+const GAP_HELP =
+  'Tiempo desde que salió de una geocerca hasta que entró a la siguiente. Incluye paradas fuera de geocercas.'
+
 /** Filas que se dibujan; el CSV y el Excel llevan todas */
 const MAX_ROWS = 1000
 
-/** Estadías agrupadas por unidad, con el traslado entre una y otra; la duración mínima la elige la pantalla de resultados */
+/** Estadías agrupadas por unidad, con el tiempo entre geocercas; la duración mínima la elige la pantalla de resultados */
 export function GeofenceByUnit({
   stays,
   minStayMs,
+  onlyComplete,
   from,
   to,
   names,
@@ -30,6 +34,7 @@ export function GeofenceByUnit({
 }: {
   stays: Stay[]
   minStayMs: number
+  onlyComplete: boolean
   from: Date
   to: Date
   names: StayNames
@@ -37,10 +42,10 @@ export function GeofenceByUnit({
 }) {
   const units = useMemo(
     () =>
-      toUnitStays(stays, from, to, { minStayMs }).sort((a, b) =>
+      toUnitStays(stays, from, to, { minStayMs, onlyComplete }).sort((a, b) =>
         names.unit(a.unitId).localeCompare(names.unit(b.unitId), 'es', { numeric: true }),
       ),
-    [stays, from, to, minStayMs, names],
+    [stays, from, to, minStayMs, onlyComplete, names],
   )
   const total = units.reduce((n, u) => n + u.stays.length, 0)
   let left = MAX_ROWS
@@ -81,8 +86,8 @@ function UnitBlock({ unit, rows, names }: { unit: UnitStays; rows: UnitStay[]; n
       <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-line px-4 py-2.5">
         <span className="text-sm font-semibold">{names.unit(unit.unitId)}</span>
         <span className="data text-xs text-muted">
-          {t.entries} {t.entries === 1 ? 'entrada' : 'entradas'} · adentro {formatDuration(t.insideMs)} · en traslado{' '}
-          {formatDuration(t.travelMs)}
+          {t.entries} {t.entries === 1 ? 'entrada' : 'entradas'} · adentro {formatDuration(t.insideMs)} · entre geocercas{' '}
+          {t.gapMs === null ? '—' : formatDuration(t.gapMs)}
         </span>
       </summary>
       <div className="overflow-x-auto">
@@ -93,7 +98,9 @@ function UnitBlock({ unit, rows, names }: { unit: UnitStays; rows: UnitStay[]; n
               <Th>Entrada</Th>
               <Th>Salida</Th>
               <Th className="text-right">Duración</Th>
-              <Th className="text-right">Traslado</Th>
+              <Th className="text-right" title={GAP_HELP}>
+                Entre geocercas
+              </Th>
             </tr>
           </thead>
           <tbody>
@@ -105,7 +112,7 @@ function UnitBlock({ unit, rows, names }: { unit: UnitStays; rows: UnitStay[]; n
                 <Td className="data text-right" title={s.complete ? undefined : 'Al menos'}>
                   {durationText(s)}
                 </Td>
-                <Td className="data text-right">{s.travelMs === null ? '—' : formatDuration(s.travelMs)}</Td>
+                <Td className="data text-right">{s.gapMs === null ? '—' : formatDuration(s.gapMs)}</Td>
               </tr>
             ))}
           </tbody>
@@ -125,7 +132,7 @@ function downloadByUnitXlsx(units: UnitStays[], names: StayNames, file: string) 
         { header: 'Entrada', width: 20 },
         { header: 'Salida', width: 20 },
         { header: 'Duración', width: 12 },
-        { header: 'Traslado', width: 12 },
+        { header: 'Entre geocercas', width: 16 },
         { header: 'Duración parcial', width: 16 },
       ],
       rows: unitStaysXlsxRows(units, names),
@@ -136,7 +143,7 @@ function downloadByUnitXlsx(units: UnitStays[], names: StayNames, file: string) 
         { header: 'Unidad', width: 24 },
         { header: 'Entradas', width: 10 },
         { header: 'Tiempo adentro', width: 14 },
-        { header: 'Traslado', width: 12 },
+        { header: 'Entre geocercas', width: 16 },
       ],
       rows: unitStaysXlsxTotals(units, names),
     },

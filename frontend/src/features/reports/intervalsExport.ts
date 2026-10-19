@@ -59,7 +59,7 @@ export const geofenceTotalsXlsxRows = (totals: GeofenceTotals[], names: StayName
 
 // Por unidad
 
-export const UNIT_STAYS_CSV_HEADER = ['Unidad', 'Geocerca', 'Entrada', 'Salida', 'Duración', 'Traslado']
+export const UNIT_STAYS_CSV_HEADER = ['Unidad', 'Geocerca', 'Entrada', 'Salida', 'Duración', 'Entre geocercas']
 
 /** Filas del CSV: solo estadías, para poder filtrar; los totales por unidad van en el Excel */
 export const unitStaysCsvRows = (units: UnitStays[], names: StayNames): string[][] =>
@@ -70,7 +70,7 @@ export const unitStaysCsvRows = (units: UnitStays[], names: StayNames): string[]
       entryText(s),
       exitText(s),
       durationText(s),
-      s.travelMs === null ? '' : formatDuration(s.travelMs),
+      s.gapMs === null ? '' : formatDuration(s.gapMs),
     ]),
   )
 
@@ -82,10 +82,10 @@ export const unitStaysXlsxRows = (units: UnitStays[], names: StayNames): Cell[][
       entryCell(s),
       exitCell(s),
       xlsxDuration(s.durationMs),
-      s.travelMs === null ? '' : xlsxDuration(s.travelMs),
+      s.gapMs === null ? '' : xlsxDuration(s.gapMs),
       s.complete ? 'No' : 'Sí',
     ]),
   )
 
 export const unitStaysXlsxTotals = (units: UnitStays[], names: StayNames): Cell[][] =>
-  units.map((u) => [names.unit(u.unitId), u.totals.entries, xlsxDuration(u.totals.insideMs), xlsxDuration(u.totals.travelMs)])
+  units.map((u) => [names.unit(u.unitId), u.totals.entries, xlsxDuration(u.totals.insideMs), u.totals.gapMs === null ? '' : xlsxDuration(u.totals.gapMs)])

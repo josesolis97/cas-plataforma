@@ -106,24 +106,24 @@ describe('per unit view', () => {
     {
       unitId: 1,
       stays: [
-        { ...stay({}), travelMs: null },
-        { ...stay({ geofenceId: 20, end: null, stillInside: true, complete: false, durationMs: 30 * MIN }), travelMs: 45 * MIN },
+        { ...stay({}), gapMs: null },
+        { ...stay({ geofenceId: 20, end: null, stillInside: true, complete: false, durationMs: 30 * MIN }), gapMs: 45 * MIN },
       ],
-      totals: { entries: 2, insideMs: 120 * MIN, travelMs: 45 * MIN },
+      totals: { entries: 2, insideMs: 120 * MIN, gapMs: 45 * MIN },
     },
-    { unitId: 2, stays: [{ ...stay({ unitId: 2 }), travelMs: null }], totals: { entries: 1, insideMs: 90 * MIN, travelMs: 0 } },
+    { unitId: 2, stays: [{ ...stay({ unitId: 2 }), gapMs: null }], totals: { entries: 1, insideMs: 90 * MIN, gapMs: null } },
   ]
 
-  it('csv: adds the travel column and keeps every row a stay, with no totals rows', () => {
+  it('csv: adds the Entre geocercas column and keeps every row a stay, with no totals rows', () => {
     const rows = unitStaysCsvRows(units, names)
-    expect(UNIT_STAYS_CSV_HEADER).toEqual(['Unidad', 'Geocerca', 'Entrada', 'Salida', 'Duración', 'Traslado'])
+    expect(UNIT_STAYS_CSV_HEADER).toEqual(['Unidad', 'Geocerca', 'Entrada', 'Salida', 'Duración', 'Entre geocercas'])
     expect(rows[0][5]).toBe('')
     expect(rows[1][5]).toBe('45 min')
     expect(rows).toHaveLength(3)
     expect(rows.map((r) => r[0])).toEqual(['U1', 'U1', 'U2'])
   })
 
-  it('xlsx: writes travel and partial flag as cells', () => {
+  it('xlsx: writes the gap and partial flag as cells', () => {
     const rows = unitStaysXlsxRows(units, names)
     expect(rows).toHaveLength(3)
     expect(rows[0][5]).toBe('')
@@ -138,6 +138,9 @@ describe('per unit view', () => {
       ['U2', 1],
     ])
     expect(rows[0][2]).toMatchObject({ value: 120 / 1440, format: '[h]:mm:ss' })
+    // sin hueco previo no hay tiempo entre geocercas: celda vacía, no cero
+    expect(rows[1][3]).toBe('')
+    expect(rows[0][3]).toMatchObject({ value: 45 / 1440 })
   })
 })
 
