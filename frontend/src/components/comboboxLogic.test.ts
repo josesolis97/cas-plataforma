@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { effectiveValue, filterOptions, moveActive, panelRect, placement, type OptionGroup } from './comboboxLogic'
+import { effectiveValue, filterOptions, moveActive, panelRect, placement, selectableOptions, type OptionGroup } from './comboboxLogic'
 
 const groups: OptionGroup[] = [
   { label: 'Norte', options: [{ value: '1', label: 'Camión 1', keywords: 'Norte' }, { value: '2', label: 'Grúa' }] },
@@ -100,4 +100,20 @@ describe('effectiveValue', () => {
   it('keeps a known value', () => expect(effectiveValue('1', opts)).toBe('1'))
   it('treats an unknown value as empty', () => expect(effectiveValue('9', opts)).toBe(''))
   it('keeps empty as empty', () => expect(effectiveValue('', opts)).toBe(''))
+})
+
+describe('selectableOptions', () => {
+  it('flattens in order and leaves out disabled options', () => {
+    const gs: OptionGroup[] = [
+      { options: [{ value: 'x', label: 'Actual', disabled: true }, { value: '', label: 'Sin padre' }] },
+      { label: 'G', options: [{ value: '1', label: 'Uno' }] },
+    ]
+    expect(selectableOptions(gs).map((o) => o.value)).toEqual(['', '1'])
+  })
+})
+
+describe('effectiveValue with disabled options', () => {
+  it('keeps a disabled current value so it is still shown', () => {
+    expect(effectiveValue('x', [{ options: [{ value: 'x', label: 'Actual', disabled: true }] }])).toBe('x')
+  })
 })

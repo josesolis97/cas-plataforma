@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { shouldCloseMenu, shouldYieldTo } from './popover'
 
-const node = (inside: boolean, inDialog = false) => ({ closest: (sel: string) => (inDialog && sel === '[role="dialog"]' ? {} : null), inside })
+const node = (inside: boolean, inDialog = false, inPanel = false) => ({
+  closest: (sel: string) => ((inDialog && sel.includes('[role="dialog"]')) || (inPanel && sel.includes('[data-floating-panel]')) ? {} : null),
+  inside,
+})
 const menu = { contains: (t: { inside: boolean }) => t.inside }
 
 describe('shouldCloseMenu', () => {
@@ -13,6 +16,9 @@ describe('shouldCloseMenu', () => {
   })
   it('keeps the menu open on a mousedown inside a portaled dialog', () => {
     expect(shouldCloseMenu({ type: 'mousedown', target: node(false, true) }, menu, true)).toBe(false)
+  })
+  it('keeps the menu open on a mousedown inside a floating panel', () => {
+    expect(shouldCloseMenu({ type: 'mousedown', target: node(false, false, true) }, menu, false)).toBe(false)
   })
   it('closes on Escape only when no dialog is open', () => {
     expect(shouldCloseMenu({ type: 'keydown', key: 'Escape' }, menu, false)).toBe(true)

@@ -1,6 +1,7 @@
 import { Check, ChevronUp, Layers } from 'lucide-react'
 import { Map as MLMap, NavigationControl, ScaleControl, type StyleSpecification } from 'maplibre-gl'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { shouldCloseMenu } from '@/lib/popover'
 import { useServerInfo } from '@/features/auth/hooks'
 import { cn } from '@/lib/utils'
 import { MapContext, type MapContextValue } from './context'
@@ -166,15 +167,14 @@ function StylePicker({
 
   useEffect(() => {
     if (!open) return
-    const close = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false)
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (shouldCloseMenu(e, ref.current, !!document.querySelector('[role="dialog"]'))) setOpen(false)
     }
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
     document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', esc)
+    document.addEventListener('keydown', close)
     return () => {
       document.removeEventListener('mousedown', close)
-      document.removeEventListener('keydown', esc)
+      document.removeEventListener('keydown', close)
     }
   }, [open])
 

@@ -5,6 +5,8 @@ export interface ComboOption {
   label: string
   /** Texto extra por el que también se encuentra la opción (p. ej. el nombre de su grupo) */
   keywords?: string
+  /** Se muestra pero no se puede elegir ni se llega con el teclado */
+  disabled?: boolean
 }
 
 export interface OptionGroup {
@@ -79,4 +81,9 @@ export function panelRect(trigger: Rect, viewport: { width: number; height: numb
 /** Un valor que no está entre las opciones cuenta como vacío (el input requerido bloquea el envío) */
 export function effectiveValue(value: string, groups: OptionGroup[]): string {
   return groups.some((g) => g.options.some((o) => o.value === value)) ? value : ''
+}
+
+/** Opciones elegibles en orden, sin las deshabilitadas: es la lista que recorre el teclado */
+export function selectableOptions(groups: OptionGroup[]): ComboOption[] {
+  return groups.flatMap((g) => g.options).filter((o) => !o.disabled)
 }

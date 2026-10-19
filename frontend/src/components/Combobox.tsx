@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { shouldCloseMenu, useExclusiveOpen } from '@/lib/popover'
 import { cn } from '@/lib/utils'
-import { effectiveValue, filterOptions, moveActive, panelRect, type OptionGroup, type PanelRect } from './comboboxLogic'
+import { effectiveValue, filterOptions, moveActive, panelRect, selectableOptions, type OptionGroup, type PanelRect } from './comboboxLogic'
 import { fieldClass } from './ui/input'
 
 // Alto deseado del panel (buscador + lista); se recorta al espacio libre de la ventana
@@ -19,13 +19,15 @@ interface Props {
   placeholder: string
   required?: boolean
   disabled?: boolean
+  /** Clases extra del botón (p. ej. un alto menor) */
+  className?: string
 }
 
 /**
  * Selector con búsqueda, patrón ARIA combobox + listbox. El panel vive en la página (no es el popup del SO:
  * en Chrome, las listas nativas largas se abren en otra ventana y se cierran solas en pantallas de ~768px).
  */
-export function Combobox({ id, name, value, onChange, groups, placeholder, required, disabled }: Props) {
+export function Combobox({ id, name, value, onChange, groups, placeholder, required, disabled, className }: Props) {
   const uid = useId()
   const listId = `${uid}-list`
   const wrap = useRef<HTMLDivElement>(null)
@@ -43,7 +45,7 @@ export function Combobox({ id, name, value, onChange, groups, placeholder, requi
   })
 
   const shown = useMemo(() => filterOptions(groups, query), [groups, query])
-  const flat = useMemo(() => shown.flatMap((g) => g.options), [shown])
+  const flat = useMemo(() => selectableOptions(shown), [shown])
   const current = useMemo(() => effectiveValue(value, groups), [groups, value])
   const selected = useMemo(() => groups.flatMap((g) => g.options).find((o) => o.value === current), [groups, current])
   const valueId = `${uid}-value`
@@ -90,7 +92,7 @@ export function Combobox({ id, name, value, onChange, groups, placeholder, requi
     setActive(
       Math.max(
         0,
-        groups.flatMap((g) => g.options).findIndex((o) => o.value === current),
+        selectableOptions(groups).findIndex((o) => o.value === current),
       ),
     )
     setOpen(true)
@@ -162,9 +164,9 @@ export function Combobox({ id, name, value, onChange, groups, placeholder, requi
             show()
           }
         }}
-        className={cn(fieldClass, 'flex items-center justify-between gap-2 pr-3 text-left')}
+        className={cn(fieldClass, 'flex items-center justify-between gap-2 pr-3 text-left', className)}
       >
-        <span id={valueId} className={cn('truncate', !selected && 'text-faint')}>
+        <span id={valueId} className={cn('truncate', (!selected || selected.value === '') && 'text-faint')}>
           {selected?.label ?? placeholder}
         </span>
         <ChevronDown className="size-4 shrink-0 text-muted" aria-hidden />
@@ -184,6 +186,7 @@ export function Combobox({ id, name, value, onChange, groups, placeholder, requi
         createPortal(
           <div
             ref={panel}
+            data-floating-panel
             style={{
               position: 'fixed',
               top: place.top,
@@ -218,7 +221,13 @@ export function Combobox({ id, name, value, onChange, groups, placeholder, requi
               {flat.length === 0 && <p className="px-3 py-2 text-sm text-muted">Sin resultados</p>}
               {shown.map((g, gi) => {
                 const items = g.options.map((o) => {
-                  const i = indexOf.get(o.value)!
+                  const i = o.disabled ? -1 : indexOf.get(o.value)!
+                  if (o.disabled)
+                    return (
+                      <div key={o.value} role="option" aria-disabled onMouseDown={(e) => e.preventDefault()} aria-selected={o.value === current} className="truncate px-3 py-1.5 text-sm text-faint">
+                        {o.label}
+                      </div>
+                    )
                   return (
                     <div
                       key={o.value}

@@ -1,8 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronDown, SlidersHorizontal, Search, X } from 'lucide-react'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { shouldCloseMenu } from '@/lib/popover'
 import { UnitAvatar } from '@/components/StateBadge'
-import { Input, Label, Select } from '@/components/ui/input'
+import { Combobox } from '@/components/Combobox'
+import { Input, Label } from '@/components/ui/input'
 import { toCategory } from '@/lib/categories'
 import { deviceLabel } from '@/lib/devices'
 import { formatAgo, formatSpeed } from '@/lib/format'
@@ -10,6 +12,7 @@ import { STATE_META, STATE_ORDER, type UnitState } from '@/lib/status'
 import { useInView } from '@/lib/useInView'
 import { cn } from '@/lib/utils'
 import { useAddress } from '@/features/unit/useAddress'
+import { groupFilterOptions, valueFilterOptions } from './filterOptions'
 import type { UnitRow } from './useUnitRows'
 import type { ValueFilterState } from './valueFilter'
 
@@ -293,17 +296,18 @@ function FilterMenu({
     [groupNames],
   )
 
+  const groupChoices = useMemo(() => groupFilterOptions(options, NO_GROUP), [options])
+
   useEffect(() => {
     if (!open) return
-    const close = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false)
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (shouldCloseMenu(e, ref.current, !!document.querySelector('[role="dialog"]'))) setOpen(false)
     }
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
     document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', esc)
+    document.addEventListener('keydown', close)
     return () => {
       document.removeEventListener('mousedown', close)
-      document.removeEventListener('keydown', esc)
+      document.removeEventListener('keydown', close)
     }
   }, [open])
 
@@ -332,22 +336,13 @@ function FilterMenu({
           {groupNames.size > 0 && (
             <div className="space-y-1.5">
               <Label htmlFor="group-filter">Grupo</Label>
-              <Select
+              <Combobox
                 id="group-filter"
                 value={String(groupFilter)}
-                onChange={(e) => {
-                  const v = e.target.value
-                  onGroupFilter(v === 'all' || v === 'none' ? v : Number(v))
-                }}
-              >
-                <option value="all">Todos los grupos</option>
-                {options.map(([id, name]) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-                <option value="none">{NO_GROUP}</option>
-              </Select>
+                onChange={(v) => onGroupFilter(v === 'all' || v === 'none' ? v : Number(v))}
+                groups={groupChoices}
+                placeholder="Todos los grupos"
+              />
             </div>
           )}
           <ValueFilterSelect
@@ -405,19 +400,12 @@ function ValueFilterSelect({
     () => [...filter.counts.entries()].sort((a, b) => a[0].localeCompare(b[0], 'es', { numeric: true })),
     [filter.counts],
   )
+  const choices = useMemo(() => valueFilterOptions(options, all, none), [options, all, none])
   if (options.length === 0) return null
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id}>{label}</Label>
-      <Select id={id} value={filter.value} onChange={(e) => filter.onChange(e.target.value)}>
-        <option value="all">{all}</option>
-        {options.map(([value, count]) => (
-          <option key={value} value={value}>
-            {value} ({count})
-          </option>
-        ))}
-        <option value="none">{none}</option>
-      </Select>
+      <Combobox id={id} value={filter.value} onChange={filter.onChange} groups={choices} placeholder={all} />
     </div>
   )
 }
