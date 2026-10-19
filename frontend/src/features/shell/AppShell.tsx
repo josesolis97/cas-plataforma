@@ -1,6 +1,6 @@
 import { ClipboardList, History, Link2, MoreHorizontal, Radio, ShieldCheck, Users, WifiOff } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { NavLink, Outlet, useLocation } from 'react-router'
+import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { isUnreachable } from '@/api'
 import { LogoMark } from '@/components/Logo'
 import { Popover } from '@/components/Popover'
@@ -55,7 +55,13 @@ export function AppShell() {
   return (
     <div className="flex h-full flex-col bg-bg">
       <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-line bg-surface-solid/95 px-2 backdrop-blur sm:gap-5 sm:px-4">
-        <div className="flex shrink-0 items-center gap-2.5">
+        {/* El logo vuelve al inicio, como en cualquier sitio */}
+        <Link
+          to="/"
+          aria-label="Ir al inicio"
+          title="Ir al inicio"
+          className="flex shrink-0 items-center gap-2.5 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand"
+        >
           <LogoMark className="size-7" />
           <span className="hidden items-baseline gap-2 lg:flex">
             <span className="text-[19px] font-bold leading-none tracking-[-0.04em]">cas</span>
@@ -63,7 +69,7 @@ export function AppShell() {
               Plataforma GPS
             </span>
           </span>
-        </div>
+        </Link>
 
         <nav className="flex shrink-0 items-center gap-1 rounded-xl border border-line bg-elevated p-1 max-sm:gap-0 max-sm:border-0 max-sm:bg-transparent max-sm:p-0">
           {pinned.map((i) => (
