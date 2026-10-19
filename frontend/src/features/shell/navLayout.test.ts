@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isGroupActive, isNavActive, navLayout } from './navLayout'
+import { isGroupActive, isNavActive, navLayout, splitForPhone } from './navLayout'
 
 describe('isGroupActive', () => {
   it('matches exact paths and nested routes', () => {
@@ -48,5 +48,20 @@ describe('isNavActive', () => {
   })
   it('makes a group active through a unit page too', () => {
     expect(isGroupActive('/units/5', ['/'])).toBe(true)
+  })
+})
+
+describe('splitForPhone', () => {
+  const list = ['a', 'b', 'c', 'd', 'e']
+  it('pins the first `max` items and spills the rest', () => {
+    expect(splitForPhone(list, 3)).toEqual({ pinned: ['a', 'b', 'c'], spill: ['d', 'e'] })
+  })
+  it('spills nothing when everything fits', () => {
+    expect(splitForPhone(['a', 'b'], 3)).toEqual({ pinned: ['a', 'b'], spill: [] })
+  })
+  it('does not mutate the input', () => {
+    const input = [...list]
+    splitForPhone(input, 2)
+    expect(input).toEqual(list)
   })
 })
