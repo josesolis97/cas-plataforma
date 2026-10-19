@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils'
 
 const TABS = [
   { to: '/reports', label: 'Geocercas' },
-  { to: '/reports/inputs', label: 'Entradas y salidas' },
+  { to: '/reports/inputs', label: 'Sensores' },
   { to: '/reports/km', label: 'Kilometraje' },
 ]
 
@@ -36,7 +36,7 @@ export function ReportTabs() {
   )
 }
 
-/** Sub-vistas de un reporte ya generado (Por día | Viajes, Resumen | Detalle…) */
+/** Sub-vistas de un reporte ya generado (Por día | Viajes, Cronológico | Por unidad | Resumen…) */
 export function SubTabs<T extends string>({
   tabs,
   value,

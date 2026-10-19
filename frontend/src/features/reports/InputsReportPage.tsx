@@ -107,7 +107,7 @@ export function InputsReportPage() {
         <ReportTabs />
         <form onSubmit={submit} className="glass space-y-3 rounded-2xl p-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-base font-semibold">Entradas y salidas</h2>
+            <h2 className="text-base font-semibold">Sensores</h2>
             <p className="text-xs text-muted">
               Con los nombres configurados en cada unidad. Los sensores ocultos no aparecen.
             </p>
@@ -267,7 +267,7 @@ function Results({ activations, unitName, scopeName, search }: ResultsProps) {
 }
 
 const reportFileName = (scopeName: string, search: ReportSearch, ext: string) =>
-  exportFileName('entradas', [scopeName], search.from, search.to, ext)
+  exportFileName('sensores', [scopeName], search.from, search.to, ext)
 
 function downloadInputsXlsx(
   activations: UnitActivation[],
