@@ -226,19 +226,26 @@ export const traccarApi: PlatformApi = {
     await request('/api/session', { method: 'DELETE' })
   },
 
-  async changePassword(current, next) {
-    const { email } = await request<TraccarUser>('/api/session')
+  async changePassword(current, next, code) {
+    const session = await request<TraccarUser>('/api/session')
+    // Defensa en profundidad: la interfaz ya oculta la opción a las cuentas temporales
+    if (session.temporary) throw new ApiError(403, 'server', 'Las cuentas temporales no pueden cambiar la contraseña')
     // Verificar la actual reabre la sesión (misma cookie de Traccar, sin cambios en el estado del cliente)
+    const body = new URLSearchParams({ email: session.email, password: current })
+    if (code) body.set('code', code)
     let raw: TraccarUser
     try {
       raw = await request<TraccarUser>('/api/session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ email, password: current }),
+        body,
       })
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
-        throw new ApiError(401, 'unauthorized', e.code === 'totp_required' ? 'La cuenta usa verificación en dos pasos: no se puede cambiar la contraseña desde acá' : 'La contraseña actual es incorrecta')
+        if (e.code === 'totp_required') {
+          throw new ApiError(401, 'totp_required', code ? 'El código o la contraseña actual son incorrectos' : 'Tu cuenta usa verificación en dos pasos. Ingresá el código de verificación.')
+        }
+        throw new ApiError(401, 'unauthorized', 'La contraseña actual es incorrecta')
       }
       throw e
     }
@@ -246,7 +253,15 @@ export const traccarApi: PlatformApi = {
     // readonly si el usuario de la sesión es igual (User.compare) al enviado, y compare ignora hashedPassword y salt.
     // Por eso el PUT debe ser el objeto crudo sin tocar, con `password` como única diferencia: cualquier otro campo
     // distinto (o un usuario ya mapeado) se rechaza.
-    await request(`/api/users/${raw.id}`, sendJson('PUT', { ...raw, password: next }), FRIENDLY)
+    try {
+      await request(`/api/users/${raw.id}`, sendJson('PUT', { ...raw, password: next }), FRIENDLY)
+    } catch (e) {
+      // Con la contraseña ya verificada, un 400/403 suele ser una edición concurrente del usuario que rompe esa comparación
+      if (e instanceof ApiError && (e.status === 400 || e.status === 403)) {
+        throw new ApiError(e.status, 'server', 'No se pudo guardar la contraseña. Reintentá.')
+      }
+      throw e
+    }
   },
 
   async getUnits() {

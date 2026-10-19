@@ -58,9 +58,16 @@ export function useClearSessionData(enabled: boolean) {
   }, [enabled, qc])
 }
 
-/** Cambia la contraseña de la cuenta en sesión; la sesión no cambia, así que no hay caché que invalidar */
+/**
+ * Cambia la contraseña de la cuenta en sesión; la sesión no cambia, así que no hay caché que invalidar.
+ * Las contraseñas viajan como variables de la mutación: no se retienen (gcTime 0) y se limpian al desmontar.
+ */
 export function useChangePassword() {
-  return useMutation({
-    mutationFn: (v: { current: string; next: string }) => api.changePassword(v.current, v.next),
+  const m = useMutation({
+    gcTime: 0,
+    mutationFn: (v: { current: string; next: string; code?: string }) => api.changePassword(v.current, v.next, v.code),
   })
+  const { reset } = m
+  useEffect(() => reset, [reset])
+  return m
 }
