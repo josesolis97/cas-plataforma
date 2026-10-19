@@ -1,5 +1,5 @@
 import { KeyRound, LogOut } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Popover } from '@/components/Popover'
 import { useLogout, useSession } from '@/features/auth/hooks'
 import { cn } from '@/lib/utils'
@@ -13,6 +13,14 @@ export function UserMenu() {
   const logout = useLogout()
   const [open, setOpen] = useState(false)
   const [changingPassword, setChangingPassword] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const wasChanging = useRef(false)
+
+  // useModal devolvería el foco al ítem del menú, que ya no existe: se lleva al avatar al cerrar el diálogo
+  useEffect(() => {
+    if (wasChanging.current && !changingPassword) triggerRef.current?.focus()
+    wasChanging.current = changingPassword
+  }, [changingPassword])
 
   return (
     <>
@@ -22,6 +30,7 @@ export function UserMenu() {
         trigger={(props) => (
           <button
             {...props}
+            ref={triggerRef}
             type="button"
             title="Cuenta"
             aria-label={`Cuenta de ${userDisplayName(user)}`}
@@ -66,14 +75,14 @@ export function UserMenu() {
               logout.mutate()
               setOpen(false)
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-muted transition-colors hover:bg-hover hover:text-fg"
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-sm text-muted transition-colors hover:bg-hover hover:text-fg sm:py-2"
           >
             <LogOut className="size-4" />
             Salir
           </button>
         </div>
       </Popover>
-    {changingPassword && <ChangePasswordDialog onClose={() => setChangingPassword(false)} />}
+      {changingPassword && <ChangePasswordDialog onClose={() => setChangingPassword(false)} />}
     </>
   )
 }
