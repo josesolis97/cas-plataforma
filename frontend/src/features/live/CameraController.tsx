@@ -2,6 +2,7 @@ import { LngLatBounds } from 'maplibre-gl'
 import { useEffect, useRef } from 'react'
 import { useMapContext } from '@/components/map/context'
 import type { UnitFeature } from '@/components/map/UnitsLayer'
+import { overlayInsets } from './layout'
 
 interface Props {
   features: UnitFeature[]
@@ -9,18 +10,8 @@ interface Props {
   follow: boolean
 }
 
-const DESKTOP_SIDEBAR = 360
-const DESKTOP_PANEL = 420
-
-const isMobile = () => window.matchMedia('(max-width: 767px)').matches
-
-/** Espacio que ocupan los paneles flotantes sobre el mapa */
-function overlayPadding(container: HTMLElement, withPanel: boolean) {
-  if (isMobile()) {
-    return { top: 0, left: 0, right: 0, bottom: withPanel ? container.clientHeight * 0.55 : 0 }
-  }
-  return { top: 0, bottom: 0, left: DESKTOP_SIDEBAR, right: withPanel ? DESKTOP_PANEL : 0 }
-}
+const insets = (container: HTMLElement, withPanel: boolean) =>
+  overlayInsets(window.innerWidth, container.clientHeight, withPanel)
 
 /** Encuadra la flota al inicio, vuela a la unidad elegida y la sigue si "follow" está activo */
 export function CameraController({ features, selected, follow }: Props) {
@@ -35,13 +26,13 @@ export function CameraController({ features, selected, follow }: Props) {
       mapCtx.map.jumpTo({
         center: [features[0].lng, features[0].lat],
         zoom: 14,
-        padding: overlayPadding(mapCtx.map.getContainer(), false),
+        padding: insets(mapCtx.map.getContainer(), false),
       })
       return
     }
     const bounds = new LngLatBounds()
     for (const f of features) bounds.extend([f.lng, f.lat])
-    const pad = overlayPadding(mapCtx.map.getContainer(), false)
+    const pad = insets(mapCtx.map.getContainer(), false)
     mapCtx.map.fitBounds(bounds, {
       padding: { top: 60 + pad.top, bottom: 60 + pad.bottom, left: 60 + pad.left, right: 60 + pad.right },
       maxZoom: 15,
@@ -52,7 +43,7 @@ export function CameraController({ features, selected, follow }: Props) {
   useEffect(() => {
     if (!mapCtx || !selected) {
       if (lastSelectedId.current !== null && mapCtx) {
-        mapCtx.map.easeTo({ padding: overlayPadding(mapCtx.map.getContainer(), false) })
+        mapCtx.map.easeTo({ padding: insets(mapCtx.map.getContainer(), false) })
       }
       lastSelectedId.current = null
       return
@@ -62,9 +53,9 @@ export function CameraController({ features, selected, follow }: Props) {
     if (lastSelectedId.current !== selected.id) {
       lastSelectedId.current = selected.id
       fitted.current = true
-      map.flyTo({ center, zoom: Math.max(map.getZoom(), 15), padding: overlayPadding(map.getContainer(), true), duration: 900 })
+      map.flyTo({ center, zoom: Math.max(map.getZoom(), 15), padding: insets(map.getContainer(), true), duration: 900 })
     } else if (follow) {
-      map.easeTo({ center, padding: overlayPadding(map.getContainer(), true), duration: 600 })
+      map.easeTo({ center, padding: insets(map.getContainer(), true), duration: 600 })
     }
   }, [mapCtx, selected, follow])
 

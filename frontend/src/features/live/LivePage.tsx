@@ -101,6 +101,9 @@ export function LivePage() {
   // La unidad seleccionada se muestra aunque no pertenezca al grupo filtrado
   const selectedRow = allRows.find((r) => r.unit.id === selectedId)
   const selectedFeature = features.find((f) => f.id === selectedId) ?? null
+  // En tablet (md-lg) la lista cede el lugar al panel de la unidad y pasa a ser un cajón, como en móvil
+  // (ver listDocked en ./layout: las clases de abajo deben seguir los mismos cortes)
+  const listCompact = selectedRow !== undefined
 
   const select = useCallback(
     (id: number) => {
@@ -133,7 +136,7 @@ export function LivePage() {
         className="absolute inset-0"
         center={center}
         zoom={server.data?.zoom ?? 12}
-        controlsClassName="md:left-[364px]"
+        controlsClassName={listCompact ? 'lg:left-[364px]' : 'md:left-[364px]'}
         controls={
           <button
             onClick={() => setShowGeofences(!showGeofences)}
@@ -169,13 +172,16 @@ export function LivePage() {
         )}
       </MapCanvas>
 
-      {/* Panel lateral flotante; en móvil es un cajón deslizable */}
+      {/* Panel lateral flotante; en móvil (y en tablet con una unidad abierta) es un cajón deslizable */}
       <aside
         className={cn(
           'glass absolute z-20 flex flex-col overflow-hidden rounded-2xl transition-transform',
           'bottom-3 left-3 top-3 w-[340px]',
-          'max-md:bottom-2 max-md:left-2 max-md:top-2 max-md:w-[min(22rem,88vw)]',
-          !listOpen && 'max-md:-translate-x-[calc(100%+1rem)]',
+          listCompact
+            ? 'max-lg:bottom-2 max-lg:left-2 max-lg:top-2 max-lg:z-30 max-lg:w-[min(22rem,88vw)]'
+            : 'max-md:bottom-2 max-md:left-2 max-md:top-2 max-md:w-[min(22rem,88vw)]',
+          !listOpen &&
+            (listCompact ? 'max-lg:-translate-x-[calc(100%+1rem)]' : 'max-md:-translate-x-[calc(100%+1rem)]'),
         )}
       >
         <div className="flex gap-5 border-b border-line px-4 pt-3">
@@ -232,11 +238,16 @@ export function LivePage() {
           )}
         </div>
       </aside>
-      {listOpen && <div className="absolute inset-0 z-10 bg-black/40 md:hidden" onClick={() => setListOpen(false)} />}
+      {listOpen && (
+        <div
+          className={cn('absolute inset-0 z-10 bg-black/40', listCompact ? 'md:max-lg:z-[25] lg:hidden' : 'md:hidden')}
+          onClick={() => setListOpen(false)}
+        />
+      )}
 
       <Button
         variant="outline"
-        className="glass absolute left-3 top-3 z-10 md:hidden"
+        className={cn('glass absolute left-3 top-3 z-10', listCompact ? 'lg:hidden' : 'md:hidden')}
         onClick={() => setListOpen((o) => !o)}
       >
         {listOpen ? <X /> : <List />}
