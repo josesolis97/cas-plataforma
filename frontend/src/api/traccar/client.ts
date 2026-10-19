@@ -226,6 +226,29 @@ export const traccarApi: PlatformApi = {
     await request('/api/session', { method: 'DELETE' })
   },
 
+  async changePassword(current, next) {
+    const { email } = await request<TraccarUser>('/api/session')
+    // Verificar la actual reabre la sesión (misma cookie de Traccar, sin cambios en el estado del cliente)
+    let raw: TraccarUser
+    try {
+      raw = await request<TraccarUser>('/api/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ email, password: current }),
+      })
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) {
+        throw new ApiError(401, 'unauthorized', e.code === 'totp_required' ? 'La cuenta usa verificación en dos pasos: no se puede cambiar la contraseña desde acá' : 'La contraseña actual es incorrecta')
+      }
+      throw e
+    }
+    // Los usuarios cliente son `readonly`. En Traccar 6.16.0 BaseObjectResource.update solo omite el chequeo de
+    // readonly si el usuario de la sesión es igual (User.compare) al enviado, y compare ignora hashedPassword y salt.
+    // Por eso el PUT debe ser el objeto crudo sin tocar, con `password` como única diferencia: cualquier otro campo
+    // distinto (o un usuario ya mapeado) se rechaza.
+    await request(`/api/users/${raw.id}`, sendJson('PUT', { ...raw, password: next }), FRIENDLY)
+  },
+
   async getUnits() {
     return (await request<TraccarDevice[]>('/api/devices')).map(toUnit)
   },

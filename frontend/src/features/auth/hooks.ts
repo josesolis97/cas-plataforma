@@ -57,3 +57,10 @@ export function useClearSessionData(enabled: boolean) {
     qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' && q.queryKey[0] !== 'server' })
   }, [enabled, qc])
 }
+
+/** Cambia la contraseña de la cuenta en sesión; la sesión no cambia, así que no hay caché que invalidar */
+export function useChangePassword() {
+  return useMutation({
+    mutationFn: (v: { current: string; next: string }) => api.changePassword(v.current, v.next),
+  })
+}
