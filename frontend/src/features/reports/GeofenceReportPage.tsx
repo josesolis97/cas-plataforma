@@ -12,6 +12,7 @@ import {
   useGroups,
 } from '@/features/live/useCatalog'
 import { Combobox } from '@/components/Combobox'
+import { Select } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { UnitSelect } from '@/features/live/UnitSelect'
 import { geofenceOptions } from './geofenceOptions'
@@ -26,7 +27,7 @@ import { GeofenceByUnit } from './GeofenceByUnit'
 import { GenerateButton, PeriodPresets, RangeError, RangeFields } from './form'
 import { DATETIME_FORMAT, rangeProblem, type PeriodPreset } from './period'
 import { Empty, ExportButtons, Field, ReportTabs, Stat, SubTabs, Td, Th } from './ui'
-import { insideMs, toStays, totalsByGeofence, type GeofenceTotals, type Stay } from './intervals'
+import { DEFAULT_MIN_STAY_MS, applyMinStay, insideMs, toStays, totalsByGeofence, type GeofenceTotals, type Stay } from './intervals'
 import {
   GEOFENCE_TOTALS_CSV_HEADER,
   STAYS_CSV_HEADER,
@@ -37,6 +38,7 @@ import {
   geofenceTotalsXlsxRows,
   staysCsvRows,
   staysXlsxRows,
+  stayNames,
   type StayNames,
 } from './intervalsExport'
 
@@ -132,13 +134,7 @@ export function GeofenceReportPage() {
   const fileName = (ext: string, report = 'geocercas') =>
     search ? exportFileName(report, [fileScope, fileGeofence], search.from, search.to, ext) : ''
   // Con identidad estable, las vistas que dependen de los nombres no recalculan en cada render
-  const names = useMemo(
-    () => ({
-      unit: (id: number) => unitName.get(id) ?? `Unidad ${id}`,
-      geofence: (id: number) => geofenceName.get(id) ?? `Geocerca eliminada (${id})`,
-    }),
-    [unitName, geofenceName],
-  )
+  const names = useMemo(() => stayNames(unitName, geofenceName), [unitName, geofenceName])
 
   const sortedGeofences = useMemo(
     () => [...(geofences ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'es', { numeric: true })),
@@ -203,6 +199,8 @@ export function GeofenceReportPage() {
   )
 }
 
+const MIN_STAY_OPTIONS = [0, 1, 2, 5, 10]
+
 type View = 'chrono' | 'unit' | 'summary'
 
 // El cronológico es lo que muestra el servidor: es la vista por defecto para que los números coincidan
@@ -225,9 +223,12 @@ function Results({ events, from, to, names, fileName }: ResultsProps) {
   // "Solo visitas completas" deja lo mismo que informa el servidor: sin las que tocan un borde del período
   const [onlyComplete, setOnlyComplete] = useState(false)
   const stays = useMemo(() => (onlyComplete ? all.filter((s) => s.complete) : all), [all, onlyComplete])
-  const totals = useMemo(() => totalsByGeofence(stays), [stays])
-  const totalMs = useMemo(() => insideMs(stays, from, to), [stays, from, to])
-  const units = new Set(stays.map((s) => s.unitId)).size
+  // La duración mínima es de Resumen y Por unidad, que siempre coinciden; el cronológico no la usa
+  const [minStayMs, setMinStayMs] = useState(DEFAULT_MIN_STAY_MS)
+  const filtered = useMemo(() => applyMinStay(stays, minStayMs), [stays, minStayMs])
+  const totals = useMemo(() => totalsByGeofence(filtered), [filtered])
+  const totalMs = useMemo(() => insideMs(filtered, from, to), [filtered, from, to])
+  const units = new Set(filtered.map((s) => s.unitId)).size
   // Las vistas salen de los mismos datos: cambiar de una a otra no vuelve a consultar
   const [view, setView] = useState<View>('chrono')
 
@@ -242,10 +243,27 @@ function Results({ events, from, to, names, fileName }: ResultsProps) {
             <Switch checked={onlyComplete} onChange={() => setOnlyComplete((v) => !v)} aria-label="Solo visitas completas" title="Oculta las estadías que empezaron antes del período o siguen adentro" />
             Solo visitas completas
           </label>
+          {view !== 'chrono' && (
+            <label className="flex items-center gap-2 text-xs text-muted">
+              Duración mínima
+              <Select
+                aria-label="Duración mínima"
+                value={minStayMs}
+                onChange={(e) => setMinStayMs(Number(e.target.value))}
+                className="w-auto"
+              >
+                {MIN_STAY_OPTIONS.map((m) => (
+                  <option key={m} value={m * 60_000}>
+                    {m === 0 ? 'Mostrar todas' : `${m} min`}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          )}
           {view === 'chrono' && (
             <ExportButtons
               onCsv={() => downloadCsv(fileName('csv'), [STAYS_CSV_HEADER, ...staysCsvRows(stays, names)])}
-              onXlsx={() => downloadStaysXlsx(stays, totals, names, fileName('xlsx'))}
+              onXlsx={() => downloadStaysXlsx(stays, totalsByGeofence(stays), names, fileName('xlsx'))}
             />
           )}
           {view === 'summary' && (
@@ -263,10 +281,14 @@ function Results({ events, from, to, names, fileName }: ResultsProps) {
       </div>
 
       {stays.length === 0 && <Empty>Sin visitas completas en ese período.</Empty>}
+      {stays.length > 0 && view !== 'chrono' && filtered.length === 0 && (
+        <Empty>Sin estadías de esa duración en el período.</Empty>
+      )}
 
-      {stays.length > 0 && view === 'unit' && (
+      {filtered.length > 0 && view === 'unit' && (
         <GeofenceByUnit
           stays={stays}
+          minStayMs={minStayMs}
           from={from}
           to={to}
           names={names}
@@ -274,12 +296,12 @@ function Results({ events, from, to, names, fileName }: ResultsProps) {
         />
       )}
 
-      {stays.length > 0 && view === 'summary' && (
+      {filtered.length > 0 && view === 'summary' && (
         <>
           <div className="grid grid-cols-3 gap-2 sm:gap-3">
-            <Stat label="Visitas" value={stays.length.toLocaleString('es-AR')} />
+            <Stat label="Visitas" value={filtered.length.toLocaleString('es-AR')} />
             <Stat label="Unidades" value={units.toLocaleString('es-AR')} />
-            <Stat label="Tiempo adentro" value={`${stays.some((s) => !s.complete) ? '≥ ' : ''}${formatDuration(totalMs)}`} />
+            <Stat label="Adentro (sin solapar)" value={`${filtered.some((s) => !s.complete) ? '≥ ' : ''}${formatDuration(totalMs)}`} />
           </div>
 
           <section className="glass overflow-hidden rounded-2xl">

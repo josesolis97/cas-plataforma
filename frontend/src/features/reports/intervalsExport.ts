@@ -8,6 +8,12 @@ export interface StayNames {
   geofence: (id: number) => string
 }
 
+/** Nombres para mostrar; el reporte de eventos solo trae ids, así que lo que no está en el catálogo cae a un texto genérico */
+export const stayNames = (units: Map<number, string>, geofences: Map<number, string>): StayNames => ({
+  unit: (id) => units.get(id) ?? `Unidad ${id}`,
+  geofence: (id) => geofences.get(id) ?? `Geocerca eliminada (${id})`,
+})
+
 export const BEFORE_PERIOD = 'Antes del período'
 export const STILL_INSIDE = 'Sigue adentro'
 

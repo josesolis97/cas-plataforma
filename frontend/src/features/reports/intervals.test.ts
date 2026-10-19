@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { UnitEvent } from '@/api'
-import { insideMs, toStays, toUnitStays, totalsByGeofence, type Stay } from './intervals'
+import { DEFAULT_MIN_STAY_MS, applyMinStay, insideMs, toStays, toUnitStays, totalsByGeofence, type Stay } from './intervals'
 
 const FROM = new Date('2026-03-02T08:00:00Z')
 const TO = new Date('2026-03-02T18:00:00Z')
@@ -98,12 +98,21 @@ describe('toStays', () => {
     expect(s).toMatchObject({ complete: true, durationMs: 0 })
   })
 
-  it('treats a second exit with no open enter as an orphan', () => {
+  it('drops an exit with no open enter after a closed visit, like the server', () => {
     const out = stays([ev(1, 10, 'enter', '09:00'), ev(1, 10, 'exit', '09:30'), ev(1, 10, 'exit', '10:00')])
-    expect(out.map((s) => [s.complete, s.beforePeriod])).toEqual([
-      [false, true],
-      [true, false],
-    ])
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ complete: true, start: at('09:00'), end: at('09:30') })
+  })
+
+  it('keeps only the first of two orphan exits, as a beforePeriod stay ending at it', () => {
+    const out = stays([ev(1, 10, 'exit', '09:00'), ev(1, 10, 'exit', '10:00')])
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ beforePeriod: true, complete: false, start: FROM.toISOString(), end: at('09:00') })
+  })
+
+  it('only the first event of a unit and geofence can be a beforePeriod exit', () => {
+    const out = stays([ev(1, 10, 'enter', '09:00'), ev(1, 10, 'enter', '09:10'), ev(1, 10, 'exit', '09:30'), ev(1, 10, 'exit', '09:40')])
+    expect(out.map((s) => s.beforePeriod)).toEqual([false])
   })
 
   it('keeps units and geofences apart', () => {
@@ -289,5 +298,35 @@ describe('insideMs', () => {
     const list = stays(flat(iv(1, 1, '09:00', '10:30'), iv(2, 1, '09:15', '09:45')))
     const sum = toUnitStays(list, FROM, TO, { minStayMs: 0, now: NOW }).reduce((t, u) => t + u.totals.insideMs, 0)
     expect(insideMs(list, FROM, TO, NOW)).toBe(sum)
+  })
+})
+
+describe('min stay', () => {
+  const list = stays(flat(iv(1, 10, '09:00', '09:01'), iv(1, 20, '10:00', '11:00'), [ev(2, 10, 'enter', '17:59')]))
+
+  it('applyMinStay drops short complete stays but never edge stays', () => {
+    expect(applyMinStay(list, 2 * MIN).map((s) => [s.unitId, s.geofenceId])).toEqual([
+      [1, 20],
+      [2, 10],
+    ])
+    expect(applyMinStay(list, 0)).toHaveLength(3)
+  })
+
+  it('defaults to showing everything, so Resumen and Por unidad agree with the chronological table', () => {
+    expect(DEFAULT_MIN_STAY_MS).toBe(0)
+    const kept = applyMinStay(list, DEFAULT_MIN_STAY_MS)
+    const units = toUnitStays(kept, FROM, TO, { minStayMs: DEFAULT_MIN_STAY_MS, now: NOW })
+    expect(kept).toHaveLength(list.length)
+    expect(units.reduce((n, u) => n + u.stays.length, 0)).toBe(list.length)
+    expect(insideMs(kept, FROM, TO, NOW)).toBe(units.reduce((t, u) => t + u.totals.insideMs, 0))
+  })
+
+  it('Resumen and Por unidad agree for any shared min stay', () => {
+    for (const min of [0, 2 * MIN, 10 * MIN]) {
+      const kept = applyMinStay(list, min)
+      const units = toUnitStays(kept, FROM, TO, { minStayMs: min, now: NOW })
+      expect(units.reduce((n, u) => n + u.stays.length, 0)).toBe(kept.length)
+      expect(insideMs(kept, FROM, TO, NOW)).toBe(units.reduce((t, u) => t + u.totals.insideMs, 0))
+    }
   })
 })

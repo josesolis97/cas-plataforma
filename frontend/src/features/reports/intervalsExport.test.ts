@@ -8,6 +8,7 @@ import {
   geofenceTotalsXlsxRows,
   staysCsvRows,
   staysXlsxRows,
+  stayNames,
   unitStaysCsvRows,
   unitStaysXlsxRows,
   unitStaysXlsxTotals,
@@ -137,5 +138,19 @@ describe('per unit view', () => {
       ['U2', 1],
     ])
     expect(rows[0][2]).toMatchObject({ value: 120 / 1440, format: '[h]:mm:ss' })
+  })
+})
+
+describe('stayNames', () => {
+  const resolve = stayNames(new Map([[1, 'Camión 1']]), new Map([[5, 'Depósito']]))
+
+  it('uses the catalog names', () => {
+    expect(resolve.unit(1)).toBe('Camión 1')
+    expect(resolve.geofence(5)).toBe('Depósito')
+  })
+
+  it('falls back to the id when the unit or geofence is not in the catalog', () => {
+    expect(resolve.unit(99)).toBe('Unidad 99')
+    expect(resolve.geofence(77)).toBe('Geocerca eliminada (77)')
   })
 })

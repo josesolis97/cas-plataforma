@@ -1,10 +1,9 @@
-import { useMemo, useState } from 'react'
-import { Select } from '@/components/ui/input'
+import { useMemo } from 'react'
 import { formatDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { downloadCsv } from './csv'
 import { downloadXlsx } from './excel'
-import { DEFAULT_MIN_STAY_MS, toUnitStays, type Stay, type UnitStay, type UnitStays } from './intervals'
+import { toUnitStays, type Stay, type UnitStay, type UnitStays } from './intervals'
 import {
   UNIT_STAYS_CSV_HEADER,
   durationText,
@@ -15,28 +14,27 @@ import {
   unitStaysXlsxTotals,
   type StayNames,
 } from './intervalsExport'
-import { Empty, ExportButtons, Field, Td, Th } from './ui'
+import { Empty, ExportButtons, Td, Th } from './ui'
 
 /** Filas que se dibujan; el CSV y el Excel llevan todas */
 const MAX_ROWS = 1000
 
-const MIN_STAY_OPTIONS = [0, 1, 2, 5, 10]
-
-/** Estadías agrupadas por unidad, con el traslado entre una y otra; recalcula en local al cambiar la duración mínima */
+/** Estadías agrupadas por unidad, con el traslado entre una y otra; la duración mínima la elige la pantalla de resultados */
 export function GeofenceByUnit({
   stays,
+  minStayMs,
   from,
   to,
   names,
   fileName,
 }: {
   stays: Stay[]
+  minStayMs: number
   from: Date
   to: Date
   names: StayNames
   fileName: (ext: string) => string
 }) {
-  const [minStayMs, setMinStayMs] = useState(DEFAULT_MIN_STAY_MS)
   const units = useMemo(
     () =>
       toUnitStays(stays, from, to, { minStayMs }).sort((a, b) =>
@@ -49,16 +47,7 @@ export function GeofenceByUnit({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <Field label="Duración mínima" htmlFor="bu-min-stay">
-          <Select id="bu-min-stay" value={minStayMs} onChange={(e) => setMinStayMs(Number(e.target.value))}>
-            {MIN_STAY_OPTIONS.map((m) => (
-              <option key={m} value={m * 60_000}>
-                {m === 0 ? 'Mostrar todas' : `${m} min`}
-              </option>
-            ))}
-          </Select>
-        </Field>
+      <div className="flex justify-end">
         <ExportButtons
           onCsv={() => downloadCsv(fileName('csv'), [UNIT_STAYS_CSV_HEADER, ...unitStaysCsvRows(units, names)])}
           onXlsx={() => downloadByUnitXlsx(units, names, fileName('xlsx'))}

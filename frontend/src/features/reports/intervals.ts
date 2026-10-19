@@ -1,7 +1,7 @@
 import type { UnitEvent } from '@/api'
 
-/** Estadías más cortas que esto se consideran pasadas y se ocultan por defecto en "Por unidad" */
-export const DEFAULT_MIN_STAY_MS = 2 * 60_000
+/** Duración mínima por defecto: 0 muestra todo, así Cronológico, Por unidad y Resumen coinciden */
+export const DEFAULT_MIN_STAY_MS = 0
 
 /** Estadía de una unidad dentro de una geocerca, medida contra el período del reporte */
 export interface Stay {
@@ -42,6 +42,8 @@ export function toStays(events: UnitEvent[], from: Date, to: Date, now = Date.no
     .sort((a, b) => a.time - b.time || a.i - b.i)
 
   const open = new Map<string, number>()
+  // Claves con algún evento ya visto: solo la primera salida huérfana de una clave es una estadía de antes
+  const seen = new Set<string>()
   const out: Stay[] = []
   const push = (unitId: number, geofenceId: number, start: number, end: number | null, edge: 'before' | 'inside' | null) => {
     const spanEnd = Math.max(start, end ?? limit)
@@ -61,9 +63,13 @@ export function toStays(events: UnitEvent[], from: Date, to: Date, now = Date.no
 
   for (const { e, time } of relevant) {
     const key = `${e.unitId}:${e.geofenceId}`
+    const first = !seen.has(key)
+    seen.add(key)
     if (e.type === 'geofenceEnter') open.set(key, time)
-    else if (!open.has(key)) push(e.unitId, e.geofenceId!, f, time, 'before')
-    else if (time >= open.get(key)!) {
+    else if (!open.has(key)) {
+      // Una salida sin entrada que no abre la serie (tras una visita cerrada u otra huérfana) se descarta
+      if (first) push(e.unitId, e.geofenceId!, f, time, 'before')
+    } else if (time >= open.get(key)!) {
       push(e.unitId, e.geofenceId!, open.get(key)!, time, null)
       open.delete(key)
     }
@@ -77,6 +83,10 @@ export function toStays(events: UnitEvent[], from: Date, to: Date, now = Date.no
     (a, b) => a.spanStart - b.spanStart || a.unitId - b.unitId || a.geofenceId - b.geofenceId,
   )
 }
+
+/** Descarta las visitas completas más cortas que `minStayMs`; las que tocan un borde del período nunca se descartan */
+export const applyMinStay = (stays: Stay[], minStayMs: number): Stay[] =>
+  stays.filter((s) => !s.complete || s.durationMs >= minStayMs)
 
 export interface GeofenceTotals {
   geofenceId: number
@@ -153,10 +163,7 @@ export function toUnitStays(
   { minStayMs = DEFAULT_MIN_STAY_MS, now = Date.now() }: { minStayMs?: number; now?: number } = {},
 ): UnitStays[] {
   const byUnit = new Map<number, Stay[]>()
-  for (const s of stays) {
-    if (s.complete && s.durationMs < minStayMs) continue
-    byUnit.set(s.unitId, [...(byUnit.get(s.unitId) ?? []), s])
-  }
+  for (const s of applyMinStay(stays, minStayMs)) byUnit.set(s.unitId, [...(byUnit.get(s.unitId) ?? []), s])
 
   const limit = Math.min(to.getTime(), now)
   return [...byUnit]
