@@ -1,0 +1,7 @@
+[
+  { "deviceId": 2, "deviceName": "Camioneta Toyota Hilux SRV - 02 AB102CD", "geofenceId": 2, "startTime": "2026-10-14T13:00:00.000+00:00", "endTime": "2026-10-14T15:30:00.000+00:00" },
+  { "deviceId": 3, "deviceName": "Utilitario Fiat Fiorino - 03 AB103CD", "geofenceId": 1, "startTime": "2026-10-15T14:00:00.000+00:00", "endTime": null },
+  { "deviceId": 1, "deviceName": "Furgón Renault Master - 01 AB101CD", "geofenceId": 2, "startTime": "2026-10-14T16:00:00.000+00:00", "endTime": "2026-10-14T16:20:00.000+00:00" },
+  { "deviceId": 1, "deviceName": "Furgón Renault Master - 01 AB101CD", "geofenceId": 1, "startTime": "2026-10-13T12:00:00.000+00:00", "endTime": "2026-10-13T12:45:00.000+00:00" },
+  { "deviceId": 2, "deviceName": "Camioneta Toyota Hilux SRV - 02 AB102CD", "geofenceId": 1, "startTime": "2026-10-07T20:00:00.000+00:00", "endTime": "2026-10-08T05:00:00.000+00:00" }
+]

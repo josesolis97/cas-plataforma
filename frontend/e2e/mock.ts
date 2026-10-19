@@ -39,6 +39,7 @@ const apiHandler: Handler = (url, method, role) => {
   if (p === '/api/drivers') return fixture('drivers')
   if (p === '/api/notifications') return fixture('notifications')
   if (p === '/api/reports/events') return fixture('events')
+  if (p === '/api/reports/geofences') return fixture('geofenceIntervals')
   if (p === '/api/reports/summary') return fixture('summary')
   if (p === '/api/audit') return fixture('auditActions')
   if (p === '/audit/visits') return fixture('visits')
