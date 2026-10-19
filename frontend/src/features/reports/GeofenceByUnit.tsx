@@ -113,7 +113,7 @@ function UnitBlock({ unit, rows, names }: { unit: UnitStays; rows: UnitStay[]; n
                 <Td>{names.geofence(s.geofenceId)}</Td>
                 <Td className={cn('data', s.beforePeriod && 'text-faint')}>{entryText(s)}</Td>
                 <Td className={cn('data', s.stillInside && 'text-green-400')}>{exitText(s)}</Td>
-                <Td className="data text-right" title={s.partial ? 'Al menos' : undefined}>
+                <Td className="data text-right" title={s.complete ? undefined : 'Al menos'}>
                   {durationText(s)}
                 </Td>
                 <Td className="data text-right">{s.travelMs === null ? '—' : formatDuration(s.travelMs)}</Td>

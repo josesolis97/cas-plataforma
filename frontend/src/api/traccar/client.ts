@@ -3,7 +3,6 @@ import { newDriverUniqueId } from '../../features/drivers/driverId'
 import { planDriverChange } from '../../features/drivers/driverPlan'
 import { channelsOf, coversRule, isLegacyChannel, isManaged, listOf, MANAGED_BY, mayOverlap } from './coverage'
 import { mergeDevice } from './device'
-import { geofenceIntervalQueries } from './geofenceIntervals'
 import { reverseGeocode } from './nominatim'
 import { toVehicleAlerts } from './vehicleAlerts'
 import { planAlertToggle } from '../../features/notifications/unitAlertsLogic'
@@ -17,7 +16,6 @@ import {
   toDriver,
   toEvent,
   toGeofence,
-  toGeofenceInterval,
   toGroup,
   toMediaRef,
   toPosition,
@@ -29,7 +27,6 @@ import {
   type TraccarDevice,
   type TraccarEvent,
   type TraccarGeofence,
-  type TraccarGeofenceInterval,
   type TraccarGroup,
   type TraccarNotification,
   type TraccarPosition,
@@ -119,10 +116,13 @@ async function requestAll<T>(urls: string[], what: string): Promise<T[]> {
     }
   })
   if (firstError instanceof ApiError && firstError.status === 401) throw firstError
-  if (failed > 0)
-    throw new Error(`No se pudieron obtener ${what} ${failed} de ${urls.length} lotes de unidades. Intentá de nuevo.`, {
-      cause: firstError,
-    })
+  if (failed > 0) {
+    const message =
+      urls.length === 1
+        ? `No se pudieron obtener ${what}. Intentá de nuevo.`
+        : `No se pudieron obtener ${what} de ${failed} de ${urls.length} lotes de unidades. Intentá de nuevo.`
+    throw new Error(message, { cause: firstError })
+  }
   return results
 }
 
@@ -433,24 +433,21 @@ export const traccarApi: PlatformApi = {
     await request('/api/notifications/test/firebase', { method: 'POST' })
   },
 
-  async getFleetEvents(unitIds, from, to, types) {
-    const urls = chunks(unitIds, FLEET_EVENTS_CHUNK).map((ids) => {
+  async getFleetEvents(target, from, to, types) {
+    // Un grupo (con sus subgrupos) va en un solo pedido; las unidades, en tandas
+    const batches = Array.isArray(target) ? chunks(target, FLEET_EVENTS_CHUNK) : [target]
+    const urls = batches.map((batch) => {
       const q = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() })
-      ids.forEach((id) => q.append('deviceId', String(id)))
+      if (Array.isArray(batch)) batch.forEach((id) => q.append('deviceId', String(id)))
+      else q.append('groupId', String(batch.groupId))
       types.forEach((t) => q.append('type', t))
       return `/api/reports/events?${q}`
     })
-    const results = await requestAll<TraccarEvent[]>(urls, 'los eventos de')
+    const results = await requestAll<TraccarEvent[]>(urls, 'los eventos')
     return results
       .flat()
       .map(toEvent)
       .sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
-  },
-
-  async getGeofenceIntervals(scope, from, to, geofenceId) {
-    const urls = geofenceIntervalQueries(scope, from, to, geofenceId).map((q) => `/api/reports/geofences?${q}`)
-    const results = await requestAll<TraccarGeofenceInterval[]>(urls, 'las visitas de')
-    return results.flat().flatMap((i) => toGeofenceInterval(i) ?? [])
   },
 
   async getAuditActions(from, to) {

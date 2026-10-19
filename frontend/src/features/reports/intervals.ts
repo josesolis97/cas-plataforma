@@ -1,4 +1,4 @@
-import type { GeofenceInterval } from '@/api'
+import type { UnitEvent } from '@/api'
 
 /** Estadías más cortas que esto se consideran pasadas y se ocultan por defecto en "Por unidad" */
 export const DEFAULT_MIN_STAY_MS = 2 * 60_000
@@ -7,58 +7,75 @@ export const DEFAULT_MIN_STAY_MS = 2 * 60_000
 export interface Stay {
   unitId: number
   geofenceId: number
-  /** Entrada informada por el servidor, ISO 8601 */
+  /** Entrada, ISO 8601; en una estadía que viene de antes es el inicio del período */
   start: string
-  /** Salida informada por el servidor, ISO 8601; null = sigue adentro */
+  /** Salida, ISO 8601; null = sigue adentro */
   end: string | null
-  /** La entrada toca el inicio del período (start <= from): lo de antes no se ve */
+  /** No hubo entrada en el período: la estadía empezó antes */
   beforePeriod: boolean
-  /** La salida falta o toca el fin del período (end >= to): lo de después no se ve */
+  /** No hubo salida en el período: sigue adentro */
   stillInside: boolean
-  /** Tiempo adentro dentro del período; es un mínimo si `partial` */
+  /** Visita con entrada y salida en el período: es lo que informa el reporte de geocercas del servidor */
+  complete: boolean
+  /** Tiempo adentro dentro del período; es un mínimo si no es `complete` */
   durationMs: number
-  /** La duración es un mínimo: la estadía toca un borde del período */
-  partial: boolean
   /** Inicio y fin dentro del período, en ms */
   spanStart: number
   spanEnd: number
 }
 
 /**
- * Estadías del período, de la entrada más vieja a la más nueva (a igual hora, por unidad y geocerca).
- * Una estadía solo se marca "antes del período" si empieza en `from` o antes, y "sigue adentro" si le
- * falta la salida o esta llega a `to`; el tiempo se recorta al período (y a `now` si el período es futuro).
+ * Empareja entradas y salidas como el reporte de geocercas del servidor: por unidad y geocerca, del evento más
+ * viejo al más nuevo (a igual hora, en el orden recibido); una segunda entrada pisa a la primera y una salida
+ * solo cierra una entrada abierta. Además devuelve lo que el servidor descarta: una salida sin entrada es una
+ * estadía que empezó antes del período (desde `from`) y una entrada sin salida sigue adentro (hasta min(to, now)).
+ * Los eventos fuera del período se ignoran. Orden: entrada más vieja primero (a igual hora, por unidad y geocerca).
  */
-export function toStays(intervals: GeofenceInterval[], from: Date, to: Date, now = Date.now()): Stay[] {
+export function toStays(events: UnitEvent[], from: Date, to: Date, now = Date.now()): Stay[] {
   const f = from.getTime()
   const t = to.getTime()
   const limit = Math.min(t, now)
 
-  return intervals
-    .map((i): Stay => {
-      const start = i.start.getTime()
-      const end = i.end?.getTime() ?? null
-      const beforePeriod = start <= f
-      const stillInside = end === null || end >= t
-      const spanStart = Math.max(start, f)
-      const spanEnd = end === null ? limit : Math.min(end, t)
-      return {
-        unitId: i.unitId,
-        geofenceId: i.geofenceId,
-        start: i.start.toISOString(),
-        end: i.end ? i.end.toISOString() : null,
-        beforePeriod,
-        stillInside,
-        durationMs: Math.max(0, spanEnd - spanStart),
-        partial: beforePeriod || stillInside,
-        spanStart,
-        spanEnd: Math.max(spanStart, spanEnd),
-      }
+  const relevant = events
+    .map((e, i) => ({ e, i, time: Date.parse(e.time) }))
+    .filter(({ e, time }) => e.geofenceId && (e.type === 'geofenceEnter' || e.type === 'geofenceExit') && time >= f && time <= t)
+    .sort((a, b) => a.time - b.time || a.i - b.i)
+
+  const open = new Map<string, number>()
+  const out: Stay[] = []
+  const push = (unitId: number, geofenceId: number, start: number, end: number | null, edge: 'before' | 'inside' | null) => {
+    const spanEnd = Math.max(start, end ?? limit)
+    out.push({
+      unitId,
+      geofenceId,
+      start: new Date(start).toISOString(),
+      end: end === null ? null : new Date(end).toISOString(),
+      beforePeriod: edge === 'before',
+      stillInside: edge === 'inside',
+      complete: edge === null,
+      durationMs: spanEnd - start,
+      spanStart: start,
+      spanEnd,
     })
-    .sort(
-      (a, b) =>
-        Date.parse(a.start) - Date.parse(b.start) || a.unitId - b.unitId || a.geofenceId - b.geofenceId,
-    )
+  }
+
+  for (const { e, time } of relevant) {
+    const key = `${e.unitId}:${e.geofenceId}`
+    if (e.type === 'geofenceEnter') open.set(key, time)
+    else if (!open.has(key)) push(e.unitId, e.geofenceId!, f, time, 'before')
+    else if (time >= open.get(key)!) {
+      push(e.unitId, e.geofenceId!, open.get(key)!, time, null)
+      open.delete(key)
+    }
+  }
+  for (const [key, start] of open) {
+    const [unitId, geofenceId] = key.split(':').map(Number)
+    push(unitId, geofenceId, start, null, 'inside')
+  }
+
+  return out.sort(
+    (a, b) => a.spanStart - b.spanStart || a.unitId - b.unitId || a.geofenceId - b.geofenceId,
+  )
 }
 
 export interface GeofenceTotals {
@@ -66,21 +83,29 @@ export interface GeofenceTotals {
   visits: number
   units: number
   durationMs: number
+  /** El total incluye estadías que tocan un borde del período: es un mínimo */
+  partial: boolean
 }
 
 /** Totales por geocerca, de la más visitada a la menos */
 export function totalsByGeofence(stays: Stay[]): GeofenceTotals[] {
-  const map = new Map<number, { visits: number; units: Set<number>; durationMs: number }>()
+  const map = new Map<number, { visits: number; units: Set<number>; durationMs: number; partial: boolean }>()
   for (const s of stays) {
-    const t = map.get(s.geofenceId) ?? { visits: 0, units: new Set(), durationMs: 0 }
+    const t = map.get(s.geofenceId) ?? { visits: 0, units: new Set(), durationMs: 0, partial: false }
     t.visits++
     t.units.add(s.unitId)
     t.durationMs += s.durationMs
+    t.partial ||= !s.complete
     map.set(s.geofenceId, t)
   }
   return [...map]
-    .map(([geofenceId, t]) => ({ geofenceId, visits: t.visits, units: t.units.size, durationMs: t.durationMs }))
+    .map(([geofenceId, t]) => ({ geofenceId, visits: t.visits, units: t.units.size, durationMs: t.durationMs, partial: t.partial }))
     .sort((a, b) => b.visits - a.visits)
+}
+
+/** Tiempo adentro de todas las unidades: suma de la unión por unidad, así una geocerca dentro de otra no cuenta doble */
+export function insideMs(stays: Stay[], from: Date, to: Date, now = Date.now()): number {
+  return toUnitStays(stays, from, to, { minStayMs: 0, now }).reduce((t, u) => t + u.totals.insideMs, 0)
 }
 
 /** Estadía en la vista por unidad, con el traslado desde que se salió de la última geocerca */
@@ -129,7 +154,7 @@ export function toUnitStays(
 ): UnitStays[] {
   const byUnit = new Map<number, Stay[]>()
   for (const s of stays) {
-    if (!s.partial && s.durationMs < minStayMs) continue
+    if (s.complete && s.durationMs < minStayMs) continue
     byUnit.set(s.unitId, [...(byUnit.get(s.unitId) ?? []), s])
   }
 

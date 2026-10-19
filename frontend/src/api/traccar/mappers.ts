@@ -3,7 +3,6 @@ import type {
   ConnectionStatus,
   Geofence,
   GeofenceInput,
-  GeofenceInterval,
   Driver,
   Group,
   MediaKind,
@@ -191,27 +190,6 @@ export const toEvent = (e: TraccarEvent): UnitEvent => ({
   media: toMediaRef(e),
   attributes: e.attributes ?? {},
 })
-
-/** Fila de /api/reports/geofences; la salida puede faltar si el intervalo sigue abierto */
-export interface TraccarGeofenceInterval {
-  deviceId: number
-  deviceName?: string
-  geofenceId: number
-  startTime: string
-  endTime?: string | null
-}
-
-const validDate = (iso: string | null | undefined): Date | null => {
-  const d = iso ? new Date(iso) : null
-  return d && !Number.isNaN(d.getTime()) ? d : null
-}
-
-/** Sin inicio válido no hay intervalo; una salida faltante o inválida se toma como "sigue adentro" */
-export function toGeofenceInterval(i: TraccarGeofenceInterval): GeofenceInterval | null {
-  const start = validDate(i.startTime)
-  if (!start) return null
-  return { unitId: i.deviceId, geofenceId: i.geofenceId, start, end: validDate(i.endTime) }
-}
 
 export interface TraccarGroup {
   id: number

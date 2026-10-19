@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState, type FormEvent } from 'react'
-import { api, type GeofenceInterval, type GeofenceIntervalScope } from '@/api'
+import { api, type UnitEvent } from '@/api'
+import { GEOFENCE_ALERT_RULES } from '@/features/geofences/hooks'
 import { Spinner } from '@/components/Spinner'
 import {
   ALL_UNITS,
@@ -11,6 +12,7 @@ import {
   useGroups,
 } from '@/features/live/useCatalog'
 import { Combobox } from '@/components/Combobox'
+import { Switch } from '@/components/ui/switch'
 import { UnitSelect } from '@/features/live/UnitSelect'
 import { geofenceOptions } from './geofenceOptions'
 import { useUnitRows } from '@/features/live/useUnitRows'
@@ -24,7 +26,7 @@ import { GeofenceByUnit } from './GeofenceByUnit'
 import { GenerateButton, PeriodPresets, RangeError, RangeFields } from './form'
 import { DATETIME_FORMAT, rangeProblem, type PeriodPreset } from './period'
 import { Empty, ExportButtons, Field, ReportTabs, Stat, SubTabs, Td, Th } from './ui'
-import { toStays, totalsByGeofence, type GeofenceTotals, type Stay } from './intervals'
+import { insideMs, toStays, totalsByGeofence, type GeofenceTotals, type Stay } from './intervals'
 import {
   GEOFENCE_TOTALS_CSV_HEADER,
   STAYS_CSV_HEADER,
@@ -90,12 +92,18 @@ export function GeofenceReportPage() {
       const f = dayjs(search!.from).toDate()
       const t = dayjs(search!.to).toDate()
       // Un grupo va en un solo pedido; "todas" y una unidad, por ids de unidad
-      const scope: GeofenceIntervalScope = search!.units.startsWith(GROUP_PREFIX)
+      const target = search!.units.startsWith(GROUP_PREFIX)
         ? { groupId: Number(search!.units.slice(GROUP_PREFIX.length)) }
-        : { unitIds }
-      const geofenceId = search!.geofence === 'all' ? undefined : Number(search!.geofence)
-      const intervals = await api.getGeofenceIntervals(scope, f, t, geofenceId)
-      return { intervals, from: f, to: t }
+        : unitIds
+      const events = await api.getFleetEvents(
+        target,
+        f,
+        t,
+        GEOFENCE_ALERT_RULES.map((r) => r.type),
+      )
+      const filtered =
+        search!.geofence === 'all' ? events : events.filter((e) => e.geofenceId === Number(search!.geofence))
+      return { events: filtered, from: f, to: t }
     },
     enabled: !!search && unitIds.length > 0,
     staleTime: 5 * 60_000,
@@ -183,7 +191,7 @@ export function GeofenceReportPage() {
           <Empty>No se pudo generar el reporte: {errorText(report.error)}</Empty>
         ) : (
           <Results
-            intervals={report.data.intervals}
+            events={report.data.events}
             from={report.data.from}
             to={report.data.to}
             names={names}
@@ -205,47 +213,58 @@ const VIEWS: { id: View; label: string }[] = [
 ]
 
 interface ResultsProps {
-  intervals: GeofenceInterval[]
+  events: UnitEvent[]
   from: Date
   to: Date
   names: StayNames
   fileName: (ext: string, report?: string) => string
 }
 
-function Results({ intervals, from, to, names, fileName }: ResultsProps) {
-  const stays = useMemo(() => toStays(intervals, from, to), [intervals, from, to])
+function Results({ events, from, to, names, fileName }: ResultsProps) {
+  const all = useMemo(() => toStays(events, from, to), [events, from, to])
+  // "Solo visitas completas" deja lo mismo que informa el servidor: sin las que tocan un borde del período
+  const [onlyComplete, setOnlyComplete] = useState(false)
+  const stays = useMemo(() => (onlyComplete ? all.filter((s) => s.complete) : all), [all, onlyComplete])
   const totals = useMemo(() => totalsByGeofence(stays), [stays])
-  const totalMs = stays.reduce((t, s) => t + s.durationMs, 0)
+  const totalMs = useMemo(() => insideMs(stays, from, to), [stays, from, to])
   const units = new Set(stays.map((s) => s.unitId)).size
   // Las vistas salen de los mismos datos: cambiar de una a otra no vuelve a consultar
   const [view, setView] = useState<View>('chrono')
 
-  if (stays.length === 0) return <Empty>Sin visitas a geocercas en ese período.</Empty>
+  if (all.length === 0) return <Empty>Sin entradas ni salidas en ese período.</Empty>
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SubTabs tabs={VIEWS} value={view} onChange={setView} />
-        {view === 'chrono' && (
-          <ExportButtons
-            onCsv={() => downloadCsv(fileName('csv'), [STAYS_CSV_HEADER, ...staysCsvRows(stays, names)])}
-            onXlsx={() => downloadStaysXlsx(stays, totals, names, fileName('xlsx'))}
-          />
-        )}
-        {view === 'summary' && (
-          <ExportButtons
-            onCsv={() =>
-              downloadCsv(fileName('csv', 'geocercas-resumen'), [
-                GEOFENCE_TOTALS_CSV_HEADER,
-                ...geofenceTotalsCsvRows(totals, names),
-              ])
-            }
-            onXlsx={() => downloadTotalsXlsx(totals, names, fileName('xlsx', 'geocercas-resumen'))}
-          />
-        )}
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2 text-xs text-muted">
+            <Switch checked={onlyComplete} onChange={() => setOnlyComplete((v) => !v)} aria-label="Solo visitas completas" title="Oculta las estadías que empezaron antes del período o siguen adentro" />
+            Solo visitas completas
+          </label>
+          {view === 'chrono' && (
+            <ExportButtons
+              onCsv={() => downloadCsv(fileName('csv'), [STAYS_CSV_HEADER, ...staysCsvRows(stays, names)])}
+              onXlsx={() => downloadStaysXlsx(stays, totals, names, fileName('xlsx'))}
+            />
+          )}
+          {view === 'summary' && (
+            <ExportButtons
+              onCsv={() =>
+                downloadCsv(fileName('csv', 'geocercas-resumen'), [
+                  GEOFENCE_TOTALS_CSV_HEADER,
+                  ...geofenceTotalsCsvRows(totals, names),
+                ])
+              }
+              onXlsx={() => downloadTotalsXlsx(totals, names, fileName('xlsx', 'geocercas-resumen'))}
+            />
+          )}
+        </div>
       </div>
 
-      {view === 'unit' && (
+      {stays.length === 0 && <Empty>Sin visitas completas en ese período.</Empty>}
+
+      {stays.length > 0 && view === 'unit' && (
         <GeofenceByUnit
           stays={stays}
           from={from}
@@ -255,12 +274,12 @@ function Results({ intervals, from, to, names, fileName }: ResultsProps) {
         />
       )}
 
-      {view === 'summary' && (
+      {stays.length > 0 && view === 'summary' && (
         <>
           <div className="grid grid-cols-3 gap-2 sm:gap-3">
             <Stat label="Visitas" value={stays.length.toLocaleString('es-AR')} />
             <Stat label="Unidades" value={units.toLocaleString('es-AR')} />
-            <Stat label="Tiempo adentro" value={formatDuration(totalMs)} />
+            <Stat label="Tiempo adentro" value={`${stays.some((s) => !s.complete) ? '≥ ' : ''}${formatDuration(totalMs)}`} />
           </div>
 
           <section className="glass overflow-hidden rounded-2xl">
@@ -281,7 +300,10 @@ function Results({ intervals, from, to, names, fileName }: ResultsProps) {
                       <Td className="font-medium">{names.geofence(t.geofenceId)}</Td>
                       <Td className="data text-right">{t.visits}</Td>
                       <Td className="data text-right">{t.units}</Td>
-                      <Td className="data text-right">{formatDuration(t.durationMs)}</Td>
+                      <Td className="data text-right">
+                        {t.partial ? '≥ ' : ''}
+                        {formatDuration(t.durationMs)}
+                      </Td>
                     </tr>
                   ))}
                 </tbody>
@@ -291,7 +313,7 @@ function Results({ intervals, from, to, names, fileName }: ResultsProps) {
         </>
       )}
 
-      {view === 'chrono' && (
+      {stays.length > 0 && view === 'chrono' && (
         <section className="glass overflow-hidden rounded-2xl">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -311,7 +333,7 @@ function Results({ intervals, from, to, names, fileName }: ResultsProps) {
                     <Td>{names.geofence(s.geofenceId)}</Td>
                     <Td className={cn('data', s.beforePeriod && 'text-faint')}>{entryText(s)}</Td>
                     <Td className={cn('data', s.stillInside && 'text-green-400')}>{exitText(s)}</Td>
-                    <Td className="data text-right" title={s.partial ? 'Al menos' : undefined}>
+                    <Td className="data text-right" title={s.complete ? undefined : 'Al menos'}>
                       {durationText(s)}
                     </Td>
                   </tr>
@@ -338,6 +360,7 @@ const TOTALS_SHEET = {
     { header: 'Visitas', width: 10 },
     { header: 'Unidades', width: 10 },
     { header: 'Tiempo adentro', width: 14 },
+    { header: 'Duración parcial', width: 16 },
   ],
 }
 

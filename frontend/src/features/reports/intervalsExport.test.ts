@@ -26,7 +26,7 @@ const stay = (over: Partial<Stay>): Stay => ({
   beforePeriod: false,
   stillInside: false,
   durationMs: 90 * MIN,
-  partial: false,
+  complete: true,
   spanStart: 0,
   spanEnd: 0,
   ...over,
@@ -34,8 +34,8 @@ const stay = (over: Partial<Stay>): Stay => ({
 
 const list = [
   stay({}),
-  stay({ geofenceId: 20, beforePeriod: true, partial: true, durationMs: 30 * MIN }),
-  stay({ geofenceId: 30, end: null, stillInside: true, partial: true, durationMs: 45 * MIN }),
+  stay({ geofenceId: 20, beforePeriod: true, complete: false, durationMs: 30 * MIN }),
+  stay({ geofenceId: 30, end: null, stillInside: true, complete: false, durationMs: 45 * MIN }),
 ]
 
 describe('staysCsvRows', () => {
@@ -80,16 +80,23 @@ describe('staysXlsxRows', () => {
 })
 
 describe('geofence totals', () => {
-  const totals = [{ geofenceId: 10, visits: 3, units: 2, durationMs: 100 * MIN }]
+  const totals = [
+    { geofenceId: 10, visits: 3, units: 2, durationMs: 100 * MIN, partial: false },
+    { geofenceId: 20, visits: 1, units: 1, durationMs: 30 * MIN, partial: true },
+  ]
 
   it('writes csv rows with the on-screen columns', () => {
-    expect(geofenceTotalsCsvRows(totals, names)).toEqual([['G10', '3', '2', '1 h 40 min']])
+    expect(geofenceTotalsCsvRows(totals, names)).toEqual([
+      ['G10', '3', '2', '1 h 40 min'],
+      ['G20', '1', '1', '≥ 30 min'],
+    ])
   })
 
   it('writes xlsx rows with a duration cell', () => {
-    const [row] = geofenceTotalsXlsxRows(totals, names)
+    const [row, partial] = geofenceTotalsXlsxRows(totals, names)
     expect(row.slice(0, 3)).toEqual(['G10', 3, 2])
     expect(row[3]).toMatchObject({ value: 100 / 1440, format: '[h]:mm:ss' })
+    expect([row[4], partial[4]]).toEqual(['No', 'Sí'])
   })
 })
 
@@ -99,21 +106,20 @@ describe('per unit view', () => {
       unitId: 1,
       stays: [
         { ...stay({}), travelMs: null },
-        { ...stay({ geofenceId: 20, end: null, stillInside: true, partial: true, durationMs: 30 * MIN }), travelMs: 45 * MIN },
+        { ...stay({ geofenceId: 20, end: null, stillInside: true, complete: false, durationMs: 30 * MIN }), travelMs: 45 * MIN },
       ],
       totals: { entries: 2, insideMs: 120 * MIN, travelMs: 45 * MIN },
     },
     { unitId: 2, stays: [{ ...stay({ unitId: 2 }), travelMs: null }], totals: { entries: 1, insideMs: 90 * MIN, travelMs: 0 } },
   ]
 
-  it('csv: adds the travel column and a totals row after each unit', () => {
+  it('csv: adds the travel column and keeps every row a stay, with no totals rows', () => {
     const rows = unitStaysCsvRows(units, names)
     expect(UNIT_STAYS_CSV_HEADER).toEqual(['Unidad', 'Geocerca', 'Entrada', 'Salida', 'Duración', 'Traslado'])
     expect(rows[0][5]).toBe('')
     expect(rows[1][5]).toBe('45 min')
-    expect(rows[2]).toEqual(['U1', 'Totales', '2 entradas', '', '2 h 0 min', '45 min'])
-    expect(rows[4]).toEqual(['U2', 'Totales', '1 entrada', '', '1 h 30 min', '0 min'])
-    expect(rows).toHaveLength(5)
+    expect(rows).toHaveLength(3)
+    expect(rows.map((r) => r[0])).toEqual(['U1', 'U1', 'U2'])
   })
 
   it('xlsx: writes travel and partial flag as cells', () => {

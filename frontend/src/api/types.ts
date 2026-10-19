@@ -171,18 +171,6 @@ export interface UnitEvent {
   attributes: Record<string, unknown>
 }
 
-/** Intervalo de una unidad dentro de una geocerca (reporte de geocercas del servidor) */
-export interface GeofenceInterval {
-  unitId: number
-  geofenceId: number
-  start: Date
-  /** null = el servidor no informó la salida: sigue adentro */
-  end: Date | null
-}
-
-/** A quién se le pide el reporte: un grupo (con sus subgrupos, en un solo pedido) o unidades sueltas */
-export type GeofenceIntervalScope = { groupId: number } | { unitIds: number[] }
-
 export interface Group {
   id: number
   name: string
@@ -345,10 +333,8 @@ export interface PlatformApi {
   sendTestPush(): Promise<void>
   getRoute(unitId: number, from: Date, to: Date): Promise<Position[]>
   getEvents(unitId: number, from: Date, to: Date): Promise<UnitEvent[]>
-  /** Eventos de varias unidades en el período, de los tipos pedidos, del más viejo al más nuevo */
-  getFleetEvents(unitIds: number[], from: Date, to: Date, types: string[]): Promise<UnitEvent[]>
-  /** Intervalos de permanencia en geocercas del período, sin ordenar; `geofenceId` filtra a una sola geocerca */
-  getGeofenceIntervals(scope: GeofenceIntervalScope, from: Date, to: Date, geofenceId?: number): Promise<GeofenceInterval[]>
+  /** Eventos de varias unidades (o de un grupo con sus subgrupos, en un solo pedido) en el período, de los tipos pedidos, del más viejo al más nuevo */
+  getFleetEvents(target: number[] | { groupId: number }, from: Date, to: Date, types: string[]): Promise<UnitEvent[]>
   /** Auditoría de acciones del servidor; solo administradores */
   getAuditActions(from: Date, to: Date): Promise<AuditAction[]>
   /** Resumen por día (solo los días con actividad), del más viejo al más nuevo */
