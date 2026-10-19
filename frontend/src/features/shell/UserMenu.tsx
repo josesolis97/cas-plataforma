@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Popover } from '@/components/Popover'
 import { useLogout, useSession } from '@/features/auth/hooks'
 import { cn } from '@/lib/utils'
+import { InstallMenuItem } from './InstallButton'
 import { userDisplayName, userInitial } from './userDisplay'
 
 /** Avatar de la barra: abre los datos de la cuenta y la salida de sesión */
@@ -22,7 +23,7 @@ export function UserMenu() {
           title="Cuenta"
           aria-label={`Cuenta de ${userDisplayName(user)}`}
           className={cn(
-            'flex size-8 items-center justify-center rounded-full transition-shadow hover:ring-2 hover:ring-brand/40',
+            'flex size-10 sm:size-8 items-center justify-center rounded-full transition-shadow hover:ring-2 hover:ring-brand/40',
             open && 'ring-2 ring-brand/60',
           )}
         >
@@ -39,6 +40,7 @@ export function UserMenu() {
         )}
       </div>
       <div className="p-1.5">
+        <InstallMenuItem onDone={() => setOpen(false)} />
         <button
           type="button"
           // El logout corre en el clic; cerrar el popover no lo interrumpe

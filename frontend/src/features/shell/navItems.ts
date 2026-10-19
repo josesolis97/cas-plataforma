@@ -1,0 +1,19 @@
+// Secciones de la barra, sin íconos para poder probar el reparto en vitest (los íconos se asocian en AppShell).
+
+/**
+ * Cantidad de ítems inline en teléfono: son los PRIMEROS de NAV_ITEMS (En vivo, Historial, Reportes).
+ * Reordenar la lista cambia qué queda a la vista; navLayout.test.ts fija el resultado esperado.
+ */
+export const PHONE_INLINE = 3
+
+/** Rutas de la barra: AppShell exige un ícono por cada una (Record<NavPath, …>) */
+export type NavPath = '/' | '/history' | '/reports' | '/fleet' | '/shared' | '/audit'
+
+export const NAV_ITEMS: { to: NavPath; label: string; group?: 'more'; adminOnly?: boolean }[] = [
+  { to: '/', label: 'En vivo' },
+  { to: '/history', label: 'Historial' },
+  { to: '/reports', label: 'Reportes' },
+  { to: '/fleet', label: 'Flota' },
+  { to: '/shared', label: 'Compartidos', group: 'more' },
+  { to: '/audit', label: 'Auditoría', group: 'more', adminOnly: true },
+]

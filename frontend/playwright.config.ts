@@ -5,8 +5,9 @@ const BASE_URL = `http://127.0.0.1:${PORT}`
 
 // Viewport checks: key pages at the four sizes the app must support. All network traffic is mocked
 // (see e2e/mock.ts), so the Vite proxy to Traccar is never used.
-const viewport = (name: string, width: number, height: number) => ({
+const viewport = (name: string, width: number, height: number, metadata: Record<string, unknown> = {}) => ({
   name,
+  metadata,
   use: { ...devices['Desktop Chrome'], viewport: { width, height } },
 })
 
@@ -14,6 +15,7 @@ export default defineConfig({
   testDir: './e2e',
   testMatch: '*.spec.ts',
   fullyParallel: true,
+  forbidOnly: !!process.env.CI,
   reporter: [['list']],
   snapshotPathTemplate: '{testDir}/__screenshots__/{projectName}/{arg}{ext}',
   expect: { timeout: 15_000, toHaveScreenshot: { maxDiffPixelRatio: 0.01, animations: 'disabled', stylePath: './e2e/no-motion.css' } },
@@ -28,7 +30,8 @@ export default defineConfig({
   projects: [
     viewport('phone', 360, 640),
     viewport('tablet', 768, 1024),
-    viewport('laptop', 1366, 768),
+    // Specs that set their own viewport (header.spec.ts) run only in the project flagged `runsOnce`
+    viewport('laptop', 1366, 768, { runsOnce: true }),
     viewport('desktop', 1920, 1080),
   ],
   // Built bundle served by `vite preview`: faster and steadier than the dev server. The proxy to

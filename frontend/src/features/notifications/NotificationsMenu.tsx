@@ -44,7 +44,7 @@ export function NotificationsMenu() {
         onClick={() => setOpen((o) => !o)}
         title="Notificaciones"
         className={cn(
-          'relative flex size-8 items-center justify-center rounded-lg transition-colors',
+          'relative flex size-10 sm:size-8 items-center justify-center rounded-lg transition-colors',
           open ? 'bg-brand/10 text-brand' : 'text-muted hover:bg-hover hover:text-fg',
         )}
       >

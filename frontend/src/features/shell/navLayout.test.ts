@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { isGroupActive, isNavActive, navLayout } from './navLayout'
+import { isGroupActive, isNavActive, navLayout, splitForPhone } from './navLayout'
+import { NAV_ITEMS, PHONE_INLINE } from './navItems'
 
 describe('isGroupActive', () => {
   it('matches exact paths and nested routes', () => {
@@ -48,5 +49,61 @@ describe('isNavActive', () => {
   })
   it('makes a group active through a unit page too', () => {
     expect(isGroupActive('/units/5', ['/'])).toBe(true)
+  })
+})
+
+describe('splitForPhone', () => {
+  const list = ['a', 'b', 'c', 'd', 'e']
+  it('pins the first `max` items and spills the rest', () => {
+    expect(splitForPhone(list, 3)).toEqual({ pinned: ['a', 'b', 'c'], spill: ['d', 'e'] })
+  })
+  it('spills nothing when everything fits', () => {
+    expect(splitForPhone(['a', 'b'], 3)).toEqual({ pinned: ['a', 'b'], spill: [] })
+  })
+  it('does not mutate the input', () => {
+    const input = [...list]
+    splitForPhone(input, 2)
+    expect(input).toEqual(list)
+  })
+})
+
+describe('splitForPhone edge cases', () => {
+  it('handles an empty list', () => {
+    expect(splitForPhone([], 3)).toEqual({ pinned: [], spill: [] })
+  })
+  it('spills everything with max 0', () => {
+    expect(splitForPhone(['a', 'b'], 0)).toEqual({ pinned: [], spill: ['a', 'b'] })
+  })
+  it('pins everything when max exceeds the list', () => {
+    expect(splitForPhone(['a'], 10)).toEqual({ pinned: ['a'], spill: [] })
+  })
+})
+
+describe('real nav composition (navLayout + splitForPhone)', () => {
+  const labels = (xs: { label: string }[]) => xs.map((i) => i.label)
+  const compose = (isAdmin: boolean) => {
+    const { inline, more } = navLayout(NAV_ITEMS, isAdmin)
+    return { ...splitForPhone(inline, PHONE_INLINE), more }
+  }
+
+  it('admin: pins En vivo, Historial and Reportes; Flota spills; Más holds Compartidos and Auditoría', () => {
+    const r = compose(true)
+    expect(labels(r.pinned)).toEqual(['En vivo', 'Historial', 'Reportes'])
+    expect(labels(r.spill)).toEqual(['Flota'])
+    expect(labels(r.more)).toEqual(['Compartidos', 'Auditoría'])
+  })
+
+  it('non-admin: same pinned items; Flota and Compartidos spill; no Más group', () => {
+    const r = compose(false)
+    expect(labels(r.pinned)).toEqual(['En vivo', 'Historial', 'Reportes'])
+    expect(labels(r.spill)).toEqual(['Flota', 'Compartidos'])
+    expect(r.more).toEqual([])
+  })
+
+  it('never exposes adminOnly items to a non-admin', () => {
+    const r = compose(false)
+    const all = [...r.pinned, ...r.spill, ...r.more]
+    expect(all.some((i) => (i as { adminOnly?: boolean }).adminOnly)).toBe(false)
+    expect(labels(all)).not.toContain('Auditoría')
   })
 })

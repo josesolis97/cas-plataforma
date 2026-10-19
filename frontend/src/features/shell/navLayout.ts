@@ -26,3 +26,8 @@ export function navLayout<T extends NavEntry>(items: T[], isAdmin: boolean) {
   if (grouped.length < 2) return { inline: visible, more: [] as T[] }
   return { inline: visible.filter((i) => i.group !== 'more'), more: grouped }
 }
+
+/** En teléfono solo caben los primeros `max` ítems inline; el resto pasa al desplegable "Más" */
+export function splitForPhone<T>(inline: T[], max: number) {
+  return { pinned: inline.slice(0, max), spill: inline.slice(max) }
+}
