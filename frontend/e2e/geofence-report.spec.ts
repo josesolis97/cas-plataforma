@@ -127,18 +127,24 @@ test.describe('geofence report', () => {
     await expect(stat(page, 'Adentro (sin solapar)')).toHaveText('3 h 35 min')
   })
 
-  test('Por unidad shows the real entries, inside time and travel, with and without the toggle', async ({ page }) => {
+  test('Por unidad shows the real entries, inside time and gap, with the gap unchanged by the toggle', async ({ page }) => {
     await generate(page)
     await page.getByRole('button', { name: 'Por unidad' }).click()
     const furgon = unitBlock(page, 'Furgón Renault Master - 01')
     const hilux = unitBlock(page, 'Camioneta Toyota Hilux SRV - 02')
-    await expect(furgon.locator('summary')).toContainText('2 entradas · adentro 1 h 5 min · en traslado 27 h 15 min')
+    await expect(furgon.locator('summary')).toContainText('2 entradas · adentro 1 h 5 min · entre geocercas 27 h 15 min')
     // The stay that began before the period is not an entry, and its time is clipped to the period
-    await expect(hilux.locator('summary')).toContainText('1 entrada · adentro 4 h 30 min · en traslado 152 h 0 min')
+    await expect(hilux.locator('summary')).toContainText('1 entrada · adentro 4 h 30 min · entre geocercas 152 h 0 min')
+
+    // The gap is measured on the full timeline: the Hilux visit follows the stay that began before the period
+    const hiluxGap = hilux.locator('tbody tr').last().locator('td').last()
+    await expect(hiluxGap).toHaveText('152 h 0 min')
+    await expect(hilux.getByRole('columnheader', { name: 'Entre geocercas' })).toHaveAttribute('title', /Incluye paradas fuera de geocercas/)
 
     await page.getByRole('switch', { name: 'Solo visitas completas' }).click()
-    await expect(furgon.locator('summary')).toContainText('2 entradas · adentro 1 h 5 min · en traslado 27 h 15 min')
-    await expect(hilux.locator('summary')).toContainText('1 entrada · adentro 2 h 30 min · en traslado 0 min')
+    await expect(hiluxGap).toHaveText('152 h 0 min')
+    await expect(furgon.locator('summary')).toContainText('2 entradas · adentro 1 h 5 min · entre geocercas 27 h 15 min')
+    await expect(hilux.locator('summary')).toContainText('1 entrada · adentro 2 h 30 min · entre geocercas 152 h 0 min')
   })
 
   test('Resumen and Por unidad share the minimum duration', async ({ page }) => {
