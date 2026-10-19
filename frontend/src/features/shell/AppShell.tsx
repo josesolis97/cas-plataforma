@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils'
 import { useLive } from '@/stores/live'
 import { EventToasts } from './EventToasts'
 import { InstallButton } from './InstallButton'
-import { NAV_ITEMS, PHONE_INLINE } from './navItems'
+import { NAV_ITEMS, PHONE_INLINE, type NavPath } from './navItems'
 import { isGroupActive, isNavActive, navLayout, splitForPhone } from './navLayout'
 import { UserMenu } from './UserMenu'
 
@@ -28,7 +28,7 @@ const SOCKET_META = {
   closed: { label: 'Sin conexión', color: '#ef4444' },
 } as const
 
-const NAV_ICONS: Record<string, React.ReactNode> = {
+const NAV_ICONS: Record<NavPath, React.ReactNode> = {
   '/': <Radio />,
   '/history': <History />,
   '/reports': <ClipboardList />,
