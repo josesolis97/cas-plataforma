@@ -1,5 +1,5 @@
 import { Hexagon, List, X } from 'lucide-react'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import type { Geofence } from '@/api'
 import { GeofenceDrawLayer } from '@/components/map/GeofenceDrawLayer'
@@ -21,6 +21,7 @@ import { STATE_META } from '@/lib/status'
 import { usePersistentState } from '@/lib/usePersistentState'
 import { cn } from '@/lib/utils'
 import { CameraController } from './CameraController'
+import { listDocked } from './layout'
 import { useGeofences, useGroupNames, useGroups } from './useCatalog'
 import { UnitList, type GroupFilter } from './UnitList'
 import { useUnitRows, type UnitRow } from './useUnitRows'
@@ -44,6 +45,13 @@ export function LivePage() {
   const selectedId = params.unitId ? Number(params.unitId) : null
 
   const [listOpen, setListOpen] = useState(false)
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  // El cajón se cierra al cambiar de unidad (incluido Atrás/Adelante); se ajusta durante el render
+  const [lastSelectedId, setLastSelectedId] = useState(selectedId)
+  if (lastSelectedId !== selectedId) {
+    setLastSelectedId(selectedId)
+    setListOpen(false)
+  }
   const [follow, setFollow] = useState(false)
   const [tab, setTab] = useState<Tab>('units')
   const [groupFilter, setGroupFilter] = usePersistentState<GroupFilter>('live.groupFilter', 'all')
@@ -104,6 +112,35 @@ export function LivePage() {
   // En tablet (md-lg) la lista cede el lugar al panel de la unidad y pasa a ser un cajón, como en móvil
   // (ver listDocked en ./layout: las clases de abajo deben seguir los mismos cortes)
   const listCompact = selectedRow !== undefined
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth)
+  // Con la lista fija no hay cajón: sin cajón no hay nada que abrir, cerrar ni ocultar al teclado
+  const docked = listDocked(viewportWidth, listCompact)
+  const drawerClosed = !docked && !listOpen
+
+  // Al pasar a la lista fija el cajón queda cerrado, para no reaparecer abierto al volver a achicar
+  const compactRef = useRef(listCompact)
+  useEffect(() => {
+    compactRef.current = listCompact
+  })
+  useEffect(() => {
+    const onResize = () => {
+      setViewportWidth(window.innerWidth)
+      if (listDocked(window.innerWidth, compactRef.current)) setListOpen(false)
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  useEffect(() => {
+    if (!listOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      setListOpen(false)
+      toggleRef.current?.focus()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [listOpen])
 
   const select = useCallback(
     (id: number) => {
@@ -161,7 +198,7 @@ export function LivePage() {
           hiddenId={draft?.id}
         />
         <UnitsLayer units={features} selectedId={selectedId} onSelect={draft ? ignore : select} />
-        <CameraController features={features} selected={selectedFeature} follow={follow} />
+        <CameraController features={features} selected={selectedFeature} hasPanel={listCompact} follow={follow} />
         {draft && (
           <GeofenceDrawLayer
             area={draft.area}
@@ -174,11 +211,14 @@ export function LivePage() {
 
       {/* Panel lateral flotante; en móvil (y en tablet con una unidad abierta) es un cajón deslizable */}
       <aside
+        id="live-list"
+        data-testid="live-list"
+        inert={drawerClosed}
         className={cn(
           'glass absolute z-20 flex flex-col overflow-hidden rounded-2xl transition-transform',
           'bottom-3 left-3 top-3 w-[340px]',
           listCompact
-            ? 'max-lg:bottom-2 max-lg:left-2 max-lg:top-2 max-lg:z-30 max-lg:w-[min(22rem,88vw)]'
+            ? 'max-lg:bottom-2 max-lg:left-2 max-lg:top-2 md:max-lg:z-30 max-lg:w-[min(22rem,88vw)]'
             : 'max-md:bottom-2 max-md:left-2 max-md:top-2 max-md:w-[min(22rem,88vw)]',
           !listOpen &&
             (listCompact ? 'max-lg:-translate-x-[calc(100%+1rem)]' : 'max-md:-translate-x-[calc(100%+1rem)]'),
@@ -246,8 +286,11 @@ export function LivePage() {
       )}
 
       <Button
+        ref={toggleRef}
+        aria-expanded={listOpen}
+        aria-controls="live-list"
         variant="outline"
-        className={cn('glass absolute left-3 top-3 z-10', listCompact ? 'lg:hidden' : 'md:hidden')}
+        className={cn('glass absolute left-3 top-3 z-10 md:max-lg:h-10', listCompact ? 'lg:hidden' : 'md:hidden')}
         onClick={() => setListOpen((o) => !o)}
       >
         {listOpen ? <X /> : <List />}
@@ -255,7 +298,10 @@ export function LivePage() {
       </Button>
 
       {selectedRow && (
-        <div className="absolute z-20 flex flex-col max-md:inset-x-2 max-md:bottom-2 max-md:max-h-[62%] md:bottom-3 md:right-3 md:top-3 md:w-[400px]">
+        <div
+          data-testid="live-panel"
+          className="absolute z-20 flex flex-col max-md:inset-x-2 max-md:bottom-2 max-md:max-h-[62%] md:bottom-3 md:right-3 md:top-3 md:w-[400px]"
+        >
           <UnitPanel
             unit={selectedRow.unit}
             position={selectedRow.position}

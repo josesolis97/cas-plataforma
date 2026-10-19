@@ -98,6 +98,8 @@ function MapCanvasInner({ center, zoom, className, children, controls, controlsC
       attributionControl: { compact: true },
     })
     mapRef.current = map
+    // Para inspeccionar el mapa desde los e2e (posición proyectada de las unidades)
+    Object.assign(map.getContainer(), { __map: map })
     map.addControl(new NavigationControl({ visualizePitch: true }), 'bottom-right')
     map.addControl(new ScaleControl({ unit: 'metric' }), 'bottom-right')
     let disposed = false

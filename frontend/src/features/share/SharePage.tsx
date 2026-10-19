@@ -195,7 +195,7 @@ function SharedMap() {
       <div className="relative min-h-0 flex-1">
         <MapCanvas className="absolute inset-0" center={server.data?.center ?? { lat: -34.6, lng: -58.4 }} zoom={server.data?.zoom ?? 12}>
           <UnitsLayer units={features} selectedId={null} onSelect={() => {}} />
-          <CameraController features={features} selected={null} follow={false} />
+          <CameraController features={features} selected={null} hasPanel={false} follow={false} />
         </MapCanvas>
         <ul className="glass absolute inset-x-2 bottom-2 z-20 max-h-[40%] space-y-2 overflow-y-auto rounded-2xl p-3 md:inset-x-auto md:right-3 md:top-3 md:bottom-auto md:w-80">
           {rows.length === 0 && <li className="text-sm text-muted">No hay unidades para mostrar.</li>}

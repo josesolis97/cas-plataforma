@@ -7,6 +7,8 @@ import { overlayInsets } from './layout'
 interface Props {
   features: UnitFeature[]
   selected: UnitFeature | null
+  /** Hay panel de unidad abierto (aunque la unidad no tenga posición o esté filtrada) */
+  hasPanel: boolean
   follow: boolean
 }
 
@@ -14,10 +16,29 @@ const insets = (container: HTMLElement, withPanel: boolean) =>
   overlayInsets(window.innerWidth, container.clientHeight, withPanel)
 
 /** Encuadra la flota al inicio, vuela a la unidad elegida y la sigue si "follow" está activo */
-export function CameraController({ features, selected, follow }: Props) {
+export function CameraController({ features, selected, hasPanel, follow }: Props) {
   const mapCtx = useMapContext()
   const fitted = useRef(false)
   const lastSelectedId = useRef<number | null>(null)
+  const hasPanelRef = useRef(hasPanel)
+  useEffect(() => {
+    hasPanelRef.current = hasPanel
+  })
+
+  // Al girar o redimensionar cambia qué paneles tapan el mapa: se reaplica el encuadre sin mover el centro
+  useEffect(() => {
+    if (!mapCtx) return
+    const { map } = mapCtx
+    const onResize = () => {
+      const next = insets(map.getContainer(), hasPanelRef.current)
+      const cur = map.getPadding()
+      if (cur.left !== next.left || cur.right !== next.right || cur.top !== next.top || cur.bottom !== next.bottom) {
+        map.easeTo({ padding: next, duration: 0 })
+      }
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [mapCtx])
 
   useEffect(() => {
     if (!mapCtx || fitted.current || selected || features.length === 0) return
@@ -43,7 +64,7 @@ export function CameraController({ features, selected, follow }: Props) {
   useEffect(() => {
     if (!mapCtx || !selected) {
       if (lastSelectedId.current !== null && mapCtx) {
-        mapCtx.map.easeTo({ padding: insets(mapCtx.map.getContainer(), false) })
+        mapCtx.map.easeTo({ padding: insets(mapCtx.map.getContainer(), hasPanel) })
       }
       lastSelectedId.current = null
       return
@@ -57,7 +78,7 @@ export function CameraController({ features, selected, follow }: Props) {
     } else if (follow) {
       map.easeTo({ center, padding: insets(map.getContainer(), true), duration: 600 })
     }
-  }, [mapCtx, selected, follow])
+  }, [mapCtx, selected, hasPanel, follow])
 
   return null
 }
