@@ -54,3 +54,7 @@ export function formatExpiry(expiresOn: string | null): string {
 export const isAlert = (s: ExpiryStatus): boolean => s === 'proximo' || s === 'critico' || s === 'vencido'
 
 export const alertCount = (items: readonly { status: ExpiryStatus }[]): number => items.filter((i) => isAlert(i.status)).length
+
+/** Accessible name of the shell indicator */
+export const alertLabel = (n: number): string =>
+  n === 1 ? '1 documento por vencer o vencido' : `${n} documentos por vencer o vencidos`
