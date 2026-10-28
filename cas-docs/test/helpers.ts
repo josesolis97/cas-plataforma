@@ -1,5 +1,9 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { createApp } from "../src/server";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FileStorage } from "../src/files";
+import { createApp, type AppDeps } from "../src/server";
 import { DocsStore } from "../src/store";
 import { UpstreamError, type Fresh, type UserSession, type UserTraccar } from "../src/session";
 
@@ -78,27 +82,38 @@ export interface Reply {
   status: number;
   headers: Headers;
   json: any;
+  bytes: Buffer;
 }
 
 export interface Harness {
   store: DocsStore;
+  files: FileStorage;
+  /** Temp data dir holding files/, tmp/ and backup/ for this app. */
+  dataDir: string;
+  /** Base URL of the listening app, for requests the `call` helper cannot express (streamed bodies). */
+  base: string;
   user: FakeUser;
   logs: { level: string; event: string }[];
-  /** Raw request against the app; `body` objects are JSON-encoded, strings are sent as-is. */
+  /** Raw request against the app; `body` objects are JSON-encoded, strings and Buffers are sent as-is. */
   call(method: string, path: string, opts?: { cookie?: string; body?: unknown; headers?: Record<string, string>; json?: boolean }): Promise<Reply>;
 }
 
-export async function withApp(fn: (h: Harness) => Promise<void>, opts: { now?: Date } = {}): Promise<void> {
+export async function withApp(fn: (h: Harness) => Promise<void>, opts: { now?: Date; deps?: Partial<AppDeps> } = {}): Promise<void> {
   const user = fakeUser();
   const logs: Harness["logs"] = [];
   const store = new DocsStore(":memory:", (level, event) => void logs.push({ level, event }));
+  const dataDir = mkdtempSync(join(tmpdir(), "cas-docs-test-"));
+  const files = new FileStorage(dataDir);
+  files.init();
   const app = createApp({
     store,
+    files,
     user,
     publicUrl: PUBLIC_URL,
     tz: "America/Argentina/Buenos_Aires",
     now: () => opts.now ?? NOW,
     log: (level, event) => void logs.push({ level, event }),
+    ...(opts.deps ?? {}),
   });
   await new Promise<void>((r) => app.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
@@ -106,17 +121,19 @@ export async function withApp(fn: (h: Harness) => Promise<void>, opts: { now?: D
     const headers: Record<string, string> = { origin: PUBLIC_URL, ...(o.headers ?? {}) };
     if (headers.origin === "") delete headers.origin; // "" in a test means: send no Origin at all
     if (o.cookie) headers.cookie = o.cookie;
-    let body: string | undefined;
+    let body: string | Buffer | undefined;
     if (o.body !== undefined) {
-      body = typeof o.body === "string" ? o.body : JSON.stringify(o.body);
+      const raw = typeof o.body === "string" || Buffer.isBuffer(o.body);
+      body = raw ? (o.body as string | Buffer) : JSON.stringify(o.body);
       if (o.json !== false) headers["content-type"] ??= "application/json";
     }
-    const res = await fetch(`${base}${path}`, { method, headers, body });
-    const text = await res.text();
-    return { status: res.status, headers: res.headers, json: text ? JSON.parse(text) : null };
+    const res = await fetch(`${base}${path}`, { method, headers, body: body as BodyInit | undefined });
+    const bytes = Buffer.from(await res.arrayBuffer());
+    const isJson = (res.headers.get("content-type") ?? "").startsWith("application/json");
+    return { status: res.status, headers: res.headers, json: isJson && bytes.length ? JSON.parse(bytes.toString("utf8")) : null, bytes };
   };
   try {
-    await fn({ store, user, logs, call });
+    await fn({ store, files, dataDir, base, user, logs, call });
   } finally {
     await new Promise((r) => app.close(r));
     try {
@@ -124,5 +141,6 @@ export async function withApp(fn: (h: Harness) => Promise<void>, opts: { now?: D
     } catch {
       /* already closed by a test */
     }
+    rmSync(dataDir, { recursive: true, force: true });
   }
 }

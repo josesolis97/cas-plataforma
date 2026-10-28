@@ -6,6 +6,7 @@
 #                                                                          ├─ /audit/* ──▶ cas-audit:3000
 #                                                                          ├─ /share-api/* ──▶ cas-share:3000
 #                                                                          ├─ /odometer-api/* ──▶ cas-odometer:3000 (health is not public)
+#                                                                          ├─ /docs-api/* ──▶ cas-docs:3000 (health is not public)
 #                                                                          └─ rest   ──▶ static frontend
 #
 # Production Traccar is not modified: its position/event forwarding is already used by
@@ -120,6 +121,44 @@ services:
     networks:
       - npm_default
 
+  # Vehicle documents (VTV, insurance, ANMAT) and their files. Internal only: no published port, nginx proxies /docs-api/.
+  # It only READS Traccar, with the caller's own session cookie, so it has no token and no env_file.
+  # /data holds the database, the uploaded files and in-volume snapshots. Snapshots on the same volume are NOT a backup:
+  # back up the volume cas-plataforma_cas-docs-data from the host (see the go-live gate in the PR description).
+  # Restore files/ and the database TOGETHER from the same backup: the startup sweep moves any file the database does not
+  # reference to files/.quarantine (purged after 30 days) and refuses to sweep when the database references none.
+  # Deploy it alone, never with a bare `up -d`:
+  #   docker compose -f docker-compose.server.yml up -d --no-deps --build docs
+  docs:
+    build: ./cas-docs
+    image: cas-plataforma-docs
+    container_name: cas-docs
+    restart: unless-stopped
+    environment:
+      TZ: America/Argentina/Buenos_Aires
+      TRACCAR_URL: http://traccar-app:8082
+      NODE_OPTIONS: --max-old-space-size=80
+      DOCS_TZ: America/Argentina/Buenos_Aires
+      DOCS_PUBLIC_URL: ${DOCS_PUBLIC_URL:-https://gps.castecnologia.com.ar}
+    volumes:
+      - cas-docs-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    pids_limit: 100
+    stop_grace_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    networks:
+      - npm_default
+
   # Traccar API reference (Swagger UI) for the team. Tailscale only: the port is bound to the tailnet IP,
   # never to the public interface. Its /api/ proxy to traccar-app accepts GET only. Deploy it alone:
   #   docker compose -f docker-compose.server.yml up -d --no-deps --build traccar-docs
@@ -146,6 +185,7 @@ volumes:
   cas-audit-data:
   cas-share-data:
   cas-odometer-data:
+  cas-docs-data:
 
 networks:
   npm_default:

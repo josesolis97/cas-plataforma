@@ -2,9 +2,11 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { loadConfig } from "./config";
 import { log } from "./log";
+import { FileStorage } from "./files";
 import { createApp } from "./server";
 import { createUserTraccar } from "./session";
 import { createShutdown } from "./shutdown";
+import { runSnapshot, startSnapshotJob } from "./snapshot";
 import { DocsStore } from "./store";
 
 const FORCE_EXIT_MS = 8_000;
@@ -24,29 +26,52 @@ process.on("unhandledRejection", (error) => {
 
 let config: ReturnType<typeof loadConfig>;
 let store: DocsStore;
+let files: FileStorage;
 try {
   config = loadConfig(process.env);
   mkdirSync(dirname(config.dbPath), { recursive: true });
   store = new DocsStore(config.dbPath);
+  files = new FileStorage(config.dataDir);
+  files.init();
 } catch (error) {
   fatal("docs.startup.failed", error);
 }
 
 const app = createApp({
   store,
+  files,
   user: createUserTraccar({ fetch, traccarUrl: config.traccarUrl, timeoutMs: config.traccarTimeoutMs }),
   publicUrl: config.publicUrl,
   tz: config.tz,
 });
 app.on("error", (error) => fatal("docs.server.failed", error));
 
-app.listen(config.port, () => {
-  log("info", "listening", { port: config.port, dbPath: config.dbPath, tz: config.tz });
-});
+let stopSnapshots = (): void => {};
+
+// Clean up first: nothing serves requests yet, so no upload can be mistaken for a leftover.
+files
+  .sweep(store.fileIds())
+  .then(
+    (swept) =>
+      swept.refused
+        ? log("error", "docs.startup.sweep_refused", { reason: "no document references a file but files/ is not empty; check the database against the volume" })
+        : log("info", "docs.startup.sweep", swept),
+    (error) => log("error", "docs.startup.sweep_failed", { error }),
+  )
+  .then(() => {
+    app.listen(config.port, () => {
+      log("info", "listening", { port: config.port, dbPath: config.dbPath, tz: config.tz });
+    });
+    stopSnapshots = startSnapshotJob({
+      run: () => void runSnapshot({ store, dir: files.backupDir, now: new Date(), tz: config.tz, log }),
+      setTimer: (fn, ms) => setInterval(fn, ms).unref(),
+      clearTimer: (handle) => clearInterval(handle as NodeJS.Timeout),
+    });
+  });
 
 shutdown = createShutdown({
-  // No background work yet: Traccar calls carry their own timeout.
-  abort: () => {},
+  // Traccar calls carry their own timeout; the only background work is the snapshot timer.
+  abort: () => stopSnapshots(),
   server: app,
   store,
   exit: (code) => process.exit(code),

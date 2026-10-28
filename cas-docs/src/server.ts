@@ -1,4 +1,5 @@
-import { createServer, type IncomingMessage, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { pipeline } from "node:stream/promises";
 import {
   DOC_TYPE_ORDER,
   compareExpiry,
@@ -10,6 +11,7 @@ import {
   type DocStatus,
   type DocType,
 } from "./expiry";
+import { FileNameError, MAX_FILE_BYTES, UploadError, contentDisposition, isFileMime, parseFileName, type FileStorage } from "./files";
 import { localDate } from "./localdate";
 import { log as defaultLog, type LogFn } from "./log";
 import { UpstreamError, type UserSession, type UserTraccar } from "./session";
@@ -17,6 +19,8 @@ import { DuplicateTypeError, ValidationError, type DocFields, type DocRow, type 
 
 export interface AppDeps {
   store: DocsStore;
+  /** Uploaded files on disk. */
+  files: FileStorage;
   /** Calls made with the USER's cookie (session and device access). */
   user: UserTraccar;
   /** Public site URL; browsers must send an Origin/Referer that matches it on writes. */
@@ -25,11 +29,18 @@ export interface AppDeps {
   tz: string;
   now?: () => Date;
   log?: LogFn;
+  /** Time allowed to receive a request; uploads get the longer one (slow mobile links), everything else the short one. */
+  timeouts?: { requestMs?: number; uploadMs?: number };
+  /** Upload admission: concurrent uploads, and the free space the volume must keep. */
+  limits?: { maxUploads?: number; minFreeBytes?: number };
 }
 
 export const PREFIX = "/docs-api";
 const MAX_BODY_BYTES = 8 * 1024;
 const REQUEST_TIMEOUT_MS = 30_000;
+const UPLOAD_TIMEOUT_MS = 180_000;
+const MAX_CONCURRENT_UPLOADS = 4;
+const MIN_FREE_BYTES = 100 * 1024 * 1024;
 const HEADERS_TIMEOUT_MS = 15_000;
 
 class HttpError extends Error {
@@ -153,14 +164,22 @@ export function expiryItems(devices: { id: number; name: string }[], docs: DocRo
 }
 
 export function createApp(deps: AppDeps): Server {
-  const { store, user, tz } = deps;
+  const { store, files, user, tz } = deps;
   const now = deps.now ?? (() => new Date());
   const log = deps.log ?? defaultLog;
+  const requestMs = deps.timeouts?.requestMs ?? REQUEST_TIMEOUT_MS;
+  const uploadMs = Math.max(deps.timeouts?.uploadMs ?? UPLOAD_TIMEOUT_MS, requestMs);
+  const maxUploads = deps.limits?.maxUploads ?? MAX_CONCURRENT_UPLOADS;
+  const minFreeBytes = deps.limits?.minFreeBytes ?? MIN_FREE_BYTES;
+  let uploading = 0;
   const publicOrigin = new URL(deps.publicUrl).origin;
   const NOT_FOUND = new HttpError(404, "not_found");
 
-  /** CSRF: writes must be JSON (not sendable by a plain cross-site form) and same-origin by Origin, else Referer. */
-  function assertSameOrigin(req: IncomingMessage, method: string): void {
+  /**
+   * CSRF: writes must be same-origin by Origin, else Referer, and carry a body type a plain cross-site form cannot send:
+   * JSON, or for a file upload one of the three file types (both force a CORS preflight).
+   */
+  function assertSameOrigin(req: IncomingMessage, method: string, body: "json" | "file"): void {
     const origin = firstHeader(req.headers.origin);
     const referer = firstHeader(req.headers.referer);
     let from = origin;
@@ -173,28 +192,33 @@ export function createApp(deps: AppDeps): Server {
     }
     // Browsers always send Origin on POST/PATCH/DELETE fetches; a write with neither header is not a browser of ours.
     if (from === undefined || from !== publicOrigin) throw new HttpError(403, "forbidden_origin");
-    if (method !== "DELETE" && !/^application\/json\s*(;|$)/i.test(firstHeader(req.headers["content-type"]) ?? "")) {
+    if (method === "DELETE") return;
+    const type = firstHeader(req.headers["content-type"]);
+    if (body === "file" ? isFileMime(type) === null : !/^application\/json\s*(;|$)/i.test(type ?? "")) {
       throw new HttpError(415, "content_type");
     }
   }
 
-  async function route(req: IncomingMessage, path: string, send: Send): Promise<void> {
+  async function route(req: IncomingMessage, res: ServerResponse, path: string, send: Send): Promise<void> {
     const method = req.method ?? "GET";
     const rest = path.slice(PREFIX.length);
     const deviceDocs = /^\/devices\/([^/]+)\/documents$/.exec(rest);
     const docById = /^\/documents\/([^/]+)$/.exec(rest);
+    const docFile = /^\/documents\/([^/]+)\/file$/.exec(rest);
     const known =
       (deviceDocs && (method === "POST" || method === "GET")) ||
       (docById && (method === "PATCH" || method === "DELETE")) ||
+      (docFile && (method === "PUT" || method === "DELETE" || method === "GET")) ||
       (rest === "/expiries" && method === "GET");
     if (!known) return send(404, { error: "not_found" });
 
     const write = method !== "GET";
-    if (write) assertSameOrigin(req, method);
+    if (write) assertSameOrigin(req, method, docFile ? "file" : "json");
 
     const cookie = firstHeader(req.headers.cookie);
     // Writes never trust the cache: a revoked session, a readonly flip or a lost device apply at once.
-    const fresh = { fresh: write };
+    // File downloads are the same: the bytes are the sensitive part, so access is re-verified on every request.
+    const fresh = { fresh: write || docFile !== null };
     const session = await user.session(cookie, fresh);
     if (!session || !cookie) return send(401, { error: "unauthorized" });
     // Read-only callers are refused before anything reveals whether the target exists or is visible.
@@ -236,6 +260,8 @@ export function createApp(deps: AppDeps): Server {
       return send(201, docView(doc, today));
     }
 
+    if (docFile) return fileRoute(req, res, method, parseId(docFile[1]!), cookie, session, today, fresh, send);
+
     // PATCH / DELETE /documents/:id
     const id = parseId(docById![1]!);
     // DELETE sees orphan rows too (type no longer configured) so they can be cleaned up; PATCH treats them as absent.
@@ -243,7 +269,9 @@ export function createApp(deps: AppDeps): Server {
     // Same answer for a missing document and for one on a device the caller cannot see, so ids cannot be probed.
     if (deviceId === null || !(await user.canSeeDevice(cookie, deviceId, fresh))) throw NOT_FOUND;
     if (method === "DELETE") {
-      if (!store.remove(id)) throw NOT_FOUND;
+      const removed = store.remove(id);
+      if (!removed) throw NOT_FOUND;
+      if (removed.file) await dropFile(removed.file.id, id);
       log("info", "docs.document.deleted", { documentId: id, deviceId, userId: session.id });
       return send(204, null);
     }
@@ -252,6 +280,122 @@ export function createApp(deps: AppDeps): Server {
     const updated = store.update(id, parseFields(body, []), session.id, now());
     if (!updated) throw NOT_FOUND;
     return send(200, docView(updated, today));
+  }
+
+  /** Best-effort removal of a file no row points at any more; a failure only leaves an orphan for the next startup sweep. */
+  async function dropFile(fileId: string, documentId: number): Promise<void> {
+    try {
+      await files.remove(fileId);
+    } catch (error) {
+      log("warn", "docs.file.remove_failed", { documentId, fileId, error });
+    }
+  }
+
+  /** GET / PUT / DELETE /documents/:id/file. Session, readonly and CSRF were already checked by the caller. */
+  async function fileRoute(
+    req: IncomingMessage,
+    res: ServerResponse,
+    method: string,
+    id: number,
+    cookie: string,
+    session: UserSession,
+    today: string,
+    fresh: { fresh: boolean },
+    send: Send,
+  ): Promise<void> {
+    const doc = store.get(id);
+    if (!doc || !(await user.canSeeDevice(cookie, doc.deviceId, fresh))) throw NOT_FOUND;
+
+    if (method === "GET") return download(req, res, doc);
+
+    if (method === "DELETE") {
+      const old = store.clearFile(id, session.id, now());
+      if (!old) throw NOT_FOUND;
+      await dropFile(old, id);
+      log("info", "docs.file.deleted", { documentId: id, deviceId: doc.deviceId, userId: session.id });
+      return send(204, null);
+    }
+
+    const mime = isFileMime(firstHeader(req.headers["content-type"]))!;
+    const declared = firstHeader(req.headers["content-length"]);
+    if (declared !== undefined && /^\d+$/.test(declared)) {
+      if (Number(declared) > MAX_FILE_BYTES) throw new HttpError(413, "file_too_large");
+      if (Number(declared) === 0) throw new HttpError(400, "empty_file");
+    }
+    let name: string;
+    try {
+      name = parseFileName(firstHeader(req.headers["x-file-name"]), mime);
+    } catch (err) {
+      if (err instanceof FileNameError) throw new HttpError(400, "invalid_file_name");
+      throw err;
+    }
+
+    // Admission: bounded concurrency and a free-space floor, so uploads cannot exhaust memory, sockets or the disk.
+    if (uploading >= maxUploads) throw new UploadError(503, "busy");
+    uploading++;
+    let stored: { id: string; size: number };
+    try {
+      if ((await files.freeBytes()) < minFreeBytes) {
+        log("error", "docs.upload.low_disk", { minFreeBytes });
+        throw new UploadError(507, "insufficient_storage");
+      }
+      stored = await files.receive(req, mime);
+    } finally {
+      uploading--;
+    }
+    let result: { replaced: string | null } | null;
+    try {
+      result = store.setFile(id, { id: stored.id, name, mime, size: stored.size }, session.id, now());
+    } catch (err) {
+      await dropFile(stored.id, id);
+      throw err;
+    }
+    if (!result) {
+      await dropFile(stored.id, id);
+      throw NOT_FOUND;
+    }
+    if (result.replaced) await dropFile(result.replaced, id);
+    log("info", "docs.file.uploaded", { documentId: id, deviceId: doc.deviceId, mime, size: stored.size, userId: session.id });
+    return send(200, docView(store.get(id)!, today));
+  }
+
+  async function download(req: IncomingMessage, res: ServerResponse, doc: DocRow): Promise<void> {
+    if (!doc.file) throw NOT_FOUND;
+    let file = doc.file;
+    let opened = await files.openRead(file.id);
+    if (!opened) {
+      // A concurrent replace or delete removes the old file right after committing; look at the row once more.
+      const current = store.get(doc.id)?.file ?? null;
+      if (!current || current.id === file.id) {
+        if (current) log("error", "docs.file.missing_on_disk", { documentId: doc.id, fileId: file.id });
+        else log("warn", "docs.file.gone_during_download", { documentId: doc.id, fileId: file.id });
+        throw NOT_FOUND;
+      }
+      file = current;
+      opened = await files.openRead(file.id);
+      if (!opened) {
+        log("warn", "docs.file.gone_during_download", { documentId: doc.id, fileId: file.id });
+        throw NOT_FOUND;
+      }
+    }
+    const attachment = new URL(req.url ?? "/", "http://localhost").searchParams.get("download") === "1";
+    res.writeHead(200, {
+      "content-type": file.mime,
+      "content-length": opened.size,
+      "content-disposition": contentDisposition(attachment ? "attachment" : "inline", file.name),
+      "x-content-type-options": "nosniff",
+      "cache-control": "private, no-store",
+      "cross-origin-resource-policy": "same-origin",
+      // No `sandbox`: it blocks Chrome's built-in PDF viewer. Scripts, frames, objects and connections stay denied, and only this site may frame it.
+      "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'",
+    });
+    try {
+      await pipeline(opened.stream, res);
+    } catch (error) {
+      // Headers are already out; all that is left is to drop the connection.
+      log("warn", "docs.file.stream_failed", { documentId: doc.id, error });
+      res.destroy();
+    }
   }
 
   function createDoc(deviceId: number, type: DocType, fields: DocFields, session: UserSession): DocRow {
@@ -269,6 +413,15 @@ export function createApp(deps: AppDeps): Server {
       res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
       res.end(JSON.stringify(body));
     };
+    // Uploads may be slow; every other request must arrive within the short limit (the server-level timeout is the long one).
+    const isUpload = req.method === "PUT" && /^\/docs-api\/documents\/[^/]+\/file\/*(\?|$)/.test(req.url ?? "");
+    if (!isUpload) {
+      const timer = setTimeout(() => {
+        if (!req.complete) req.destroy();
+      }, requestMs);
+      timer.unref();
+      res.once("close", () => clearTimeout(timer));
+    }
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
       const path = url.pathname.replace(/\/+$/, "") || "/";
@@ -282,11 +435,16 @@ export function createApp(deps: AppDeps): Server {
         return send(200, { status: "ok", db: "ok" });
       }
       if (!path.startsWith(`${PREFIX}/`)) return send(404, { error: "not_found" });
-      await route(req, path, send);
+      await route(req, res, path, send);
     } catch (err) {
       if (err instanceof HttpError) {
         // The unread rest of an oversized body is being discarded; do not reuse the connection afterwards.
         if (err.status === 413) res.setHeader("connection", "close");
+        return send(err.status, { error: err.code });
+      }
+      if (err instanceof UploadError) {
+        // The rest of the body may still be arriving; do not reuse the connection afterwards.
+        res.setHeader("connection", "close");
         return send(err.status, { error: err.code });
       }
       if (err instanceof ValidationError) return send(400, { error: err.code });
@@ -296,7 +454,7 @@ export function createApp(deps: AppDeps): Server {
       send(500, { error: "internal" });
     }
   });
-  server.requestTimeout = REQUEST_TIMEOUT_MS;
+  server.requestTimeout = uploadMs;
   server.headersTimeout = HEADERS_TIMEOUT_MS;
   return server;
 }
