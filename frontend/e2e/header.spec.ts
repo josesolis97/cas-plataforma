@@ -62,11 +62,11 @@ async function open(page: Page, width: number) {
   await expect(page.locator('header [title="En vivo"]').last()).toBeVisible()
 }
 
-/** Nav entries that must be visible: icons only, 3 pinned + Más on phone; Flota inline from sm; the user has no Más from sm */
-function expectedNav(width: number, role: 'admin' | 'user') {
+/** Nav entries that must be visible: icons only, 3 pinned + Más on phone; Flota inline from sm. Más holds Compartidos and Vencimientos for everyone. */
+function expectedNav(width: number) {
   const pinned = ['En vivo', 'Historial', 'Reportes']
   if (width < 640) return [...pinned, 'Más secciones']
-  return role === 'admin' ? [...pinned, 'Flota', 'Más secciones'] : [...pinned, 'Flota', 'Compartidos']
+  return [...pinned, 'Flota', 'Más secciones']
 }
 
 /** The active style paints an inset ring (box-shadow) and a tinted background */
@@ -92,7 +92,7 @@ for (const role of ['admin', 'user'] as const) {
         else await expect(page.locator(`button[title="${INSTALL}"]`)).toBeHidden()
         const b = await headerBoxes(page)
         // Overlap checks pass on missing elements, so pin what must be there first
-        expect(b.nav.map((n) => n.name)).toEqual(expectedNav(width, role))
+        expect(b.nav.map((n) => n.name)).toEqual(expectedNav(width))
         expect(b.right.map((r) => r.name)).toContain('Notificaciones')
         expect(b.right.some((r) => r.name.startsWith('Cuenta de'))).toBe(true)
         expect(b.right.map((r) => r.name).includes(INSTALL)).toBe(width >= 640)
@@ -105,6 +105,28 @@ for (const role of ['admin', 'user'] as const) {
           expect(item.x, `${item.name} left of nav`).toBeGreaterThanOrEqual(b.navBox.x - 0.5)
           expect(item.x + item.w, `${item.name} right of nav`).toBeLessThanOrEqual(b.navBox.x + b.navBox.w + 0.5)
         }
+      })
+    }
+
+    for (const width of WIDTHS) {
+      test(`the expiry indicator fits next to the other header buttons at ${width}px`, async ({ page }) => {
+        await page.route('**/docs-api/expiries', (route) =>
+          route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify({ asOf: '2026-10-15', nextRolloverAt: '2026-10-16T03:00:00.000Z', canEdit: true, alertCount: 123, items: [] }),
+          }),
+        )
+        await open(page, width)
+        await page.evaluate(() => window.dispatchEvent(new Event('beforeinstallprompt', { cancelable: true })))
+        await expect(page.getByRole('link', { name: '123 documentos por vencer o vencidos' })).toBeVisible()
+        const b = await headerBoxes(page)
+        expect(b.right.map((r) => r.name)).toContain('123 documentos por vencer o vencidos')
+        expect(b.nav.map((n) => n.name)).toEqual(expectedNav(width))
+        expect(b.scrollWidth).toBeLessThanOrEqual(width)
+        for (const box of [...b.header, ...b.right]) expect(box.x + box.w, `${box.name} past the viewport`).toBeLessThanOrEqual(width)
+        expectNoOverlap(b.header)
+        expectNoOverlap(b.nav)
+        expectNoOverlap(b.right)
       })
     }
 
@@ -127,6 +149,7 @@ for (const role of ['admin', 'user'] as const) {
       await trigger.click()
       await expect(page.getByRole('link', { name: 'Flota' })).toBeVisible()
       await expect(page.getByRole('link', { name: 'Compartidos' })).toBeVisible()
+      await expect(page.getByRole('link', { name: 'Vencimientos' })).toBeVisible()
       if (role === 'admin') await expect(page.getByRole('link', { name: 'Auditoría' })).toBeVisible()
       else await expect(page.getByRole('link', { name: 'Auditoría' })).toHaveCount(0)
       await page.getByRole('link', { name: 'Flota' }).click()
@@ -136,8 +159,7 @@ for (const role of ['admin', 'user'] as const) {
       await expect.poll(() => highlight(trigger)).toBe(true)
       // ...and only there: from sm Flota is inline and the trigger must not leak the state
       await page.setViewportSize({ width: 700, height: 800 })
-      if (role === 'admin') await expect.poll(() => highlight(trigger)).toBe(false)
-      else await expect(trigger).toBeHidden()
+      await expect.poll(() => highlight(trigger)).toBe(false)
     })
 
     test('the logo takes you back to the start page', async ({ page }) => {

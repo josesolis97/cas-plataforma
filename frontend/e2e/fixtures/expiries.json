@@ -1,0 +1,37 @@
+{
+  "asOf": "2026-10-15",
+  "nextRolloverAt": "2026-10-16T03:00:00.000Z",
+  "canEdit": true,
+  "alertCount": 0,
+  "items": [
+    {
+      "kind": "document",
+      "id": 1,
+      "deviceId": 3,
+      "deviceName": "Utilitario Fiat Fiorino - 03 AB103CD",
+      "type": "VTV",
+      "expiresOn": "2027-05-03",
+      "daysLeft": 200,
+      "status": "vigente",
+      "number": null,
+      "issuer": null,
+      "notes": null,
+      "file": null
+    },
+    {
+      "kind": "document",
+      "id": 2,
+      "deviceId": 3,
+      "deviceName": "Utilitario Fiat Fiorino - 03 AB103CD",
+      "type": "SEGURO",
+      "expiresOn": null,
+      "daysLeft": null,
+      "status": "no_expiry",
+      "number": null,
+      "issuer": null,
+      "notes": null,
+      "file": null
+    },
+    { "kind": "missing", "deviceId": 3, "deviceName": "Utilitario Fiat Fiorino - 03 AB103CD", "type": "ANMAT", "status": "missing", "daysLeft": null }
+  ]
+}

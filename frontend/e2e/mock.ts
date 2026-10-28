@@ -48,6 +48,8 @@ const apiHandler: Handler = (url, method, role) => {
   if (p.startsWith('/odometer-api/meter/')) return fixture<{ meter: unknown }>('odometer').meter
   if (p === '/odometer-api/trips') return fixture<{ trips: unknown }>('odometer').trips
   if (p === '/odometer-api/daily') return fixture<{ daily: unknown }>('odometer').daily
+  // Quiet by default (no alerts, so the shell indicator stays hidden); specs that need alerts override this route
+  if (p === '/docs-api/expiries') return fixture('expiries')
   if (/^\/docs-api\/devices\/\d+\/documents$/.test(p)) return fixture('documents')
   if (p === '/nominatim/reverse') return { display_name: 'Av. Del Libertador 6562, Núñez', address: { road: 'Av. Del Libertador', house_number: '6562', suburb: 'Núñez', city: 'Buenos Aires' } }
   return undefined
