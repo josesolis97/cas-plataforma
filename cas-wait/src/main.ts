@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { loadConfig, publicConfig } from "./config";
 import { log } from "./log";
+import { geofenceRoutes } from "./geofenceRoutes";
 import { createApp } from "./server";
 import { createUserTraccar } from "./session";
 import { createShutdown } from "./shutdown";
@@ -41,10 +42,12 @@ const stopping = new AbortController();
 // Without a token the detector is a no-op and the API still serves: the service can be deployed before the Traccar user exists.
 const detector = buildDetector({ config, store, fetch, log, signal: stopping.signal });
 
+const user = createUserTraccar({ fetch, traccarUrl: config.traccarUrl, timeoutMs: config.traccarTimeoutMs });
 const app = createApp({
   store,
-  user: createUserTraccar({ fetch, traccarUrl: config.traccarUrl, timeoutMs: config.traccarTimeoutMs }),
+  user,
   detector,
+  routes: [...geofenceRoutes(store, user)],
   publicUrl: config.publicUrl,
   tz: config.tz,
 });

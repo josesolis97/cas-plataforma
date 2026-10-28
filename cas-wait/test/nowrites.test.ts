@@ -23,12 +23,13 @@ const MODULE_USE = new RegExp(`(?:from\\s*|require\\s*\\(\\s*|import\\s*\\(\\s*|
 
 /**
  * Violations of the no-writes policy in one source file. server.ts (our OWN inbound HTTP routes) is the only module
- * allowed to import `node:http`; it is still barred from any outbound call or other client library.
+ * allowed to import `node:http`; it is still barred from any outbound call or other client library. `*Routes.ts`
+ * modules only DECLARE inbound routes (`method: "PUT"` is the route's own verb); they stay barred from HTTP clients and fetch.
  */
 export function violations(file: string, src: string): string[] {
   const out: string[] = [];
   for (const m of src.matchAll(/method\s*:\s*["'`]([A-Za-z]+)["'`]/g)) {
-    if (m[1] !== "GET" && file !== "server.ts") out.push(`${file}: method ${m[1]}`);
+    if (m[1] !== "GET" && file !== "server.ts" && !/Routes\.ts$/.test(file)) out.push(`${file}: method ${m[1]}`);
   }
   for (const m of src.matchAll(new RegExp(MODULE_USE.source, "g"))) {
     const isNodeHttp = /["'`]node:http["'`]/.test(m[0]);
@@ -41,6 +42,13 @@ export function violations(file: string, src: string): string[] {
 test("static: no module issues non-GET methods, imports an HTTP client or calls fetch outside traccar.ts", () => {
   assert.ok(files.includes("traccar.ts"));
   for (const f of files) assert.deepEqual(violations(f, readFileSync(join(SRC, f), "utf8")), [], f);
+});
+
+test("static: route modules may declare inbound verbs but still cannot fetch or import clients", () => {
+  assert.deepEqual(violations("geofenceRoutes.ts", `{ method: "PUT", pattern: /x/ }`), []);
+  assert.deepEqual(violations("session.ts", `{ method: "PUT", pattern: /x/ }`), ["session.ts: method PUT"]);
+  assert.equal(violations("geofenceRoutes.ts", `fetch(u)`).length, 1);
+  assert.equal(violations("geofenceRoutes.ts", `import https from "node:https";`).length, 1);
 });
 
 test("static: the scanner flags the things it is meant to flag", () => {
