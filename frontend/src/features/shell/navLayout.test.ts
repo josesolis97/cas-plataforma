@@ -86,18 +86,18 @@ describe('real nav composition (navLayout + splitForPhone)', () => {
     return { ...splitForPhone(inline, PHONE_INLINE), more }
   }
 
-  it('admin: pins En vivo, Historial and Reportes; Flota spills; Más holds Compartidos and Auditoría', () => {
+  it('admin: pins En vivo, Historial and Reportes; Flota spills; Más holds Compartidos, Vencimientos and Auditoría', () => {
     const r = compose(true)
     expect(labels(r.pinned)).toEqual(['En vivo', 'Historial', 'Reportes'])
     expect(labels(r.spill)).toEqual(['Flota'])
-    expect(labels(r.more)).toEqual(['Compartidos', 'Auditoría'])
+    expect(labels(r.more)).toEqual(['Compartidos', 'Vencimientos', 'Auditoría'])
   })
 
-  it('non-admin: same pinned items; Flota and Compartidos spill; no Más group', () => {
+  it('non-admin: same pinned items; Flota spills; Más holds Compartidos and Vencimientos', () => {
     const r = compose(false)
     expect(labels(r.pinned)).toEqual(['En vivo', 'Historial', 'Reportes'])
-    expect(labels(r.spill)).toEqual(['Flota', 'Compartidos'])
-    expect(r.more).toEqual([])
+    expect(labels(r.spill)).toEqual(['Flota'])
+    expect(labels(r.more)).toEqual(['Compartidos', 'Vencimientos'])
   })
 
   it('never exposes adminOnly items to a non-admin', () => {

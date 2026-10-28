@@ -1,4 +1,4 @@
-import { ClipboardList, History, Link2, MoreHorizontal, Radio, ShieldCheck, Users, WifiOff } from 'lucide-react'
+import { ClipboardList, FileClock, History, Link2, MoreHorizontal, Radio, ShieldCheck, Users, WifiOff } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { isUnreachable } from '@/api'
@@ -9,6 +9,7 @@ import { FullScreenSpinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { trackVisit } from '@/features/audit/track'
 import { RETRY_UNREACHABLE_MS, useSession } from '@/features/auth/hooks'
+import { ExpiryIndicator } from '@/features/documents/ExpiryIndicator'
 import { useLiveConnection, useNow } from '@/features/live/useLiveConnection'
 import { NotificationsMenu } from '@/features/notifications/NotificationsMenu'
 import { useAlertSound } from '@/features/notifications/alertSound'
@@ -34,6 +35,7 @@ const NAV_ICONS: Record<NavPath, React.ReactNode> = {
   '/reports': <ClipboardList />,
   '/fleet': <Users />,
   '/shared': <Link2 />,
+  '/expiries': <FileClock />,
   '/audit': <ShieldCheck />,
 }
 const NAV = NAV_ITEMS.map((i) => ({ ...i, icon: NAV_ICONS[i.to] }))
@@ -84,6 +86,7 @@ export function AppShell() {
 
         <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-4">
           <InstallButton className="max-sm:hidden" />
+          <ExpiryIndicator />
           <NotificationsMenu />
           <SocketStatus />
           <Clock />
