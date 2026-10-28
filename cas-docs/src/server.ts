@@ -1,4 +1,5 @@
-import { createServer, type IncomingMessage, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { pipeline } from "node:stream/promises";
 import {
   DOC_TYPE_ORDER,
   compareExpiry,
@@ -10,7 +11,7 @@ import {
   type DocStatus,
   type DocType,
 } from "./expiry";
-import { FileNameError, MAX_FILE_BYTES, UploadError, isFileMime, parseFileName, type FileStorage } from "./files";
+import { FileNameError, MAX_FILE_BYTES, UploadError, contentDisposition, isFileMime, parseFileName, type FileStorage } from "./files";
 import { localDate } from "./localdate";
 import { log as defaultLog, type LogFn } from "./log";
 import { UpstreamError, type UserSession, type UserTraccar } from "./session";
@@ -186,7 +187,7 @@ export function createApp(deps: AppDeps): Server {
     }
   }
 
-  async function route(req: IncomingMessage, path: string, send: Send): Promise<void> {
+  async function route(req: IncomingMessage, res: ServerResponse, path: string, send: Send): Promise<void> {
     const method = req.method ?? "GET";
     const rest = path.slice(PREFIX.length);
     const deviceDocs = /^\/devices\/([^/]+)\/documents$/.exec(rest);
@@ -195,7 +196,7 @@ export function createApp(deps: AppDeps): Server {
     const known =
       (deviceDocs && (method === "POST" || method === "GET")) ||
       (docById && (method === "PATCH" || method === "DELETE")) ||
-      (docFile && (method === "PUT" || method === "DELETE")) ||
+      (docFile && (method === "PUT" || method === "DELETE" || method === "GET")) ||
       (rest === "/expiries" && method === "GET");
     if (!known) return send(404, { error: "not_found" });
 
@@ -204,7 +205,8 @@ export function createApp(deps: AppDeps): Server {
 
     const cookie = firstHeader(req.headers.cookie);
     // Writes never trust the cache: a revoked session, a readonly flip or a lost device apply at once.
-    const fresh = { fresh: write };
+    // File downloads are the same: the bytes are the sensitive part, so access is re-verified on every request.
+    const fresh = { fresh: write || docFile !== null };
     const session = await user.session(cookie, fresh);
     if (!session || !cookie) return send(401, { error: "unauthorized" });
     // Read-only callers are refused before anything reveals whether the target exists or is visible.
@@ -246,7 +248,7 @@ export function createApp(deps: AppDeps): Server {
       return send(201, docView(doc, today));
     }
 
-    if (docFile) return fileRoute(req, method, parseId(docFile[1]!), cookie, session, today, fresh, send);
+    if (docFile) return fileRoute(req, res, method, parseId(docFile[1]!), cookie, session, today, fresh, send);
 
     // PATCH / DELETE /documents/:id
     const id = parseId(docById![1]!);
@@ -277,9 +279,10 @@ export function createApp(deps: AppDeps): Server {
     }
   }
 
-  /** PUT / DELETE /documents/:id/file. Session, readonly and CSRF were already checked by the caller. */
+  /** GET / PUT / DELETE /documents/:id/file. Session, readonly and CSRF were already checked by the caller. */
   async function fileRoute(
     req: IncomingMessage,
+    res: ServerResponse,
     method: string,
     id: number,
     cookie: string,
@@ -290,6 +293,8 @@ export function createApp(deps: AppDeps): Server {
   ): Promise<void> {
     const doc = store.get(id);
     if (!doc || !(await user.canSeeDevice(cookie, doc.deviceId, fresh))) throw NOT_FOUND;
+
+    if (method === "GET") return download(req, res, doc);
 
     if (method === "DELETE") {
       const old = store.clearFile(id, session.id, now());
@@ -330,6 +335,33 @@ export function createApp(deps: AppDeps): Server {
     return send(200, docView(store.get(id)!, today));
   }
 
+  async function download(req: IncomingMessage, res: ServerResponse, doc: DocRow): Promise<void> {
+    if (!doc.file) throw NOT_FOUND;
+    const opened = await files.openRead(doc.file.id);
+    if (!opened) {
+      log("error", "docs.file.missing_on_disk", { documentId: doc.id, fileId: doc.file.id });
+      throw NOT_FOUND;
+    }
+    const attachment = new URL(req.url ?? "/", "http://localhost").searchParams.get("download") === "1";
+    res.writeHead(200, {
+      "content-type": doc.file.mime,
+      "content-length": opened.size,
+      "content-disposition": contentDisposition(attachment ? "attachment" : "inline", doc.file.name),
+      "x-content-type-options": "nosniff",
+      "cache-control": "private, no-store",
+      "cross-origin-resource-policy": "same-origin",
+      // No `sandbox`: it blocks Chrome's built-in PDF viewer. Scripts, frames, objects and connections stay denied.
+      "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'",
+    });
+    try {
+      await pipeline(opened.stream, res);
+    } catch (error) {
+      // Headers are already out; all that is left is to drop the connection.
+      log("warn", "docs.file.stream_failed", { documentId: doc.id, error });
+      res.destroy();
+    }
+  }
+
   function createDoc(deviceId: number, type: DocType, fields: DocFields, session: UserSession): DocRow {
     const doc = store.create({ ...fields, deviceId, type, userId: session.id }, now());
     log("info", "docs.document.created", { documentId: doc.id, deviceId, type, userId: session.id });
@@ -358,7 +390,7 @@ export function createApp(deps: AppDeps): Server {
         return send(200, { status: "ok", db: "ok" });
       }
       if (!path.startsWith(`${PREFIX}/`)) return send(404, { error: "not_found" });
-      await route(req, path, send);
+      await route(req, res, path, send);
     } catch (err) {
       if (err instanceof HttpError) {
         // The unread rest of an oversized body is being discarded; do not reuse the connection afterwards.
