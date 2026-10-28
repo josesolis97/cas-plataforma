@@ -10,6 +10,7 @@ import {
   type DocStatus,
   type DocType,
 } from "./expiry";
+import { FileNameError, MAX_FILE_BYTES, UploadError, isFileMime, parseFileName, type FileStorage } from "./files";
 import { localDate } from "./localdate";
 import { log as defaultLog, type LogFn } from "./log";
 import { UpstreamError, type UserSession, type UserTraccar } from "./session";
@@ -17,6 +18,8 @@ import { DuplicateTypeError, ValidationError, type DocFields, type DocRow, type 
 
 export interface AppDeps {
   store: DocsStore;
+  /** Uploaded files on disk. */
+  files: FileStorage;
   /** Calls made with the USER's cookie (session and device access). */
   user: UserTraccar;
   /** Public site URL; browsers must send an Origin/Referer that matches it on writes. */
@@ -153,14 +156,17 @@ export function expiryItems(devices: { id: number; name: string }[], docs: DocRo
 }
 
 export function createApp(deps: AppDeps): Server {
-  const { store, user, tz } = deps;
+  const { store, files, user, tz } = deps;
   const now = deps.now ?? (() => new Date());
   const log = deps.log ?? defaultLog;
   const publicOrigin = new URL(deps.publicUrl).origin;
   const NOT_FOUND = new HttpError(404, "not_found");
 
-  /** CSRF: writes must be JSON (not sendable by a plain cross-site form) and same-origin by Origin, else Referer. */
-  function assertSameOrigin(req: IncomingMessage, method: string): void {
+  /**
+   * CSRF: writes must be same-origin by Origin, else Referer, and carry a body type a plain cross-site form cannot send:
+   * JSON, or for a file upload one of the three file types (both force a CORS preflight).
+   */
+  function assertSameOrigin(req: IncomingMessage, method: string, body: "json" | "file"): void {
     const origin = firstHeader(req.headers.origin);
     const referer = firstHeader(req.headers.referer);
     let from = origin;
@@ -173,7 +179,9 @@ export function createApp(deps: AppDeps): Server {
     }
     // Browsers always send Origin on POST/PATCH/DELETE fetches; a write with neither header is not a browser of ours.
     if (from === undefined || from !== publicOrigin) throw new HttpError(403, "forbidden_origin");
-    if (method !== "DELETE" && !/^application\/json\s*(;|$)/i.test(firstHeader(req.headers["content-type"]) ?? "")) {
+    if (method === "DELETE") return;
+    const type = firstHeader(req.headers["content-type"]);
+    if (body === "file" ? isFileMime(type) === null : !/^application\/json\s*(;|$)/i.test(type ?? "")) {
       throw new HttpError(415, "content_type");
     }
   }
@@ -183,14 +191,16 @@ export function createApp(deps: AppDeps): Server {
     const rest = path.slice(PREFIX.length);
     const deviceDocs = /^\/devices\/([^/]+)\/documents$/.exec(rest);
     const docById = /^\/documents\/([^/]+)$/.exec(rest);
+    const docFile = /^\/documents\/([^/]+)\/file$/.exec(rest);
     const known =
       (deviceDocs && (method === "POST" || method === "GET")) ||
       (docById && (method === "PATCH" || method === "DELETE")) ||
+      (docFile && (method === "PUT" || method === "DELETE")) ||
       (rest === "/expiries" && method === "GET");
     if (!known) return send(404, { error: "not_found" });
 
     const write = method !== "GET";
-    if (write) assertSameOrigin(req, method);
+    if (write) assertSameOrigin(req, method, docFile ? "file" : "json");
 
     const cookie = firstHeader(req.headers.cookie);
     // Writes never trust the cache: a revoked session, a readonly flip or a lost device apply at once.
@@ -236,6 +246,8 @@ export function createApp(deps: AppDeps): Server {
       return send(201, docView(doc, today));
     }
 
+    if (docFile) return fileRoute(req, method, parseId(docFile[1]!), cookie, session, today, fresh, send);
+
     // PATCH / DELETE /documents/:id
     const id = parseId(docById![1]!);
     // DELETE sees orphan rows too (type no longer configured) so they can be cleaned up; PATCH treats them as absent.
@@ -243,7 +255,9 @@ export function createApp(deps: AppDeps): Server {
     // Same answer for a missing document and for one on a device the caller cannot see, so ids cannot be probed.
     if (deviceId === null || !(await user.canSeeDevice(cookie, deviceId, fresh))) throw NOT_FOUND;
     if (method === "DELETE") {
-      if (!store.remove(id)) throw NOT_FOUND;
+      const removed = store.remove(id);
+      if (!removed) throw NOT_FOUND;
+      if (removed.file) await dropFile(removed.file.id, id);
       log("info", "docs.document.deleted", { documentId: id, deviceId, userId: session.id });
       return send(204, null);
     }
@@ -252,6 +266,68 @@ export function createApp(deps: AppDeps): Server {
     const updated = store.update(id, parseFields(body, []), session.id, now());
     if (!updated) throw NOT_FOUND;
     return send(200, docView(updated, today));
+  }
+
+  /** Best-effort removal of a file no row points at any more; a failure only leaves an orphan for the next startup sweep. */
+  async function dropFile(fileId: string, documentId: number): Promise<void> {
+    try {
+      await files.remove(fileId);
+    } catch (error) {
+      log("warn", "docs.file.remove_failed", { documentId, fileId, error });
+    }
+  }
+
+  /** PUT / DELETE /documents/:id/file. Session, readonly and CSRF were already checked by the caller. */
+  async function fileRoute(
+    req: IncomingMessage,
+    method: string,
+    id: number,
+    cookie: string,
+    session: UserSession,
+    today: string,
+    fresh: { fresh: boolean },
+    send: Send,
+  ): Promise<void> {
+    const doc = store.get(id);
+    if (!doc || !(await user.canSeeDevice(cookie, doc.deviceId, fresh))) throw NOT_FOUND;
+
+    if (method === "DELETE") {
+      const old = store.clearFile(id, session.id, now());
+      if (!old) throw NOT_FOUND;
+      await dropFile(old, id);
+      log("info", "docs.file.deleted", { documentId: id, deviceId: doc.deviceId, userId: session.id });
+      return send(204, null);
+    }
+
+    const mime = isFileMime(firstHeader(req.headers["content-type"]))!;
+    const declared = firstHeader(req.headers["content-length"]);
+    if (declared !== undefined && /^\d+$/.test(declared)) {
+      if (Number(declared) > MAX_FILE_BYTES) throw new HttpError(413, "file_too_large");
+      if (Number(declared) === 0) throw new HttpError(400, "empty_file");
+    }
+    let name: string;
+    try {
+      name = parseFileName(firstHeader(req.headers["x-file-name"]), mime);
+    } catch (err) {
+      if (err instanceof FileNameError) throw new HttpError(400, "invalid_file_name");
+      throw err;
+    }
+
+    const stored = await files.receive(req, mime);
+    let result: { replaced: string | null } | null;
+    try {
+      result = store.setFile(id, { id: stored.id, name, mime, size: stored.size }, session.id, now());
+    } catch (err) {
+      await dropFile(stored.id, id);
+      throw err;
+    }
+    if (!result) {
+      await dropFile(stored.id, id);
+      throw NOT_FOUND;
+    }
+    if (result.replaced) await dropFile(result.replaced, id);
+    log("info", "docs.file.uploaded", { documentId: id, deviceId: doc.deviceId, mime, size: stored.size, userId: session.id });
+    return send(200, docView(store.get(id)!, today));
   }
 
   function createDoc(deviceId: number, type: DocType, fields: DocFields, session: UserSession): DocRow {
@@ -287,6 +363,11 @@ export function createApp(deps: AppDeps): Server {
       if (err instanceof HttpError) {
         // The unread rest of an oversized body is being discarded; do not reuse the connection afterwards.
         if (err.status === 413) res.setHeader("connection", "close");
+        return send(err.status, { error: err.code });
+      }
+      if (err instanceof UploadError) {
+        // The rest of the body may still be arriving; do not reuse the connection afterwards.
+        res.setHeader("connection", "close");
         return send(err.status, { error: err.code });
       }
       if (err instanceof ValidationError) return send(400, { error: err.code });

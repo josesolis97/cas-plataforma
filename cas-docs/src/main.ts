@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { loadConfig } from "./config";
 import { log } from "./log";
+import { FileStorage } from "./files";
 import { createApp } from "./server";
 import { createUserTraccar } from "./session";
 import { createShutdown } from "./shutdown";
@@ -24,16 +25,20 @@ process.on("unhandledRejection", (error) => {
 
 let config: ReturnType<typeof loadConfig>;
 let store: DocsStore;
+let files: FileStorage;
 try {
   config = loadConfig(process.env);
   mkdirSync(dirname(config.dbPath), { recursive: true });
   store = new DocsStore(config.dbPath);
+  files = new FileStorage(config.dataDir);
+  files.init();
 } catch (error) {
   fatal("docs.startup.failed", error);
 }
 
 const app = createApp({
   store,
+  files,
   user: createUserTraccar({ fetch, traccarUrl: config.traccarUrl, timeoutMs: config.traccarTimeoutMs }),
   publicUrl: config.publicUrl,
   tz: config.tz,

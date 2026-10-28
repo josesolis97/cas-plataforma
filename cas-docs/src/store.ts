@@ -196,6 +196,42 @@ export class DocsStore {
     return this.get(id);
   }
 
+  /** Attaches `file` to the document in one statement. Returns the id of the file it replaced, or null if the document is gone. */
+  setFile(id: number, file: Omit<DocFile, "uploadedAt">, userId: number | null, now: Date): { replaced: string | null } | null {
+    const prev = this.db.prepare("SELECT file_id FROM documents WHERE id = ?").get(id) as { file_id: string | null } | undefined;
+    if (!prev) return null;
+    const at = now.toISOString();
+    this.db
+      .prepare(
+        "UPDATE documents SET file_id = ?, file_name = ?, file_mime = ?, file_size = ?, file_uploaded_at = ?, updated_at = ?, updated_by = ? WHERE id = ?",
+      )
+      .run(file.id, file.name, file.mime, file.size, at, at, userId, id);
+    return { replaced: prev.file_id };
+  }
+
+  /** Detaches the file; returns the id that was attached (null if there was none or the document does not exist). */
+  clearFile(id: number, userId: number | null, now: Date): string | null {
+    const prev = this.db.prepare("SELECT file_id FROM documents WHERE id = ?").get(id) as { file_id: string | null } | undefined;
+    if (!prev?.file_id) return null;
+    this.db
+      .prepare(
+        "UPDATE documents SET file_id = NULL, file_name = NULL, file_mime = NULL, file_size = NULL, file_uploaded_at = NULL, updated_at = ?, updated_by = ? WHERE id = ?",
+      )
+      .run(now.toISOString(), userId, id);
+    return prev.file_id;
+  }
+
+  /** Every file id some row references (orphan-type rows included): the startup sweep keeps exactly these. */
+  fileIds(): Set<string> {
+    const rows = this.db.prepare("SELECT file_id FROM documents WHERE file_id IS NOT NULL").all() as { file_id: string }[];
+    return new Set(rows.map((r) => r.file_id));
+  }
+
+  /** Consistent copy of the database into a NEW file (`VACUUM INTO` fails if `target` exists). */
+  snapshotTo(target: string): void {
+    this.db.prepare("VACUUM INTO ?").run(target);
+  }
+
   /** Deletes the row (orphans included) and returns it so the caller can remove its file. */
   remove(id: number): DocRow | null {
     const r = this.db.prepare("SELECT * FROM documents WHERE id = ?").get(id) as Row | undefined;
