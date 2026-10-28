@@ -5,6 +5,7 @@ import {
   deleteFile,
   DocsError,
   fetchDocuments,
+  fetchExpiries,
   fileUrl,
   MAX_FILE_BYTES,
   updateDocument,
@@ -31,6 +32,14 @@ describe('requests', () => {
     const fn = stub(json(200, body))
     expect(await fetchDocuments(7)).toEqual(body)
     expect(fn.mock.calls[0]![0]).toBe('/docs-api/devices/7/documents')
+    expect(fn.mock.calls[0]![1]).toMatchObject({ credentials: 'same-origin' })
+  })
+
+  it('reads the fleet expiries from the same service', async () => {
+    const body = { asOf: '2026-10-28', nextRolloverAt: 'x', canEdit: false, alertCount: 1, items: [] }
+    const fn = stub(json(200, body))
+    expect(await fetchExpiries()).toEqual(body)
+    expect(fn.mock.calls[0]![0]).toBe('/docs-api/expiries')
     expect(fn.mock.calls[0]![1]).toMatchObject({ credentials: 'same-origin' })
   })
 
@@ -105,6 +114,31 @@ describe('errors', () => {
     const err = await fail(fetchDocuments(1))
     expect(err.reason).toBe('not_found')
     expect(err.message).toBe('No tenés acceso a los documentos de esta unidad.')
+  })
+
+  it.each([
+    ['no items', { asOf: 'x', nextRolloverAt: 'x', canEdit: true, alertCount: 1 }],
+    ['items that is not a list', { asOf: 'x', nextRolloverAt: 'x', canEdit: true, alertCount: 1, items: {} }],
+    ['no alertCount', { asOf: 'x', nextRolloverAt: 'x', canEdit: true, items: [] }],
+    ['a text alertCount', { asOf: 'x', nextRolloverAt: 'x', canEdit: true, alertCount: '3', items: [] }],
+    ['a JSON null', null],
+  ])('rejects a 200 expiries answer with %s as the service being down', async (_name, body) => {
+    stub(json(200, body))
+    const err = await fail(fetchExpiries())
+    expect(err).toBeInstanceOf(DocsError)
+    expect(err.code).toBe('unavailable')
+  })
+
+  it('a 503 on the expiries speaks about the list, not about one unit', async () => {
+    stub(json(503, { error: 'traccar_unavailable' }))
+    const err = await fail(fetchExpiries())
+    expect(err.reason).toBe('traccar_unavailable')
+    expect(err.message).toBe('No se pudieron cargar los vencimientos ahora. Probá de nuevo en unos minutos.')
+  })
+
+  it('a bodyless 502 on the expiries is the service being down', async () => {
+    stub(new Response('', { status: 502 }))
+    expect((await fail(fetchExpiries())).code).toBe('unavailable')
   })
 
   it('maps any invalid_* code that has no dedicated copy to a generic validation message', async () => {

@@ -1,4 +1,4 @@
-import { ClipboardList, History, Link2, MoreHorizontal, Radio, ShieldCheck, Users, WifiOff } from 'lucide-react'
+import { ClipboardList, FileClock, History, Link2, MoreHorizontal, Radio, ShieldCheck, Users, WifiOff } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { isUnreachable } from '@/api'
@@ -9,6 +9,7 @@ import { FullScreenSpinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { trackVisit } from '@/features/audit/track'
 import { RETRY_UNREACHABLE_MS, useSession } from '@/features/auth/hooks'
+import { ExpiryIndicator } from '@/features/documents/ExpiryIndicator'
 import { useLiveConnection, useNow } from '@/features/live/useLiveConnection'
 import { NotificationsMenu } from '@/features/notifications/NotificationsMenu'
 import { useAlertSound } from '@/features/notifications/alertSound'
@@ -34,6 +35,7 @@ const NAV_ICONS: Record<NavPath, React.ReactNode> = {
   '/reports': <ClipboardList />,
   '/fleet': <Users />,
   '/shared': <Link2 />,
+  '/expiries': <FileClock />,
   '/audit': <ShieldCheck />,
 }
 const NAV = NAV_ITEMS.map((i) => ({ ...i, icon: NAV_ICONS[i.to] }))
@@ -54,7 +56,7 @@ export function AppShell() {
 
   return (
     <div className="flex h-full flex-col bg-bg">
-      <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-line bg-surface-solid/95 px-2 backdrop-blur sm:gap-5 sm:px-4">
+      <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 max-sm:has-[[data-expiry-indicator]]:gap-1 border-b border-line bg-surface-solid/95 px-2 backdrop-blur sm:gap-5 sm:px-4">
         {/* El logo vuelve al inicio, como en cualquier sitio */}
         <Link
           to="/"
@@ -82,8 +84,10 @@ export function AppShell() {
           {(more.length > 0 || spill.length > 0) && <MoreMenu items={more} phoneItems={spill} />}
         </nav>
 
-        <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-4">
+        {/* En teléfono el indicador de vencimientos (si hay alertas) ocupa lugar: se aprietan los espacios para que el encabezado entre en 360px */}
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 max-sm:has-[[data-expiry-indicator]]:gap-0 sm:gap-4">
           <InstallButton className="max-sm:hidden" />
+          <ExpiryIndicator />
           <NotificationsMenu />
           <SocketStatus />
           <Clock />

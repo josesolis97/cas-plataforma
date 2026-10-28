@@ -6,7 +6,7 @@ import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { errorText } from '@/lib/errors'
 import { DocumentForm } from './DocumentForm'
-import { useDeleteDocument, useDeleteFile, useDeviceDocuments, useUploadFile } from './hooks'
+import { useDeleteDocument, useDeleteFile, useDeviceDocuments, useRolloverInvalidate, useUploadFile } from './hooks'
 import { FILE_ACCEPT, fileUrl, validateFile, type DocView } from './service'
 import { StatusBadge } from './StatusBadge'
 import { daysText, docTypeMeta, DOC_TYPES, formatExpiry, type DocType } from './status'
@@ -18,6 +18,7 @@ type Dialog = { kind: 'add'; type: DocType } | { kind: 'edit'; doc: DocView } | 
 /** Documents (VTV, Seguro, ANMAT) of one vehicle with their status. Writers manage them; everyone else only reads. */
 export function DocumentsSection({ unit }: { unit: Unit }) {
   const q = useDeviceDocuments(unit.id)
+  useRolloverInvalidate(q.data?.nextRolloverAt)
   const [dialog, setDialog] = useState<Dialog>(null)
 
   if (q.isError) {

@@ -35,6 +35,22 @@ export interface DeviceDocuments {
   missingTypes: DocType[]
 }
 
+/** One row of the fleet-wide list: a document, or a type the vehicle has no document for */
+export type ExpiryItem =
+  | (DocView & { kind: 'document'; deviceName: string })
+  | { kind: 'missing'; deviceId: number; deviceName: string; type: DocType; status: 'missing'; daysLeft: null }
+
+export interface Expiries {
+  asOf: string
+  /** Instant of the next Buenos Aires midnight, when every status may change */
+  nextRolloverAt: string
+  canEdit: boolean
+  /** proximo + critico + vencido, as the server counts them */
+  alertCount: number
+  /** Already sorted by the server (soonest first, then no expiry, then missing) */
+  items: ExpiryItem[]
+}
+
 export interface DocInput {
   /** Only on create */
   type?: DocType
@@ -111,6 +127,10 @@ interface Call {
   messages?: Record<string, string>
 }
 
+const EXPIRIES_MESSAGES: Record<string, string> = {
+  traccar_unavailable: 'No se pudieron cargar los vencimientos ahora. Probá de nuevo en unos minutos.',
+}
+
 async function call(path: string, { method = 'GET', body, headers = {}, messages }: Call = {}): Promise<Response> {
   let res: Response
   try {
@@ -145,6 +165,13 @@ const JSON_HEADERS = { 'Content-Type': 'application/json' }
 
 export async function fetchDocuments(deviceId: number): Promise<DeviceDocuments> {
   return json<DeviceDocuments>(await call(`devices/${deviceId}/documents`, { messages: LIST_MESSAGES }))
+}
+
+export async function fetchExpiries(): Promise<Expiries> {
+  const body = await json<Expiries | null>(await call('expiries', { messages: EXPIRIES_MESSAGES }))
+  // A 200 that is not the expected shape (a proxy page, a version mismatch) is not an answer: hide, do not render "undefined"
+  if (!body || !Array.isArray(body.items) || typeof body.alertCount !== 'number') throw unavailable()
+  return body
 }
 
 export async function createDocument(deviceId: number, input: DocInput): Promise<DocView> {

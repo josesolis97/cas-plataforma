@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { alertCount, daysText, DOC_TYPES, formatExpiry, isAlert, STATUS_META, type ExpiryStatus } from './status'
+import { alertCount, alertLabel, daysText, DOC_TYPES, formatExpiry, isAlert, STATUS_META, type ExpiryStatus } from './status'
 
 const ALL: ExpiryStatus[] = ['vigente', 'proximo', 'critico', 'vencido', 'no_expiry', 'missing']
 
@@ -62,5 +62,12 @@ describe('isAlert / alertCount', () => {
 
   it('counts alerting items and ignores missing and no_expiry', () => {
     expect(alertCount(ALL.map((status) => ({ status })))).toBe(3)
+  })
+})
+
+describe('alertLabel', () => {
+  it('agrees in number', () => {
+    expect(alertLabel(1)).toBe('1 documento por vencer o vencido')
+    expect(alertLabel(3)).toBe('3 documentos por vencer o vencidos')
   })
 })
