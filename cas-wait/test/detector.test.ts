@@ -363,14 +363,80 @@ test("setting a geofence controlled=false closes its open waits as closed_by_con
   assert.equal(r.store.waitsForDevice(7)[0]!.endReason, "closed_by_config");
 });
 
-test("a controlled geofence whose area is no longer supported is not evaluated and closes its waits", async () => {
+test("a controlled geofence whose area becomes unsupported keeps its waits open and frozen, and warns once", async () => {
   const r = seed();
   publish(r.reader, pos(7, 0, INSIDE));
   await r.cycle(0);
   r.reader.geofences = [geofenceInfo(1, "LINESTRING (1 1, 2 2)")];
+  publish(r.reader, pos(7, MIN, OUTSIDE)); // would be an exit if the geofence were evaluated
   await r.cycle(MIN);
+  await r.cycle(2 * MIN);
+  const [w] = r.store.openWaits();
+  assert.equal(w!.status, "open");
+  assert.equal(w!.endedAt, null);
+  assert.equal(r.logs.filter((l) => l.event === "wait.geofence.unsupported").length, 1);
+  // Frozen also against the clock: no exceeded for a unit we can no longer place.
+  await r.cycle(45 * MIN);
+  assert.equal(r.effects.length, 0);
+  assert.equal(r.store.openWaits()[0]!.exceededAt, null);
+  // Only an explicit un-control closes it.
+  r.store.setGeofenceConfig({ geofenceId: 1, controlled: false, thresholdMin: 30, userId: 1 }, new Date(T0 + 46 * MIN));
+  await r.cycle(46 * MIN);
   assert.equal(r.store.openWaits().length, 0);
-  assert.ok(r.logs.some((l) => l.event === "wait.geofence.unsupported"));
+});
+
+test("the unsupported-shape warning is per area text and forgotten once the geofence leaves the list", async () => {
+  const r = seed();
+  CTRL(r.store, 2);
+  r.reader.geofences = [geofenceInfo(1, "LINESTRING (1 1, 2 2)"), geofenceInfo(2, FAR)];
+  await r.cycle(0);
+  r.reader.geofences = [geofenceInfo(1, "POINT (1 1)"), geofenceInfo(2, FAR)];
+  await r.cycle(MIN); // new text: warns again
+  r.reader.geofences = [geofenceInfo(2, FAR)];
+  await r.cycle(2 * MIN);
+  r.reader.geofences = [geofenceInfo(1, "POINT (1 1)"), geofenceInfo(2, FAR)];
+  await r.cycle(3 * MIN); // pruned meanwhile: warns again
+  assert.equal(r.logs.filter((l) => l.event === "wait.geofence.unsupported").length, 3);
+  assert.ok(r.logs.every((l) => !JSON.stringify(l.fields ?? {}).includes("LINESTRING")), "never the raw WKT");
+});
+
+test("a device whose position was not delivered is not refreshed: its waits get no exceeded and no push", async () => {
+  const r = seed();
+  publish(r.reader, pos(7, 0, INSIDE));
+  await r.cycle(0);
+  const p = publish(r.reader, pos(7, 20 * MIN, INSIDE));
+  r.reader.byId.delete(p.id); // listed in devices but missing from the positions chunk
+  await r.cycle(40 * MIN);
+  await r.cycle(41 * MIN);
+  assert.equal(r.effects.length, 0);
+  assert.equal(r.store.openWaits()[0]!.exceededAt, null);
+  r.reader.byId.set(p.id, p); // delivered at last: now it is refreshed and the clock check applies
+  await r.cycle(42 * MIN);
+  assert.equal(r.effects.length, 1);
+});
+
+test("a device whose replay keeps failing never produces exceeded", async () => {
+  const r = seed();
+  publish(r.reader, pos(7, 0, OUTSIDE));
+  await r.cycle(0);
+  r.reader.fail.replay.set(7, new TraccarError("transient", "x", "/api/positions"));
+  publish(r.reader, pos(7, 10 * SEC, INSIDE)); // containment change => replay wanted, and failing
+  await r.cycle(10 * SEC);
+  publish(r.reader, pos(8, 0, INSIDE)); // another device, healthy, keeps cycles going
+  await r.cycle(45 * MIN);
+  assert.equal(r.effects.filter((e) => e.wait.deviceId === 7).length, 0);
+  assert.equal(r.store.openWaits().filter((w) => w.deviceId === 7).length, 0);
+});
+
+test("healthy devices still tick while another device is stale", async () => {
+  const r = seed();
+  publish(r.reader, pos(8, 0, INSIDE));
+  publish(r.reader, pos(7, 0, INSIDE));
+  await r.cycle(0);
+  const p = publish(r.reader, pos(7, 20 * MIN, INSIDE));
+  r.reader.byId.delete(p.id);
+  await r.cycle(40 * MIN);
+  assert.deepEqual(r.effects.map((e) => e.wait.deviceId), [8]);
 });
 
 test("backoff: transient 30s, 60s, 120s ... capped at 5 min; auth 15 min; protocol 5 min", () => {

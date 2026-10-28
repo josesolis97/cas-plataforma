@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { contains } from "./geo";
 import type { LogFn } from "./log";
 import {
@@ -116,7 +117,8 @@ export function createDetector(deps: DetectorDeps): Detector {
 
   /** WKT parsed once per (geofence, area text). `null` = unsupported shape. */
   const areas = new Map<number, { text: string; area: Area | null }>();
-  const warnedShapes = new Set<string>();
+  /** geofence id -> hash of the unsupported area text already warned about (never the raw WKT). */
+  const warnedShapes = new Map<number, string>();
 
   let current: Promise<void> | null = null;
   let timer: unknown = null;
@@ -186,8 +188,13 @@ export function createDetector(deps: DetectorDeps): Detector {
     throwIfAborted();
 
     const infoById = new Map(geofences.map((g) => [g.id, g]));
+    // Caches only keep what Traccar still lists.
+    for (const id of [...areas.keys()]) if (!infoById.has(id)) areas.delete(id);
+    for (const id of [...warnedShapes.keys()]) if (!infoById.has(id)) warnedShapes.delete(id);
     const evaluable: ControlledGeofence[] = [];
     const controlledIds = new Set<number>();
+    /** Controlled geofences whose area cannot be evaluated: their waits stay open and frozen. */
+    const frozenGeofences = new Set<number>();
     for (const c of store.controlledGeofences()) {
       const info = infoById.get(c.geofenceId);
       if (!info) {
@@ -197,9 +204,12 @@ export function createDetector(deps: DetectorDeps): Detector {
       }
       const area = areaOf(info);
       if (!area) {
-        const key = `${info.id}|${info.area}`;
-        if (!warnedShapes.has(key)) {
-          warnedShapes.add(key);
+        // Not evaluable is not the same as not controlled: only an explicit un-control or a deletion closes waits.
+        controlledIds.add(c.geofenceId);
+        frozenGeofences.add(c.geofenceId);
+        const hash = createHash("sha256").update(info.area).digest("hex").slice(0, 16);
+        if (warnedShapes.get(info.id) !== hash) {
+          warnedShapes.set(info.id, hash);
           log("warn", "wait.geofence.unsupported", { geofenceId: info.id });
         }
         continue;
@@ -217,6 +227,8 @@ export function createDetector(deps: DetectorDeps): Detector {
     const fetched = moved.length ? await reader.positions(moved.map((d) => d.positionId as number)) : [];
     throwIfAborted();
     const byPositionId = new Map(fetched.map((p) => [p.id, p]));
+    // Devices we could not bring up to date this cycle: the clock must not judge their waits.
+    const stale = new Set<number>(devices.filter((d) => d.positionId === null).map((d) => d.id));
 
     interface Plan {
       deviceId: number;
@@ -228,7 +240,10 @@ export function createDetector(deps: DetectorDeps): Detector {
     const plans: Plan[] = [];
     for (const d of moved) {
       const p = byPositionId.get(d.positionId as number);
-      if (!p || p.deviceId !== d.id) continue; // not delivered: retried next cycle
+      if (!p || p.deviceId !== d.id) {
+        stale.add(d.id); // not delivered: retried next cycle
+        continue;
+      }
       const state: DeviceState = cursors.get(d.id)?.state ?? { deviceId: d.id, fixTime: null, sensor: null, inside: [] };
       const latest = toFix(p);
       let tier: Plan["tier"] = 0;
@@ -265,6 +280,7 @@ export function createDetector(deps: DetectorDeps): Detector {
           if (error instanceof TraccarError && (error.kind === "aborted" || error.kind === "auth")) throw error;
           // One device must not block the others; its cursor stays, so the next cycle retries it.
           log("warn", "wait.replay.failed", { deviceId: plan.deviceId, error });
+          stale.add(plan.deviceId);
           continue;
         }
       }
@@ -279,7 +295,7 @@ export function createDetector(deps: DetectorDeps): Detector {
     }
 
     // 2) clock-driven exceeded check, 3) fleet reconciliation: both over the persisted state.
-    const open = store.openWaits();
+    const open = store.openWaits().filter((w) => !stale.has(w.deviceId) && !frozenGeofences.has(w.geofenceId));
     const ticked = tick(open, nowMs, loop, store.lastCycleAt());
     const tickChanged = ticked.waits.filter((w, i) => w !== open[i]);
     persist(tickChanged, [], nowMs);
