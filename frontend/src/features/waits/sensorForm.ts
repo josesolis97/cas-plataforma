@@ -71,3 +71,12 @@ export const sample = (v: SensorValue) => {
   const t = textOf(v)
   return t.length > 24 ? `${t.slice(0, 24)}…` : t
 }
+
+/**
+ * Whether the unit itself keeps positions without GPS fix (Traccar attribute `filter.invalid` = false). Traccar reads it per
+ * device, then group, then server: only the device level is visible here, so "false" means "not set on the unit".
+ */
+export const keepsInvalidFixes = (attributes: Record<string, unknown> | undefined) => {
+  const v = attributes?.['filter.invalid']
+  return v === false || (typeof v === 'string' && v.trim().toLowerCase() === 'false')
+}

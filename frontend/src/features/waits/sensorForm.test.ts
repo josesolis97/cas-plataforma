@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ReportedAttribute } from './service'
-import { defaultValueFor, EMPTY_FORM, formOf, pickAttribute, sample, toInput } from './sensorForm'
+import { defaultValueFor, EMPTY_FORM, formOf, keepsInvalidFixes, pickAttribute, sample, toInput } from './sensorForm'
 
 const attrs: ReportedAttribute[] = [
   { key: 'in1', value: true, type: 'boolean' },
@@ -70,5 +70,18 @@ describe('sample', () => {
   it('cuts long text', () => {
     expect(sample(true)).toBe('true')
     expect(sample('x'.repeat(40))).toBe(`${'x'.repeat(24)}…`)
+  })
+})
+
+describe('keepsInvalidFixes', () => {
+  it('is true only when the unit has filter.invalid = false', () => {
+    expect(keepsInvalidFixes({ 'filter.invalid': false })).toBe(true)
+    expect(keepsInvalidFixes({ 'filter.invalid': 'false' })).toBe(true)
+    expect(keepsInvalidFixes({ 'filter.invalid': ' FALSE ' })).toBe(true)
+    expect(keepsInvalidFixes({ 'filter.invalid': true })).toBe(false)
+    expect(keepsInvalidFixes({ 'filter.invalid': 'true' })).toBe(false)
+    expect(keepsInvalidFixes({ 'filter.invalid': 0 })).toBe(false)
+    expect(keepsInvalidFixes({})).toBe(false)
+    expect(keepsInvalidFixes(undefined)).toBe(false)
   })
 })

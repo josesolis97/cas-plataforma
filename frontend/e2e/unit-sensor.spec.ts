@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { expect, test } from './test.ts'
 
@@ -7,6 +9,7 @@ test.beforeEach(({}, info) => {
 })
 test.use({ viewport: { width: 1366, height: 768 } })
 
+const devices = JSON.parse(readFileSync(path.join(import.meta.dirname, 'fixtures', 'devices.json'), 'utf8')) as { attributes: Record<string, unknown> }[]
 const reply = (status: number, body: unknown) => ({ status, contentType: 'application/json', body: JSON.stringify(body) })
 
 interface Sent {
@@ -50,11 +53,22 @@ test.describe('admin', () => {
     await sensorService(page)
     await open(page)
     await expect(page.getByText('La espera termina cuando este sensor se activa. Sin sensor, se mide el tiempo total en la geocerca.')).toBeVisible()
-    await expect(page.getByText('Si la unidad no tiene señal GPS al abrir, la apertura puede no registrarse.')).toBeVisible()
+    await expect(page.getByText(/Traccar descarta esa posición salvo que el dispositivo tenga el atributo filter\.invalid = false/)).toBeVisible()
+    await expect(page.getByTestId('filter-invalid-warning')).toContainText('se pueden perder aperturas')
     await expect(page.getByRole('option', { name: 'in1 (ahora: true)' })).toBeAttached()
     await expect(page.getByRole('option', { name: 'power (ahora: 12.6)' })).toBeAttached()
     await expect(page.getByLabel('Condición')).toHaveValue('rising')
     await expect(page.getByRole('option', { name: 'Cuando cambia a (recomendado)' })).toBeAttached()
+  })
+
+  test('no warning when the unit already keeps fixes without GPS (filter.invalid = false)', async ({ page }) => {
+    await sensorService(page)
+    await page.route('**/api/devices', (route) =>
+      route.fulfill(reply(200, devices.map((d) => ({ ...d, attributes: { ...d.attributes, 'filter.invalid': false } })))),
+    )
+    await open(page)
+    await expect(page.getByLabel('Condición')).toBeVisible()
+    await expect(page.getByTestId('filter-invalid-warning')).toHaveCount(0)
   })
 
   test('in1 is true: picking it preselects false, and saving sends in1 / rising / false', async ({ page }) => {

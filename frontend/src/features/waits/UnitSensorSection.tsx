@@ -6,12 +6,14 @@ import { Input, Label, Select } from '@/components/ui/input'
 import { useSession } from '@/features/auth/hooks'
 import { errorText } from '@/lib/errors'
 import { useClearSensor, useReportedAttributes, useSaveSensor, useUnitSensor } from './hooks'
-import { DEFAULT_MODE, formOf, MODE_HINT, MODE_LABEL, pickAttribute, sample, toInput, typeOf, type SensorForm } from './sensorForm'
+import { DEFAULT_MODE, formOf, keepsInvalidFixes, MODE_HINT, MODE_LABEL, pickAttribute, sample, toInput, typeOf, type SensorForm } from './sensorForm'
 import type { ReportedAttribute, SensorInput, SensorMode } from './service'
 
 export const SENSOR_TITLE = 'Sensor de operación'
 export const SENSOR_INTRO = 'La espera termina cuando este sensor se activa. Sin sensor, se mide el tiempo total en la geocerca.'
-export const SENSOR_GPS_NOTE = 'Si la unidad no tiene señal GPS al abrir, la apertura puede no registrarse.'
+export const SENSOR_GPS_NOTE =
+  'Si la unidad no tiene señal GPS al abrir, Traccar descarta esa posición salvo que el dispositivo tenga el atributo filter.invalid = false. Configuralo en Traccar para no perder aperturas bajo techo.'
+export const SENSOR_FILTER_WARNING = 'Esta unidad no tiene filter.invalid = false: se pueden perder aperturas sin señal GPS.'
 const OTHER = '__other__'
 
 /** Per-unit operation sensor. Administrators only: everybody else gets nothing, not even a disabled form. */
@@ -160,6 +162,11 @@ function SensorForm({ unit, saved, attrs, attrsLoading, attrsError, canWrite }: 
       </div>
 
       <p className="text-xs text-muted">{SENSOR_GPS_NOTE}</p>
+      {!keepsInvalidFixes(unit.attributes) && (
+        <p data-testid="filter-invalid-warning" className="inline-block rounded-md border border-amber-400/40 bg-amber-400/10 px-2 py-1 text-xs text-amber-300">
+          {SENSOR_FILTER_WARNING}
+        </p>
+      )}
       <p className="text-xs text-muted">Los cambios se aplican a las posiciones nuevas; las esperas abiertas no se modifican.</p>
 
       {!canWrite && <p className="text-xs text-muted">Tu usuario es de solo lectura.</p>}
