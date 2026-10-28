@@ -7,15 +7,7 @@ import { useUnitRows } from '@/features/live/useUnitRows'
 import { errorText } from '@/lib/errors'
 import { dayjs, formatDateTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import {
-  GEOCODE_CONCURRENCY,
-  GEOCODE_PAUSE_MS,
-  addressCache,
-  applyAddresses,
-  coordKey,
-  coordsToLookup,
-  resolveAddresses,
-} from './addresses'
+import { addressCache, applyAddresses, coordKey, coordsToLookup, countWithoutAddress, resolveAddresses } from './addresses'
 import { downloadXlsx } from './excel'
 import { exportFileName } from './fileName'
 import { GenerateButton, PeriodPresets, RangeError, RangeFields } from './form'
@@ -148,10 +140,6 @@ function useVisibleAddresses(rows: RouteRow[]) {
     if (coords.length === 0) return
     const controller = new AbortController()
     resolveAddresses(coords, {
-      lookup: (c, signal) => api.geocode(c.lat, c.lng, signal),
-      cache: addressCache,
-      limit: GEOCODE_CONCURRENCY,
-      pauseMs: GEOCODE_PAUSE_MS,
       signal: controller.signal,
       onResolved: () => setTick((t) => t + 1),
     }).catch(() => {})
@@ -187,25 +175,30 @@ function Results({ rows, hasTemp, search }: { rows: RouteRow[]; hasTemp: boolean
   // Exports look up every address of the rows they carry first; a failed lookup keeps lat/lon
   const [lookup, setLookup] = useState<{ done: number; total: number } | null>(null)
   const abort = useRef<AbortController | null>(null)
+  const [degraded, setDegraded] = useState<number | null>(null)
   const withAddresses = async (list: RouteRow[]): Promise<RouteRow[] | null> => {
+    // A second export replaces the first one instead of overwriting its controller
+    abort.current?.abort()
     const controller = new AbortController()
     abort.current = controller
+    setDegraded(null)
     try {
       await resolveAddresses(coordsToLookup(list), {
-        lookup: (c, signal) => api.geocode(c.lat, c.lng, signal),
-        cache: addressCache,
-        limit: GEOCODE_CONCURRENCY,
-        pauseMs: GEOCODE_PAUSE_MS,
+        priority: 'high',
         signal: controller.signal,
         onProgress: (done, total) => setLookup({ done, total }),
       })
-      return applyAddresses(list, addressCache)
+      const full = applyAddresses(list, addressCache)
+      setDegraded(countWithoutAddress(list, addressCache) || null)
+      return full
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') return null
       throw e
     } finally {
-      setLookup(null)
-      abort.current = null
+      if (abort.current === controller) {
+        abort.current = null
+        setLookup(null)
+      }
     }
   }
   useEffect(() => () => abort.current?.abort(), [])
@@ -227,6 +220,12 @@ function Results({ rows, hasTemp, search }: { rows: RouteRow[]; hasTemp: boolean
       {hasTemp && !summary && (
         <p role="status" className="glass rounded-2xl p-3 text-sm text-muted">
           El sensor de temperatura no reportó lecturas en este período.
+        </p>
+      )}
+
+      {degraded !== null && (
+        <p role="status" className="glass rounded-2xl p-3 text-sm text-muted">
+          {degraded.toLocaleString('es-AR')} {degraded === 1 ? 'posición quedó' : 'posiciones quedaron'} con coordenadas porque no se pudo obtener la dirección.
         </p>
       )}
 
