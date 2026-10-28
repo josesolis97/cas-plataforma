@@ -30,7 +30,7 @@ export const ctx = (over: Partial<Context> = {}): Context => ({
 export const device = (over: Partial<DeviceState> = {}): DeviceState => ({
   deviceId: 7,
   fixTime: null,
-  sensorValue: null,
+  sensor: null,
   inside: [],
   ...over,
 });

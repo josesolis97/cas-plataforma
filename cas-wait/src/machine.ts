@@ -16,6 +16,8 @@ export const MERGE_WINDOW_MS = 10 * 60_000;
 export const STALE_PUSH_MS = 6 * 3_600_000;
 /** More than this since the last position of any kind marks an open wait "sin señal". */
 export const NO_SIGNAL_MS = 2 * 3_600_000;
+/** Longest normal poll backoff (5 min): a gap up to this between cycles is not an outage. */
+export const MIN_OUTAGE_MS = 5 * 60_000;
 /** A replay gap longer than this processes only the latest fix. */
 export const MAX_REPLAY_MS = 6 * 3_600_000;
 
@@ -47,8 +49,8 @@ export interface DeviceState {
   deviceId: number;
   /** fixTime of the last position received, of any kind. Null = never seen. */
   fixTime: number | null;
-  /** Previous value of the sensor attribute, as text. */
-  sensorValue: string | null;
+  /** Previous sensor value, keyed by the attribute it was read from. Null when no sensor is configured. */
+  sensor: { key: string; value: string | null } | null;
   /** Controlled geofences the last valid fix was inside. */
   inside: number[];
 }
@@ -65,6 +67,8 @@ export interface ControlledGeofence {
   id: number;
   area: Area;
   thresholdMin: number;
+  /** When the geofence became controlled. A unit already inside at that moment is not a genuine entry. */
+  controlledSince?: number;
 }
 
 export interface Context {
@@ -124,14 +128,18 @@ export function step(deviceIn: DeviceState, waitsIn: readonly Wait[], fix: Fix, 
   const waits = waitsIn.map((w) => ({ ...w }));
   const effects: Effect[] = [];
   const previousFix = deviceIn.fixTime;
+  // A fix whose coordinates are not finite carries no position: it is as good as invalid.
+  const valid = fix.valid && Number.isFinite(fix.lat) && Number.isFinite(fix.lon);
 
   // Sensor value bookkeeping: evaluated on every fix, valid or not. A missing attribute keeps the last known value.
   let sensorFired = false;
-  let sensorValue = deviceIn.sensorValue;
+  let sensor: DeviceState["sensor"] = null;
   if (ctx.sensor) {
-    const res = evaluateSensor(ctx.sensor, deviceIn.sensorValue, readAttribute(fix.attributes, ctx.sensor.attributeKey));
+    // The stored value only counts for the key it was read from; a key change or removal starts from unknown.
+    const previous = deviceIn.sensor && deviceIn.sensor.key === ctx.sensor.attributeKey ? deviceIn.sensor.value : null;
+    const res = evaluateSensor(ctx.sensor, previous, readAttribute(fix.attributes, ctx.sensor.attributeKey));
     sensorFired = res.fired;
-    if (res.value !== null) sensorValue = res.value;
+    sensor = { key: ctx.sensor.attributeKey, value: res.value ?? previous };
   }
 
   const lowGap = previousFix === null || fix.fixTime - previousFix > ctx.gapFactor * ctx.pollMs;
@@ -140,7 +148,7 @@ export function step(deviceIn: DeviceState, waitsIn: readonly Wait[], fix: Fix, 
   for (const g of ctx.geofences) {
     const openWait = waits.find((w) => w.status === "open" && w.deviceId === deviceIn.deviceId && w.geofenceId === g.id);
     // An invalid fix never changes containment: keep what we last knew.
-    const nowInside = fix.valid ? contains(g.area, fix.lat, fix.lon) : openWait !== undefined;
+    const nowInside = valid ? contains(g.area, fix.lat, fix.lon) : openWait !== undefined;
 
     if (nowInside && !openWait) {
       const candidate = latestWait(waits, deviceIn.deviceId, g.id);
@@ -175,7 +183,7 @@ export function step(deviceIn: DeviceState, waitsIn: readonly Wait[], fix: Fix, 
           exceededNotifiedAt: null,
           sinOperacion: false,
           mergeCount: 0,
-          lowConfidence: lowGap,
+          lowConfidence: lowGap || (g.controlledSince !== undefined && previousFix !== null && g.controlledSince > previousFix),
           lastInsideAt: fix.fixTime,
         };
         waits.push(w);
@@ -194,10 +202,10 @@ export function step(deviceIn: DeviceState, waitsIn: readonly Wait[], fix: Fix, 
     }
   }
 
-  if (fix.valid) inside = ctx.geofences.filter((g) => contains(g.area, fix.lat, fix.lon)).map((g) => g.id);
+  if (valid) inside = ctx.geofences.filter((g) => contains(g.area, fix.lat, fix.lon)).map((g) => g.id);
 
   return {
-    device: { deviceId: deviceIn.deviceId, fixTime: fix.fixTime, sensorValue, inside },
+    device: { deviceId: deviceIn.deviceId, fixTime: fix.fixTime, sensor, inside },
     waits,
     effects,
   };
@@ -235,17 +243,28 @@ export function processFixes(device: DeviceState, waits: readonly Wait[], fixes:
 
 /**
  * Clock-driven exceeded check over open waits. A wait is exceeded when it is strictly past its snapshot limit
- * with no sensor yet. The push is suppressed only for a crossing found late on a stale wait (> 6 h old and the
- * crossing missed by more than the gap tolerance), so thresholds above 6 h still push when detected on time.
+ * with no sensor yet. `lastCycleAt` is the end of the previous successful cycle (null on a cold start).
+ *
+ * The push is suppressed only for a crossing that fell inside an OUTAGE (the gap since `lastCycleAt` is longer
+ * than max(gapFactor x poll, 5 min), or there was no previous cycle) on a wait that is already older than 6 h
+ * at this detection. A short restart, a normal backoff, or a long-threshold wait crossed during normal
+ * operation still pushes once. Suppressed crossings are recorded as exceeded for the report only.
  */
-export function tick(waitsIn: readonly Wait[], now: number, ctx: Pick<Context, "pollMs" | "gapFactor">): { waits: Wait[]; effects: Effect[] } {
+export function tick(
+  waitsIn: readonly Wait[],
+  now: number,
+  ctx: Pick<Context, "pollMs" | "gapFactor">,
+  lastCycleAt: number | null,
+): { waits: Wait[]; effects: Effect[] } {
   const effects: Effect[] = [];
+  const tolerance = Math.max(ctx.gapFactor * ctx.pollMs, MIN_OUTAGE_MS);
   const waits = waitsIn.map((w) => {
     if (w.status !== "open" || w.sensorAt !== null || w.exceededAt !== null) return w;
     const limit = limitOf(w);
     if (now <= limit) return w;
     const next = { ...w, exceededAt: limit };
-    const stale = now - w.startedAt > STALE_PUSH_MS && now - limit > ctx.gapFactor * ctx.pollMs;
+    const outage = lastCycleAt === null || (now - lastCycleAt > tolerance && limit > lastCycleAt);
+    const stale = outage && now - w.startedAt > STALE_PUSH_MS;
     if (!stale) next.exceededNotifiedAt = now;
     effects.push({ type: "exceeded", wait: { ...next }, push: !stale });
     return next;
@@ -264,7 +283,8 @@ export interface FleetView {
  * Closes open waits whose device left the fleet (device_removed) or whose geofence was deleted or is no longer
  * controlled (closed_by_config). Absence only counts against a successful, NON-EMPTY fetch.
  */
-export function reconcile(waitsIn: readonly Wait[], view: FleetView, now: number): { waits: Wait[] } {
+export function reconcile(waitsIn: readonly Wait[], view: FleetView, now: number): { waits: Wait[]; effects: Effect[] } {
+  const effects: Effect[] = [];
   const devicesTrusted = view.devices.ok && view.devices.ids.size > 0;
   const geofencesTrusted = view.geofences.ok && view.geofences.ids.size > 0;
   const waits = waitsIn.map((w) => {
@@ -274,9 +294,13 @@ export function reconcile(waitsIn: readonly Wait[], view: FleetView, now: number
     else if (!view.controlledGeofenceIds.has(w.geofenceId) || (geofencesTrusted && !view.geofences.ids.has(w.geofenceId))) {
       reason = "closed_by_config";
     }
-    return reason ? { ...w, status: "closed" as const, endedAt: now, endReason: reason } : w;
+    if (!reason) return w;
+    const closed = { ...w, status: "closed" as const, endedAt: now, endReason: reason };
+    // Closed past the limit with nobody having seen the crossing: record it for the report, never push.
+    if (closed.exceededAt === null && closed.sensorAt === null && now > limitOf(closed)) markExceededSilently(closed, effects);
+    return closed;
   });
-  return { waits };
+  return { waits, effects };
 }
 
 /** An open wait is "sin señal" when the last position received (any kind) is more than 2 h old. */

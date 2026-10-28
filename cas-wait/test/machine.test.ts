@@ -132,7 +132,7 @@ test("S-WD-20: rising edge does not fire on the first value seen being true", ()
   const c = ctx({ sensor: SENSOR_RISING });
   let w = feed(world(), [fix(0, INSIDE, { attributes: door(true) }), fix(30 * SEC, INSIDE, { attributes: door(true) })], c);
   assert.equal(open(w)!.sensorAt, null);
-  assert.equal(w.device.sensorValue, "true");
+  assert.deepEqual(w.device.sensor, { key: "door", value: "true" });
 });
 
 test("S-WD-20 / S-WC-6: rising edge fires after a known false followed by true", () => {
@@ -151,7 +151,7 @@ test("WD-15: rising edge uses the stored previous value across batches (and acro
 test("rising edge: a fix without the attribute keeps the previous known value", () => {
   const c = ctx({ sensor: SENSOR_RISING });
   let w = feed(world(), [fix(0, INSIDE, { attributes: door(false) }), fix(30 * SEC, INSIDE, { attributes: door(null) })], c);
-  assert.equal(w.device.sensorValue, "false");
+  assert.deepEqual(w.device.sensor, { key: "door", value: "false" });
   w = feed(w, [fix(60 * SEC, INSIDE, { attributes: door(true) })], c);
   assert.equal(open(w)!.sensorAt, at(60 * SEC));
 });
@@ -252,7 +252,7 @@ test("S-WD-6d: closed_by_config and device_removed waits never reopen", () => {
   }
 });
 
-test("WD-6: reopen keeps sensor_at, exceeded_* and resets sin_operacion", () => {
+test("WD-6: reopen resets sin_operacion, which is re-evaluated at the next exit", () => {
   const c = ctx({ sensor: SENSOR_EQ });
   // sensor never fires -> exit gives sin_operacion true
   let w = feed(world(), [fix(0, INSIDE, { attributes: door(false) }), fix(5 * MIN, OUTSIDE, { attributes: door(false) })], c);
@@ -287,7 +287,8 @@ test("WD-6: only the latest wait of the pair is a merge candidate", () => {
 
 /* ---------------- exceeded ---------------- */
 
-const tickAt = (w: { waits: Wait[] }, offsetMs: number, c = ctx()) => tick(w.waits, at(offsetMs), c);
+const tk = (waits: Wait[], now: number, c: Parameters<typeof tick>[2] = ctx(), last: number | null = now - 30 * SEC) => tick(waits, now, c, last);
+const tickAt = (w: { waits: Wait[] }, offsetMs: number, c = ctx()) => tk(w.waits, at(offsetMs), c);
 
 test("WD-13: exceeded only after the threshold is strictly crossed, once, with a push", () => {
   const w = feed(world(), [fix(0, INSIDE)]);
@@ -298,7 +299,7 @@ test("WD-13: exceeded only after the threshold is strictly crossed, once, with a
   assert.equal(r.effects[0]!.push, true);
   assert.equal(r.waits[0]!.exceededAt, at(30 * MIN));
   assert.equal(r.waits[0]!.exceededNotifiedAt, at(30 * MIN + 1));
-  const r2 = tick(r.waits, at(31 * MIN), ctx());
+  const r2 = tk(r.waits, at(31 * MIN), ctx());
   assert.equal(r2.effects.length, 0, "S-WD-15: not again");
 });
 
@@ -312,7 +313,7 @@ test("tick does not mutate its input", () => {
 test("S-WD-18: sensor fired at 10:20 (before the 10:30 limit) -> never exceeded", () => {
   const c = ctx({ sensor: SENSOR_EQ });
   let w = feed(world(), [fix(0, INSIDE, { attributes: door(false) }), fix(20 * MIN, INSIDE, { attributes: door(true) })], c);
-  const r = tick(w.waits, at(2 * HOUR), c);
+  const r = tk(w.waits, at(2 * HOUR), c);
   assert.equal(r.effects.length, 0);
   assert.equal(r.waits[0]!.exceededAt, null);
 });
@@ -320,7 +321,7 @@ test("S-WD-18: sensor fired at 10:20 (before the 10:30 limit) -> never exceeded"
 test("S-WD-18: crossed at 10:30 before the sensor at 10:40 -> exceeded with one event, then no more", () => {
   const c = ctx({ sensor: SENSOR_EQ });
   let w = feed(world(), [fix(0, INSIDE, { attributes: door(false) })], c);
-  const r = tick(w.waits, at(30 * MIN + 1), c);
+  const r = tk(w.waits, at(30 * MIN + 1), c);
   assert.equal(r.effects.length, 1);
   assert.equal(r.effects[0]!.push, true);
   w = { ...w, waits: r.waits };
@@ -338,7 +339,7 @@ test("S-WD-19 / WD-13: crossing first detected after sensor_at is recorded as ex
   assert.equal(wait.exceededAt, at(30 * MIN));
   assert.equal(wait.exceededNotifiedAt, null);
   assert.deepEqual(w.effects.map((e) => e.push), [false]);
-  const r = tick(w.waits, at(41 * MIN), c);
+  const r = tk(w.waits, at(41 * MIN), c);
   assert.equal(r.effects.length, 0);
 });
 
@@ -357,7 +358,7 @@ test("exit past the limit with nothing observed records exceeded without push", 
 
 test("WD-17 / S-WD-23: a wait 7 hours old at first detection is marked exceeded with NO push", () => {
   const w = feed(world(), [fix(0, INSIDE)]);
-  const r = tick(w.waits, at(7 * HOUR), ctx());
+  const r = tk(w.waits, at(7 * HOUR), ctx(), null);
   assert.equal(r.waits[0]!.exceededAt, at(30 * MIN));
   assert.equal(r.effects.length, 1);
   assert.equal(r.effects[0]!.push, false);
@@ -370,7 +371,7 @@ test("S-WD-23: after a long outage, many stale waits produce zero pushes", () =>
     const w = feed({ ...world(), device: device({ deviceId: id }) }, [fix(0, INSIDE)]);
     waits = waits.concat(w.waits);
   }
-  const r = tick(waits, at(9 * HOUR), ctx());
+  const r = tk(waits, at(9 * HOUR), ctx(), null);
   assert.equal(r.effects.length, 5);
   assert.equal(r.effects.filter((e) => e.push).length, 0);
 });
@@ -378,21 +379,21 @@ test("S-WD-23: after a long outage, many stale waits produce zero pushes", () =>
 test("S-WD-23b: 2 h old wait whose crossing happened during a short restart pushes ONCE, late", () => {
   const w = feed(world(), [fix(0, INSIDE)], ctx({ geofences: [geofence(1, 118)] }));
   // threshold 118 min crossed at 1h58; service back at 2h03
-  const r = tick(w.waits, at(2 * HOUR + 3 * MIN), ctx());
+  const r = tk(w.waits, at(2 * HOUR + 3 * MIN), ctx());
   assert.equal(r.effects.length, 1);
   assert.equal(r.effects[0]!.push, true);
-  assert.equal(tick(r.waits, at(2 * HOUR + 4 * MIN), ctx()).effects.length, 0);
+  assert.equal(tk(r.waits, at(2 * HOUR + 4 * MIN), ctx()).effects.length, 0);
 });
 
 test("a long-threshold wait (7 h) crossed promptly still pushes even though it is older than 6 h", () => {
   const w = feed(world(), [fix(0, INSIDE)], ctx({ geofences: [geofence(1, 7 * 60)] }));
-  const r = tick(w.waits, at(7 * HOUR + 10 * SEC), ctx());
+  const r = tk(w.waits, at(7 * HOUR + 10 * SEC), ctx());
   assert.equal(r.effects[0]!.push, true);
 });
 
 test("tick ignores closed waits", () => {
   const w = feed(world(), [fix(0, INSIDE), fix(MIN, OUTSIDE)]);
-  const r = tick(w.waits, at(10 * HOUR), ctx());
+  const r = tk(w.waits, at(10 * HOUR), ctx());
   assert.equal(r.effects.length, 0);
   assert.equal(r.waits[0]!.exceededAt, null);
 });
@@ -400,32 +401,32 @@ test("tick ignores closed waits", () => {
 test("S-WD-11 / S-WD-10: a threshold change after open does not alter the snapshot or re-fire", () => {
   let w = feed(world(), [fix(0, INSIDE)], ctx({ geofences: [geofence(1, 30)] }));
   // threshold lowered to 15 afterwards: at minute 20 the open wait is NOT exceeded
-  let r = tick(w.waits, at(20 * MIN), ctx({ geofences: [geofence(1, 15)] }));
+  let r = tk(w.waits, at(20 * MIN), ctx({ geofences: [geofence(1, 15)] }));
   assert.equal(r.effects.length, 0);
   assert.equal(r.waits[0]!.thresholdMin, 30);
   // exceeded at 30, then threshold raised: no second event
-  r = tick(w.waits, at(31 * MIN), ctx({ geofences: [geofence(1, 30)] }));
+  r = tk(w.waits, at(31 * MIN), ctx({ geofences: [geofence(1, 30)] }));
   assert.equal(r.effects.length, 1);
-  const r2 = tick(r.waits, at(32 * MIN), ctx({ geofences: [geofence(1, 120)] }));
+  const r2 = tk(r.waits, at(32 * MIN), ctx({ geofences: [geofence(1, 120)] }));
   assert.equal(r2.effects.length, 0);
   assert.equal(r2.waits[0]!.thresholdMin, 30);
 });
 
 test("exceeded survives a merge: no second event after reopen", () => {
   let w = feed(world(), [fix(0, INSIDE)]);
-  const r = tick(w.waits, at(31 * MIN), ctx());
+  const r = tk(w.waits, at(31 * MIN), ctx());
   w = { ...w, waits: r.waits };
   w = feed(w, [fix(32 * MIN, OUTSIDE)]);
   w = feed(w, [fix(35 * MIN, INSIDE)]);
   assert.equal(open(w)!.mergeCount, 1);
   assert.equal(open(w)!.exceededAt, at(30 * MIN));
-  assert.equal(tick(w.waits, at(40 * MIN), ctx()).effects.length, 0);
+  assert.equal(tk(w.waits, at(40 * MIN), ctx()).effects.length, 0);
 });
 
 test("a reopened sensor wait that already operated is never exceeded afterwards", () => {
   const c = ctx({ sensor: SENSOR_EQ });
   let w = feed(world(), [fix(0, INSIDE, { attributes: door(true) }), fix(5 * MIN, OUTSIDE, { attributes: door(true) }), fix(8 * MIN, INSIDE, { attributes: door(true) })], c);
-  assert.equal(tick(w.waits, at(3 * HOUR), c).effects.length, 0);
+  assert.equal(tk(w.waits, at(3 * HOUR), c).effects.length, 0);
 });
 
 /* ---------------- closed_by_config / device_removed ---------------- */
@@ -444,7 +445,7 @@ test("S-WD-8: un-controlling a geofence closes its open waits with closed_by_con
   assert.equal(r.waits[0]!.endReason, "closed_by_config");
   assert.equal(r.waits[0]!.endedAt, at(5 * MIN));
   assert.equal(r.waits[0]!.sinOperacion, false);
-  assert.equal(tick(r.waits, at(10 * HOUR), ctx()).effects.length, 0, "no exceeded alert after closing");
+  assert.equal(tk(r.waits, at(10 * HOUR), ctx()).effects.length, 0, "no exceeded alert after closing");
 });
 
 test("S-WD-9: deleting a geofence (absent from a successful non-empty list) closes with closed_by_config", () => {
@@ -632,4 +633,138 @@ test("derive: open waits use now; operation is relative to the end or now", () =
   const waiting = derive(open(feed(world(), [fix(0, INSIDE)]))!, at(7 * MIN));
   assert.equal(waiting.waitMs, 7 * MIN);
   assert.equal(waiting.operationMs, null);
+});
+
+/* ---------------- review fixes ---------------- */
+
+test("W1: a fix with non-finite coordinates is treated as not valid: it never closes a wait nor opens one", () => {
+  for (const bad of [{ lat: NaN, lon: -58.4 }, { lat: -34.6, lon: Infinity }, { lat: -Infinity, lon: NaN }]) {
+    let w = feed(world(), [fix(0, INSIDE)]);
+    w = feed(w, [fix(MIN, bad)]);
+    assert.equal(open(w)!.status, "open", JSON.stringify(bad));
+    assert.deepEqual(w.device.inside, [1]);
+    assert.equal(w.device.fixTime, at(MIN), "cursor still advances");
+    const fresh = feed(world(), [fix(0, bad)]);
+    assert.equal(fresh.waits.length, 0);
+  }
+});
+
+test("W2: the previous sensor value is keyed by attribute key and stored as {key, value}", () => {
+  const w = feed(world(), [fix(0, INSIDE, { attributes: door(false) })], ctx({ sensor: SENSOR_RISING }));
+  assert.deepEqual(w.device.sensor, { key: "door", value: "false" });
+});
+
+test("W2: changing the configured key resets the previous value (no fire on stale state)", () => {
+  let w = feed(world(), [fix(0, INSIDE, { attributes: { door: false, gate: false } })], ctx({ sensor: SENSOR_RISING }));
+  const gate = { ...SENSOR_RISING, attributeKey: "gate" };
+  // 'door' held false; 'gate' unknown before this fix -> first sight of gate must not fire
+  w = feed(w, [fix(30 * SEC, INSIDE, { attributes: { door: false, gate: true } })], ctx({ sensor: gate }));
+  assert.equal(open(w)!.sensorAt, null);
+  assert.deepEqual(w.device.sensor, { key: "gate", value: "true" });
+});
+
+test("W2: removing the sensor clears the stored value; re-adding does not fire on stale state", () => {
+  let w = feed(world(), [fix(0, INSIDE, { attributes: door(false) })], ctx({ sensor: SENSOR_RISING }));
+  w = feed(w, [fix(30 * SEC, INSIDE, { attributes: door(false) })], ctx({ sensor: null }));
+  assert.equal(w.device.sensor, null);
+  w = feed(w, [fix(60 * SEC, INSIDE, { attributes: door(true) })], ctx({ sensor: SENSOR_RISING }));
+  assert.equal(open(w)!.sensorAt, null, "true is the first value seen under the re-added config");
+  assert.deepEqual(w.device.sensor, { key: "door", value: "true" });
+});
+
+test("W3: boundary - a crossing found cold (no previous cycle) on a wait aged exactly 6 h still pushes; 6 h + 1 ms does not", () => {
+  const w = feed(world(), [fix(0, INSIDE)]);
+  assert.equal(tk(w.waits, at(6 * HOUR), ctx(), null).effects[0]!.push, true);
+  assert.equal(tk(w.waits, at(6 * HOUR + 1), ctx(), null).effects[0]!.push, false);
+});
+
+test("W3: boundary - an outage gap exactly at the tolerance (5 min) pushes, 1 ms over suppresses (wait older than 6 h)", () => {
+  const w = feed(world(), [fix(0, INSIDE)], ctx({ geofences: [geofence(1, 400)] })); // limit at 6h40
+  const now = at(6 * HOUR + 45 * MIN);
+  assert.equal(tk(w.waits, now, ctx(), now - 5 * MIN).effects[0]!.push, true);
+  assert.equal(tk(w.waits, now, ctx(), now - 5 * MIN - 1).effects[0]!.push, false);
+});
+
+test("W3: a normal 5-minute backoff, or a long threshold (8 h) crossed during normal operation, still pushes", () => {
+  const w = feed(world(), [fix(0, INSIDE)], ctx({ geofences: [geofence(1, 8 * 60)] }));
+  const now = at(8 * HOUR + 10 * SEC);
+  assert.equal(tk(w.waits, now, ctx(), now - 30 * SEC).effects[0]!.push, true);
+  assert.equal(tk(w.waits, now, ctx(), now - 4 * MIN).effects[0]!.push, true);
+});
+
+test("W3: a long gap does not suppress when the crossing happened before the previous cycle, nor for a wait under 6 h", () => {
+  const w = feed(world(), [fix(0, INSIDE)]);
+  assert.equal(tk(w.waits, at(2 * HOUR), ctx(), at(HOUR)).effects[0]!.push, true, "under 6 h old");
+  const old = feed(world(), [fix(0, INSIDE)], ctx({ geofences: [geofence(1, 60)] }));
+  assert.equal(tk(old.waits, at(7 * HOUR), ctx(), at(6.5 * HOUR)).effects[0]!.push, true, "limit was before the previous cycle");
+});
+
+test("W3: a gap well beyond the tolerance on a stale wait suppresses (restore after a long outage)", () => {
+  const w = feed(world(), [fix(0, INSIDE)]);
+  const r = tk(w.waits, at(9 * HOUR), ctx(), at(MIN));
+  assert.equal(r.effects[0]!.push, false);
+  assert.equal(r.waits[0]!.exceededNotifiedAt, null);
+});
+
+test("S1: a wait opened for a unit already inside when the geofence became controlled is low confidence", () => {
+  const since = at(5 * MIN);
+  const c = ctx({ geofences: [{ ...geofence(1), controlledSince: since }] });
+  let w = feed(world(), [fix(0, OUTSIDE), fix(MIN, INSIDE)], ctx()); // not tracked: opens nothing here? no, geofence 1 controlled
+  // fresh run: previous fix before controlledSince, next fix after it
+  let v = feed(world(), [fix(5 * MIN - 10 * SEC, INSIDE)], ctx({ geofences: [] }));
+  v = feed(v, [fix(5 * MIN + 10 * SEC, INSIDE)], c);
+  assert.equal(open(v)!.lowConfidence, true);
+  // controlled before the previous fix: a genuine entry keeps low_confidence false
+  let u = feed(world(), [fix(10 * MIN, OUTSIDE)], ctx({ geofences: [] }));
+  u = feed(u, [fix(10 * MIN + 30 * SEC, INSIDE)], ctx({ geofences: [{ ...geofence(1), controlledSince: at(5 * MIN) }] }));
+  assert.equal(open(u)!.lowConfidence, false);
+  void w;
+});
+
+test("S2: reconcile closing a wait past its limit records exceeded silently (no push)", () => {
+  const w = feed(world(), [fix(0, INSIDE)]);
+  const r = reconcile(w.waits, fleet({ controlledGeofenceIds: new Set() }), at(45 * MIN));
+  assert.equal(r.waits[0]!.exceededAt, at(30 * MIN));
+  assert.equal(r.waits[0]!.exceededNotifiedAt, null);
+  assert.deepEqual(r.effects.map((e) => e.push), [false]);
+  const early = reconcile(w.waits, fleet({ controlledGeofenceIds: new Set() }), at(10 * MIN));
+  assert.equal(early.waits[0]!.exceededAt, null);
+  assert.equal(early.effects.length, 0);
+});
+
+test("S2: reconcile does not record exceeded when the sensor already fired or exceeded was already recorded", () => {
+  const c = ctx({ sensor: SENSOR_EQ });
+  const w = feed(world(), [fix(0, INSIDE, { attributes: door(true) })], c);
+  assert.equal(reconcile(w.waits, fleet({ controlledGeofenceIds: new Set() }), at(2 * HOUR)).effects.length, 0);
+});
+
+test("S4: a sensor that fires on the exit fix does not count: the stay is sin_operacion", () => {
+  const c = ctx({ sensor: SENSOR_EQ });
+  const w = feed(world(), [fix(0, INSIDE, { attributes: door(false) }), fix(20 * MIN, OUTSIDE, { attributes: door(true) })], c);
+  assert.equal(w.waits[0]!.sensorAt, null);
+  assert.equal(w.waits[0]!.sinOperacion, true);
+});
+
+test("S5: reopened waits keep sensor_at, exceeded_* and the snapshot", () => {
+  const c = ctx({ sensor: SENSOR_EQ });
+  let w = feed(world(), [fix(0, INSIDE, { attributes: door(false) })], c);
+  const r = tk(w.waits, at(31 * MIN), c);
+  w = { ...w, waits: r.waits };
+  w = feed(w, [fix(32 * MIN, INSIDE, { attributes: door(true) }), fix(35 * MIN, OUTSIDE, { attributes: door(true) }), fix(40 * MIN, INSIDE, { attributes: door(true) })], c);
+  const wait = open(w)!;
+  assert.equal(wait.mergeCount, 1);
+  assert.equal(wait.sensorAt, at(32 * MIN));
+  assert.equal(wait.exceededAt, at(30 * MIN));
+  assert.equal(wait.exceededNotifiedAt, at(31 * MIN));
+});
+
+test("S5: mode stays frozen after sensor_at when the configured key changes or the sensor is removed", () => {
+  let w = feed(world(), [fix(0, INSIDE, { attributes: door(true) })], ctx({ sensor: SENSOR_EQ }));
+  const other = { ...SENSOR_EQ, attributeKey: "gate" };
+  w = feed(w, [fix(30 * SEC, INSIDE, { attributes: { gate: true } })], ctx({ sensor: other }));
+  assert.equal(open(w)!.mode, "sensor");
+  assert.equal(open(w)!.sensorAt, at(0));
+  w = feed(w, [fix(60 * SEC, INSIDE)], ctx({ sensor: null }));
+  assert.equal(open(w)!.mode, "sensor");
+  assert.equal(open(w)!.sensorAt, at(0));
 });
