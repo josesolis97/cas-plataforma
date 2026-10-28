@@ -100,3 +100,18 @@ test("listByDevices filters by the visible ids via json_each and handles empty i
   assert.deepEqual(s.listByDevices([]), []);
   assert.deepEqual(s.listByDevices([42]), []);
 });
+
+test("non-string values for text fields and expiresOn are ValidationErrors, not TypeErrors", () => {
+  const s = mk();
+  const code = (c: string) => (e: unknown) => e instanceof ValidationError && e.code === c;
+  for (const v of [123, true, {}, [], 1n]) {
+    for (const f of ["number", "notes"]) {
+      assert.throws(() => s.create({ ...base, [f]: v } as never, NOW), code("invalid_field"), `${f}=${String(v)}`);
+    }
+    assert.throws(() => s.create({ ...base, type: "ANMAT", issuer: v } as never, NOW), code("invalid_field"));
+    assert.throws(() => s.create({ ...base, expiresOn: v } as never, NOW), code("invalid_date"));
+  }
+  const d = s.create(base, NOW);
+  assert.throws(() => s.update(d.id, { number: 5 } as never, 1, NOW), code("invalid_field"));
+  assert.throws(() => s.update(d.id, { expiresOn: 5 } as never, 1, NOW), code("invalid_date"));
+});

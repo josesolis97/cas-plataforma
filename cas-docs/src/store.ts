@@ -91,6 +91,7 @@ function toDoc(r: Row): DocRow {
 
 /** Trims and bounds a free-text field; blank becomes null. */
 function text(field: keyof typeof LIMITS, value: string | null): string | null {
+  if (value !== null && typeof value !== "string") throw new ValidationError("invalid_field", `${field} must be a string`);
   const v = (value ?? "").trim();
   if (v === "") return null;
   if ([...v].length > LIMITS[field]) throw new ValidationError("invalid_field", `${field} is longer than ${LIMITS[field]} characters`);
@@ -99,6 +100,7 @@ function text(field: keyof typeof LIMITS, value: string | null): string | null {
 
 function date(value: string | null): string | null {
   if (value === null) return null;
+  if (typeof value !== "string") throw new ValidationError("invalid_date", "expiresOn must be a string or null");
   try {
     assertLocalDate(value);
   } catch {
