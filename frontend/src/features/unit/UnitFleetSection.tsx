@@ -51,7 +51,7 @@ export function UnitFleetSection({ unit }: { unit: Unit }) {
     <section className="space-y-2">
       <FleetLine unit={unit} />
       <Collapsible title="Alertas">{() => <UnitAlertsSection unit={unit} />}</Collapsible>
-      <Collapsible title="Documentos">{() => <DocumentsSection unit={unit} />}</Collapsible>
+      <Collapsible title="Documentos">{() => <DocumentsSection key={unit.id} unit={unit} />}</Collapsible>
     </section>
   )
 }

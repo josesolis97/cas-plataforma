@@ -88,7 +88,8 @@ function DocRow({ doc, canEdit, onEdit, onDelete }: { doc: DocView; canEdit: boo
         {doc.issuer && <Field name="Emisor">{doc.issuer}</Field>}
         {doc.notes && <Field name="Notas">{doc.notes}</Field>}
       </dl>
-      <FileLine doc={doc} canEdit={canEdit} />
+      {/* A new key per document and stored file drops a stale upload or removal message */}
+      <FileLine key={`${doc.id}:${doc.file?.uploadedAt ?? ''}`} doc={doc} canEdit={canEdit} />
       {canEdit && (
         <div className="mt-2 flex justify-end gap-0.5">
           <Button variant="ghost" size="icon-sm" onClick={onEdit} title={`Editar ${label}`} aria-label={`Editar ${label}`}>
@@ -135,9 +136,9 @@ function FileLine({ doc, canEdit }: { doc: DocView; canEdit: boolean }) {
           <span className="min-w-0 max-w-full truncate text-muted" title={doc.file.name}>
             {doc.file.name}
           </span>
-          <a className="inline-flex items-center gap-1 font-medium text-brand hover:underline" href={fileUrl(doc.id)} target="_blank" rel="noopener noreferrer" aria-label={`Ver archivo de ${label}`}>
+          <a className="inline-flex items-center gap-1 font-medium text-brand hover:underline" href={fileUrl(doc.id)} target="_blank" rel="noopener noreferrer">
             <Eye className="size-3.5" />
-            Ver
+            Ver<span className="sr-only"> archivo de {label} (se abre en una pestaña nueva)</span>
           </a>
           <a className="inline-flex items-center gap-1 font-medium text-brand hover:underline" href={fileUrl(doc.id, true)} aria-label={`Descargar archivo de ${label}`}>
             <Download className="size-3.5" />
