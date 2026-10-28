@@ -35,7 +35,7 @@ regenerate them on the same platform (fonts differ elsewhere).
 **The suite must never reach the real Traccar server or the internet.** Every request is
 intercepted in `e2e/mock.ts`:
 
-- `/api/**`, `/odometer-api/**`, `/share-api/**`, `/audit/**` and `/nominatim/**` are answered from
+- `/api/**`, `/odometer-api/**`, `/share-api/**`, `/docs-api/**`, `/audit/**` and `/nominatim/**` are answered from
   `e2e/fixtures/*.json`.
 - `/api/socket` is a silent mocked WebSocket (the app shows "En vivo").
 - Map styles and tiles are replaced by a blank style and 1x1 PNGs; Google Fonts is answered empty.

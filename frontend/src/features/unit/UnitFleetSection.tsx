@@ -2,6 +2,7 @@ import { Link } from 'react-router'
 import type { Unit } from '@/api'
 import { Collapsible } from '@/components/Collapsible'
 import { useSession } from '@/features/auth/hooks'
+import { DocumentsSection } from '@/features/documents/DocumentsSection'
 import { useDrivers, useUnitDriverIds } from '@/features/drivers/hooks'
 import { useGroupNames, useGroups } from '@/features/live/useCatalog'
 import { UnitAlertsSection } from '@/features/notifications/UnitAlertsSection'
@@ -50,6 +51,7 @@ export function UnitFleetSection({ unit }: { unit: Unit }) {
     <section className="space-y-2">
       <FleetLine unit={unit} />
       <Collapsible title="Alertas">{() => <UnitAlertsSection unit={unit} />}</Collapsible>
+      <Collapsible title="Documentos">{() => <DocumentsSection key={unit.id} unit={unit} />}</Collapsible>
     </section>
   )
 }

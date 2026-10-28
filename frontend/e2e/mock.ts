@@ -48,11 +48,12 @@ const apiHandler: Handler = (url, method, role) => {
   if (p.startsWith('/odometer-api/meter/')) return fixture<{ meter: unknown }>('odometer').meter
   if (p === '/odometer-api/trips') return fixture<{ trips: unknown }>('odometer').trips
   if (p === '/odometer-api/daily') return fixture<{ daily: unknown }>('odometer').daily
+  if (/^\/docs-api\/devices\/\d+\/documents$/.test(p)) return fixture('documents')
   if (p === '/nominatim/reverse') return { display_name: 'Av. Del Libertador 6562, Núñez', address: { road: 'Av. Del Libertador', house_number: '6562', suburb: 'Núñez', city: 'Buenos Aires' } }
   return undefined
 }
 
-const BACKEND = /^\/(api|odometer-api|share-api|nominatim)\//
+const BACKEND = /^\/(api|odometer-api|share-api|docs-api|nominatim)\//
 const isBackend = (p: string) => BACKEND.test(p) || p.startsWith('/audit/')
 
 /** Hosts the app talks to for the map and fonts: answered with empty-but-valid payloads */
