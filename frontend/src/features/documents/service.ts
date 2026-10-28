@@ -95,8 +95,11 @@ const BY_STATUS: Record<number, string> = { 413: 'file_too_large', 415: 'unsuppo
 
 const unavailable = () => new DocsError(502, 'unavailable', DOWN, 'unavailable')
 
-function messageFor(reason: string): string | undefined {
-  return MESSAGES[reason] ?? (reason.startsWith('invalid_') ? GENERIC_INVALID : undefined)
+/** Copy that differs when the failing request is the list of a device, not one document */
+const LIST_MESSAGES: Record<string, string> = { not_found: 'No tenés acceso a los documentos de esta unidad.' }
+
+function messageFor(reason: string, overrides: Record<string, string> = {}): string | undefined {
+  return overrides[reason] ?? MESSAGES[reason] ?? (reason.startsWith('invalid_') ? GENERIC_INVALID : undefined)
 }
 
 interface Call {
@@ -104,9 +107,11 @@ interface Call {
   /** JSON body, or the raw file on uploads */
   body?: BodyInit
   headers?: Record<string, string>
+  /** Per-request message overrides, by error code */
+  messages?: Record<string, string>
 }
 
-async function call(path: string, { method = 'GET', body, headers = {} }: Call = {}): Promise<Response> {
+async function call(path: string, { method = 'GET', body, headers = {}, messages }: Call = {}): Promise<Response> {
   let res: Response
   try {
     res = await fetch(`/docs-api/${path}`, { method, body, credentials: 'same-origin', headers: { Accept: 'application/json', ...headers } })
@@ -121,7 +126,7 @@ async function call(path: string, { method = 'GET', body, headers = {} }: Call =
   }
   const parsed = (await res.json().catch(() => ({}))) as { error?: unknown }
   const reason = typeof parsed.error === 'string' ? parsed.error : (BY_STATUS[res.status] ?? '')
-  const message = messageFor(reason)
+  const message = messageFor(reason, messages)
   if (message) throw new DocsError(res.status, reason, message)
   if (res.status === 502 || res.status === 503 || res.status === 504 || res.status === 404) throw unavailable()
   if (res.status === 429) throw new DocsError(429, 'rate_limited', 'Demasiados intentos, probá en un minuto')
@@ -139,7 +144,7 @@ const json = async <T>(res: Response) => {
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
 
 export async function fetchDocuments(deviceId: number): Promise<DeviceDocuments> {
-  return json<DeviceDocuments>(await call(`devices/${deviceId}/documents`))
+  return json<DeviceDocuments>(await call(`devices/${deviceId}/documents`, { messages: LIST_MESSAGES }))
 }
 
 export async function createDocument(deviceId: number, input: DocInput): Promise<DocView> {

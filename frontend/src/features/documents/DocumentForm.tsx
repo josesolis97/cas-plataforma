@@ -3,6 +3,7 @@ import { Shell } from '@/components/Modal'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { fieldClass, Input, Label, Select } from '@/components/ui/input'
+import { errorText } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import { useCreateDocument, useUpdateDocument } from './hooks'
 import { formErrors, initialForm, LIMITS, textLength, toInput, type FormState } from './form'
@@ -20,8 +21,6 @@ interface Props {
   availableTypes?: readonly DocType[]
   onClose: () => void
 }
-
-const errorText = (e: unknown) => (e instanceof Error ? e.message : 'No se pudo guardar, probá de nuevo')
 
 function Counter({ value, max }: { value: string; max: number }) {
   return (

@@ -100,6 +100,13 @@ describe('errors', () => {
     expect(err.message).toBe(message)
   })
 
+  it('a 404 on the list of a device speaks about access to the documents, not about one document', async () => {
+    stub(json(404, { error: 'not_found' }))
+    const err = await fail(fetchDocuments(1))
+    expect(err.reason).toBe('not_found')
+    expect(err.message).toBe('No tenés acceso a los documentos de esta unidad.')
+  })
+
   it('maps any invalid_* code that has no dedicated copy to a generic validation message', async () => {
     stub(json(400, { error: 'invalid_whatever' }))
     expect((await fail(fetchDocuments(1))).message).toBe('Los datos no son válidos. Revisalos e intentá de nuevo.')
