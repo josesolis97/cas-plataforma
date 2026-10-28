@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import { getOnly } from "./traccar";
 
+/** How long a "no session" answer is reused. */
+const NEGATIVE_TTL_MS = 3_000;
+
 export interface UserSession {
   id: number;
   name: string;
@@ -66,6 +69,28 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
   // Keyed by a hash so the raw session cookie is never held as a map key. Only successful sessions are cached, for
   // a short time: a revoked session or a changed `readonly` flag takes at most one TTL to show up.
   const cache = new Map<string, CacheEntry>();
+  // Failed lookups are remembered briefly too, so a client hammering with a dead cookie cannot turn every request into
+  // a Traccar call. Only "no session" answers count; upstream errors are never cached.
+  const rejected = new Map<string, number>();
+  const rejectedFor = (cookie: string): boolean => {
+    const k = keyOf(cookie);
+    const until = rejected.get(k);
+    if (until === undefined) return false;
+    if (until <= now()) {
+      rejected.delete(k);
+      return false;
+    }
+    return true;
+  };
+  const reject = (cookie: string): null => {
+    const k = keyOf(cookie);
+    cache.delete(k);
+    rejected.delete(k);
+    for (const [key, until] of rejected) if (until <= now()) rejected.delete(key);
+    while (rejected.size >= max) rejected.delete(rejected.keys().next().value as string);
+    rejected.set(k, now() + NEGATIVE_TTL_MS);
+    return null;
+  };
   // Only the JSESSIONID value identifies the session: other cookies (analytics, theme) must not create new entries.
   const keyOf = (cookie: string): string => {
     const id = /(?:^|;\s*)JSESSIONID=([^;]*)/.exec(cookie)?.[1];
@@ -122,16 +147,16 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
   return {
     async session(cookie, opts) {
       if (!cookie) return null;
+      if (rejectedFor(cookie)) return null;
       const hit = opts?.fresh ? null : cached(cookie);
       if (hit) return hit.session;
       const res = await get("/api/session", cookie);
       if (res.status === 401 || res.status === 403 || res.status === 404) {
-        cache.delete(keyOf(cookie));
-        return null;
+        return reject(cookie);
       }
       if (!res.ok) throw new UpstreamError(`traccar answered ${res.status}`);
       const u = (await res.json().catch(() => null)) as Partial<UserSession> | null;
-      if (!u || typeof u.id !== "number") return null;
+      if (!u || typeof u.id !== "number") return reject(cookie);
       const session: UserSession = {
         id: u.id,
         name: String(u.name ?? ""),

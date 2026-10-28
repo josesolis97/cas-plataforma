@@ -97,9 +97,11 @@ test("cache: entries expire after 10 s", async () => {
 
 test("cache: failed or missing sessions are never cached", async () => {
   let status = 401;
-  const { user, calls } = fake(() => (status === 200 ? json(sessionBody) : json({}, status)));
+  let t = 1000;
+  const { user, calls } = fake(() => (status === 200 ? json(sessionBody) : json({}, status)), { now: () => t });
   assert.equal(await user.session("a"), null);
   status = 200;
+  t += 3_000; // past the short negative cache
   assert.notEqual(await user.session("a"), null);
   assert.equal(calls.length, 2);
 });
@@ -134,7 +136,8 @@ test("cache key is the JSESSIONID value only: junk cookies do not create new ent
 
 test("fresh session bypasses the cache, refreshes it on success and evicts it when revoked", async () => {
   let status = 200;
-  const { user, calls } = fake(() => (status === 200 ? json(sessionBody) : json({}, status)));
+  let t = 1000;
+  const { user, calls } = fake(() => (status === 200 ? json(sessionBody) : json({}, status)), { now: () => t });
   await user.session("c");
   await user.session("c", { fresh: true });
   assert.equal(calls.length, 2);
@@ -142,6 +145,9 @@ test("fresh session bypasses the cache, refreshes it on success and evicts it wh
   assert.equal(calls.length, 2);
   status = 401;
   assert.equal(await user.session("c", { fresh: true }), null);
+  assert.equal(await user.session("c"), null);
+  assert.equal(calls.length, 3, "the revocation is remembered for a moment");
+  t += 3_000;
   assert.equal(await user.session("c"), null);
   assert.equal(calls.length, 4);
 });
@@ -213,4 +219,38 @@ test("geofence lookups fail closed on upstream errors and treat 403 as an empty 
 test("session carries the administrator flag", async () => {
   const s = await fake(() => json({ id: 1, name: "Root", administrator: true })).user.session("c");
   assert.equal(s?.administrator, true);
+});
+
+test("negative cache: a failed lookup is remembered for 3 s per cookie, even for fresh calls", async () => {
+  let t = 1000;
+  const { user, calls } = fake(() => json({}, 401), { now: () => t });
+  assert.equal(await user.session("JSESSIONID=bad"), null);
+  assert.equal(await user.session("JSESSIONID=bad"), null);
+  assert.equal(await user.session("JSESSIONID=bad", { fresh: true }), null);
+  assert.equal(calls.length, 1);
+  assert.equal(await user.session("JSESSIONID=other"), null);
+  assert.equal(calls.length, 2, "another cookie is looked up on its own");
+  t += 2_999;
+  await user.session("JSESSIONID=bad");
+  assert.equal(calls.length, 2);
+  t += 1;
+  await user.session("JSESSIONID=bad");
+  assert.equal(calls.length, 3);
+});
+
+test("negative cache: upstream errors are not remembered, and a later valid session is not blocked", async () => {
+  let status = 500;
+  const { user, calls } = fake(() => (status === 200 ? json({ id: 3, name: "A" }) : json({}, status)));
+  await assert.rejects(user.session("JSESSIONID=a"), UpstreamError);
+  await assert.rejects(user.session("JSESSIONID=a"), UpstreamError);
+  assert.equal(calls.length, 2);
+  status = 200;
+  assert.equal((await user.session("JSESSIONID=a"))?.id, 3);
+});
+
+test("negative cache is bounded", async () => {
+  const { user, calls } = fake(() => json({}, 401), { cacheMax: 2 });
+  for (const c of ["a", "b", "c"]) await user.session(`JSESSIONID=${c}`);
+  await user.session("JSESSIONID=a"); // evicted: looked up again
+  assert.equal(calls.length, 4);
 });
