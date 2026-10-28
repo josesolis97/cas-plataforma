@@ -1,0 +1,32 @@
+{
+  "asOf": "2026-10-15",
+  "nextRolloverAt": "2026-10-16T03:00:00.000Z",
+  "canEdit": true,
+  "documents": [
+    {
+      "id": 1,
+      "deviceId": 1,
+      "type": "VTV",
+      "expiresOn": "2026-11-29",
+      "daysLeft": 45,
+      "status": "vigente",
+      "number": "VTV-0001",
+      "issuer": null,
+      "notes": null,
+      "file": { "name": "vtv.pdf", "mime": "application/pdf", "size": 2048, "uploadedAt": "2026-10-01T12:00:00.000Z" }
+    },
+    {
+      "id": 2,
+      "deviceId": 1,
+      "type": "ANMAT",
+      "expiresOn": "2026-12-14",
+      "daysLeft": 60,
+      "status": "proximo",
+      "number": "A-77",
+      "issuer": "ANMAT SA",
+      "notes": "Renovar con el despachante",
+      "file": null
+    }
+  ],
+  "missingTypes": ["SEGURO"]
+}
