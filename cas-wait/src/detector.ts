@@ -1,0 +1,363 @@
+import { contains } from "./geo";
+import type { LogFn } from "./log";
+import {
+  MAX_REPLAY_MS,
+  processFixes,
+  reconcile,
+  tick,
+  type ControlledGeofence,
+  type Context,
+  type DeviceState,
+  type Effect,
+  type Fix,
+  type Wait,
+} from "./machine";
+import { abortableSleep } from "./sleep";
+import type { WaitStore } from "./store";
+import { TraccarError, type GeofenceInfo, type PositionInfo, type TraccarReader } from "./traccar";
+import { parseWkt, type Area } from "./wkt";
+
+/** Replays (position history) per cycle. */
+const REPLAY_CAP = 40;
+const REPLAY_GAP_MS = 250;
+const TRANSIENT_BASE_MS = 30_000;
+const TRANSIENT_MAX_MS = 5 * 60_000;
+const AUTH_BACKOFF_MS = 15 * 60_000;
+const PROTOCOL_BACKOFF_MS = 5 * 60_000;
+
+export type FailureKind = "transient" | "auth" | "protocol" | "unexpected";
+
+/** Delay before the next cycle after `consecutiveFailures` failures in a row (>= 1). */
+export function backoffMs(kind: FailureKind, consecutiveFailures: number): number {
+  if (kind === "auth") return AUTH_BACKOFF_MS;
+  if (kind === "protocol" || kind === "unexpected") return PROTOCOL_BACKOFF_MS;
+  return Math.min(TRANSIENT_BASE_MS * 2 ** Math.max(0, consecutiveFailures - 1), TRANSIENT_MAX_MS);
+}
+
+export interface DetectorStatus {
+  enabled: boolean;
+  reason?: string;
+  running: boolean;
+  /** ISO time of the last cycle that finished without error. */
+  lastSuccessAt: string | null;
+  lastErrorKind: string | null;
+  lastErrorAt: string | null;
+  /** ISO time of the next armed run, null when none is armed. */
+  nextRunAt: string | null;
+  consecutiveFailures: number;
+}
+
+export interface Detector {
+  /** Starts the first cycle (not awaited) and the loop. */
+  start(): void;
+  /** Runs now unless a cycle is in flight, in which case it joins that one. Never rejects. */
+  runOnce(): Promise<void>;
+  /** Resolves when no cycle is in flight. */
+  idle(): Promise<void>;
+  stop(): void;
+  status(): DetectorStatus;
+}
+
+export interface DetectorDeps {
+  reader: TraccarReader;
+  store: WaitStore;
+  pollMs: number;
+  gapFactor: number;
+  log: LogFn;
+  /** Epoch ms clock. */
+  now?: () => number;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (handle: unknown) => void;
+  /** Pause between replays. The default wakes up early on shutdown. */
+  sleep?: (ms: number) => Promise<void>;
+  /** Shutdown signal; once aborted no new cycle starts. */
+  signal?: AbortSignal;
+  /** Receives the exceeded effects of a cycle after they are persisted (the push dispatcher plugs in here). */
+  onEffects?: (effects: Effect[]) => void;
+  replayCap?: number;
+}
+
+/** A detector that does nothing; the HTTP API keeps working and health says why. */
+export function createDisabledDetector(reason: string): Detector {
+  return {
+    start: () => {},
+    runOnce: async () => {},
+    idle: async () => {},
+    stop: () => {},
+    status: () => ({
+      enabled: false,
+      reason,
+      running: false,
+      lastSuccessAt: null,
+      lastErrorKind: null,
+      lastErrorAt: null,
+      nextRunAt: null,
+      consecutiveFailures: 0,
+    }),
+  };
+}
+
+const sameSet = (a: readonly number[], b: readonly number[]): boolean => a.length === b.length && [...a].sort().join() === [...b].sort().join();
+
+export function createDetector(deps: DetectorDeps): Detector {
+  const { reader, store, log } = deps;
+  const now = deps.now ?? Date.now;
+  const setTimer =
+    deps.setTimer ??
+    ((fn, ms) => {
+      const t = setTimeout(fn, ms);
+      t.unref();
+      return t;
+    });
+  const clearTimer = deps.clearTimer ?? ((h) => clearTimeout(h as NodeJS.Timeout));
+  const sleep = deps.sleep ?? ((ms) => abortableSleep(ms, deps.signal));
+  const replayCap = deps.replayCap ?? REPLAY_CAP;
+  const loop = { pollMs: deps.pollMs, gapFactor: deps.gapFactor };
+
+  /** WKT parsed once per (geofence, area text). `null` = unsupported shape. */
+  const areas = new Map<number, { text: string; area: Area | null }>();
+  const warnedShapes = new Set<string>();
+
+  let current: Promise<void> | null = null;
+  let timer: unknown = null;
+  let nextRunAt: number | null = null;
+  let stopped = false;
+  let consecutiveFailures = 0;
+  let lastSuccessAt: number | null = null;
+  let lastErrorKind: string | null = null;
+  let lastErrorAt: number | null = null;
+
+  const aborted = (): boolean => stopped || deps.signal?.aborted === true;
+  const throwIfAborted = (): void => {
+    if (aborted()) throw new TraccarError("aborted", "detector stopped", "");
+  };
+
+  const disarm = (): void => {
+    if (timer !== null) clearTimer(timer);
+    timer = null;
+    nextRunAt = null;
+  };
+  const arm = (ms: number): void => {
+    disarm();
+    if (aborted()) return;
+    nextRunAt = now() + ms;
+    timer = setTimer(() => void runOnce(), ms);
+  };
+
+  function areaOf(g: GeofenceInfo): Area | null {
+    const memo = areas.get(g.id);
+    if (memo && memo.text === g.area) return memo.area;
+    const parsed = parseWkt(g.area);
+    const area = parsed.ok ? parsed.area : null;
+    areas.set(g.id, { text: g.area, area });
+    return area;
+  }
+
+  const toFix = (p: PositionInfo): Fix => ({
+    // An event cannot happen after the server received it: clamp devices that report a future clock.
+    fixTime: p.serverTime !== null ? Math.min(p.fixTime, p.serverTime) : p.fixTime,
+    valid: p.valid,
+    lat: p.lat,
+    lon: p.lon,
+    attributes: p.attributes,
+  });
+
+  /** Persists the waits that changed (by reference or content) and returns the stored versions. */
+  function persist(changed: Wait[], devices: { state: DeviceState; positionId: number }[], at: number): Wait[] {
+    if (changed.length === 0 && devices.length === 0) return [];
+    return store.applyBatch({ devices, waits: changed }, new Date(at));
+  }
+
+  /** Effects raised inside a batch may refer to a wait that had no id yet. */
+  function withIds(effects: Effect[], saved: Wait[]): Effect[] {
+    return effects.map((e) => {
+      if (e.wait.id !== null) return e;
+      const s = saved.find((w) => w.deviceId === e.wait.deviceId && w.geofenceId === e.wait.geofenceId && w.startedAt === e.wait.startedAt);
+      return s ? { ...e, wait: { ...e.wait, id: s.id } } : e;
+    });
+  }
+
+  async function cycle(): Promise<void> {
+    throwIfAborted();
+    const nowMs = now();
+    // Without a trustworthy fleet view nothing is concluded: no fixes, no tick, no closing.
+    const devices = await reader.listDevices();
+    const geofences = await reader.listGeofences();
+    throwIfAborted();
+
+    const infoById = new Map(geofences.map((g) => [g.id, g]));
+    const evaluable: ControlledGeofence[] = [];
+    const controlledIds = new Set<number>();
+    for (const c of store.controlledGeofences()) {
+      const info = infoById.get(c.geofenceId);
+      if (!info) {
+        // Missing from Traccar's list: reconcile decides (and only against a non-empty list).
+        controlledIds.add(c.geofenceId);
+        continue;
+      }
+      const area = areaOf(info);
+      if (!area) {
+        const key = `${info.id}|${info.area}`;
+        if (!warnedShapes.has(key)) {
+          warnedShapes.add(key);
+          log("warn", "wait.geofence.unsupported", { geofenceId: info.id });
+        }
+        continue;
+      }
+      controlledIds.add(c.geofenceId);
+      evaluable.push({ id: c.geofenceId, area, thresholdMin: c.thresholdMin, controlledSince: c.updatedAt });
+    }
+
+    const sensors = store.allSensors();
+    const cursors = store.allDevices();
+    const sensorDevices = new Set(store.openWaits().filter((w) => w.mode === "sensor").map((w) => w.deviceId));
+
+    // Latest position of the devices whose positionId moved.
+    const moved = devices.filter((d) => d.positionId !== null && cursors.get(d.id)?.positionId !== d.positionId);
+    const fetched = moved.length ? await reader.positions(moved.map((d) => d.positionId as number)) : [];
+    throwIfAborted();
+    const byPositionId = new Map(fetched.map((p) => [p.id, p]));
+
+    interface Plan {
+      deviceId: number;
+      positionId: number;
+      state: DeviceState;
+      latest: Fix;
+      tier: 0 | 1 | 2;
+    }
+    const plans: Plan[] = [];
+    for (const d of moved) {
+      const p = byPositionId.get(d.positionId as number);
+      if (!p || p.deviceId !== d.id) continue; // not delivered: retried next cycle
+      const state: DeviceState = cursors.get(d.id)?.state ?? { deviceId: d.id, fixTime: null, sensor: null, inside: [] };
+      const latest = toFix(p);
+      let tier: Plan["tier"] = 0;
+      // Replay only helps with a cursor to start from and a gap the machine would actually walk through.
+      if (state.fixTime !== null && latest.fixTime > state.fixTime && latest.fixTime - state.fixTime <= MAX_REPLAY_MS) {
+        const nowInside = latest.valid ? evaluable.filter((g) => contains(g.area, latest.lat, latest.lon)).map((g) => g.id) : state.inside;
+        if (!sameSet(nowInside, state.inside)) tier = 1;
+        else if (sensorDevices.has(d.id)) tier = 2;
+      }
+      plans.push({ deviceId: d.id, positionId: d.positionId as number, state, latest, tier });
+    }
+    // Containment changes first (precise edges), then open sensor-mode waits (pulses between polls).
+    plans.sort((a, b) => (a.tier === 0 ? 3 : a.tier) - (b.tier === 0 ? 3 : b.tier));
+    const replayable = plans.filter((p) => p.tier !== 0);
+    const replayIds = new Set(replayable.slice(0, replayCap).map((p) => p.deviceId));
+    if (replayable.length > replayCap) log("warn", "wait.replay.capped", { wanted: replayable.length, cap: replayCap });
+
+    const effects: Effect[] = [];
+    let replays = 0;
+    for (const plan of plans) {
+      throwIfAborted();
+      let fixes: Fix[] = [plan.latest];
+      if (replayIds.has(plan.deviceId)) {
+        if (replays > 0) {
+          await sleep(REPLAY_GAP_MS);
+          throwIfAborted();
+        }
+        replays++;
+        try {
+          const history = await reader.replay(plan.deviceId, new Date(plan.state.fixTime as number), new Date(plan.latest.fixTime));
+          fixes = [...history.map(toFix), plan.latest];
+        } catch (error) {
+          if (error instanceof TraccarError && (error.kind === "aborted" || error.kind === "auth")) throw error;
+          // One device must not block the others; its cursor stays, so the next cycle retries it.
+          log("warn", "wait.replay.failed", { deviceId: plan.deviceId, error });
+          continue;
+        }
+      }
+      const sensor = sensors.get(plan.deviceId) ?? null;
+      const ctx: Context = { geofences: evaluable, sensor, ...loop };
+      const before = store.waitsForDevice(plan.deviceId);
+      const result = processFixes(plan.state, before, fixes, ctx);
+      const byId = new Map(before.map((w) => [w.id, w]));
+      const changed = result.waits.filter((w) => w.id === null || JSON.stringify(byId.get(w.id)) !== JSON.stringify(w));
+      const saved = persist(changed, [{ state: result.device, positionId: plan.positionId }], nowMs);
+      effects.push(...withIds(result.effects, saved));
+    }
+
+    // 2) clock-driven exceeded check, 3) fleet reconciliation: both over the persisted state.
+    const open = store.openWaits();
+    const ticked = tick(open, nowMs, loop, store.lastCycleAt());
+    const tickChanged = ticked.waits.filter((w, i) => w !== open[i]);
+    persist(tickChanged, [], nowMs);
+    effects.push(...ticked.effects);
+
+    const stillOpen = store.openWaits();
+    const reconciled = reconcile(
+      stillOpen,
+      {
+        devices: { ok: true, ids: new Set(devices.map((d) => d.id)) },
+        geofences: { ok: true, ids: new Set(geofences.map((g) => g.id)) },
+        controlledGeofenceIds: controlledIds,
+      },
+      nowMs,
+    );
+    const reconChanged = reconciled.waits.filter((w, i) => w !== stillOpen[i]);
+    persist(reconChanged, [], nowMs);
+    effects.push(...reconciled.effects);
+
+    store.setLastCycleAt(now());
+    if (reconChanged.length) log("info", "wait.closed", { count: reconChanged.length });
+    if (effects.length && deps.onEffects) {
+      try {
+        deps.onEffects(effects);
+      } catch (error) {
+        log("error", "wait.effects.failed", { error });
+      }
+    }
+  }
+
+  function runOnce(): Promise<void> {
+    if (current) return current;
+    if (aborted()) return Promise.resolve();
+    current = (async () => {
+      let delay = deps.pollMs;
+      try {
+        await cycle();
+        if (consecutiveFailures > 0) log("info", "wait.cycle.recovered", { after: consecutiveFailures });
+        consecutiveFailures = 0;
+        lastErrorKind = null;
+        lastSuccessAt = now();
+      } catch (error) {
+        if (error instanceof TraccarError && error.kind === "aborted") return;
+        const kind: FailureKind = error instanceof TraccarError ? (error.kind as FailureKind) : "unexpected";
+        consecutiveFailures++;
+        lastErrorKind = kind;
+        lastErrorAt = now();
+        delay = backoffMs(kind, consecutiveFailures);
+        log(kind === "transient" ? "warn" : "error", "wait.cycle.failed", { kind, consecutiveFailures, retryInMs: delay, error });
+      } finally {
+        current = null;
+        arm(delay);
+      }
+    })();
+    return current;
+  }
+
+  return {
+    start() {
+      void runOnce();
+    },
+    runOnce,
+    async idle() {
+      while (current) await current;
+    },
+    stop() {
+      stopped = true;
+      disarm();
+    },
+    status() {
+      return {
+        enabled: true,
+        running: current !== null,
+        lastSuccessAt: lastSuccessAt === null ? null : new Date(lastSuccessAt).toISOString(),
+        lastErrorKind,
+        lastErrorAt: lastErrorAt === null ? null : new Date(lastErrorAt).toISOString(),
+        nextRunAt: nextRunAt === null ? null : new Date(nextRunAt).toISOString(),
+        consecutiveFailures,
+      };
+    },
+  };
+}
