@@ -2,6 +2,7 @@ import { dayjs, formatDateTime } from '@/lib/format'
 import { cellText, dailyGrid, periodText, TRIP_HEAD, tripGrid, tripsTotal, type DailyMatrix } from '@/features/odometer/kmRows'
 import { formatKm } from '@/features/odometer/partial'
 import type { Trip } from '@/features/odometer/service'
+import { pdfLimitNote, routeHead, routePdfRows, routeSummaryLines, type RouteMeta, type RouteRow } from './routeRows'
 
 // PDF export of the Kilometraje report. jsPDF is loaded only when the user exports, like the Excel library.
 
@@ -83,4 +84,39 @@ export async function downloadKmPdf(input: KmPdfInput) {
   })
 
   doc.save(input.fileName)
+}
+
+export interface RoutePdfInput {
+  meta: RouteMeta
+  /** Already capped with capForPdf */
+  rows: RouteRow[]
+  /** Rows of the whole report, to say so when the PDF carries fewer */
+  total: number
+  fileName: string
+}
+
+export async function downloadRoutePdf({ meta, rows, total, fileName }: RoutePdfInput) {
+  const note = total > rows.length ? pdfLimitNote(total) : null
+  const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' })
+
+  doc.setFontSize(16)
+  doc.setTextColor(...BRAND)
+  doc.text('CAS Tecnología — Recorrido', MARGIN, 16)
+  doc.setFontSize(9)
+  doc.setTextColor(60)
+  const header = [...routeSummaryLines(meta), ...(note ? [note] : []), `Generado: ${dayjs().format('DD/MM/YYYY HH:mm')}`]
+  doc.text(header, MARGIN, 22)
+
+  autoTable(doc, {
+    startY: 22 + header.length * 4 + 3,
+    styles: { fontSize: 7, cellPadding: 1.2 },
+    headStyles: { fillColor: HEAD_FILL, textColor: 20, fontStyle: 'bold' },
+    margin: { left: MARGIN, right: MARGIN },
+    head: [routeHead(meta.hasTemp)],
+    body: routePdfRows(rows, meta.hasTemp),
+    columnStyles: meta.hasTemp ? { 1: { halign: 'right' }, 2: { halign: 'right' } } : { 1: { halign: 'right' } },
+  })
+
+  doc.save(fileName)
 }

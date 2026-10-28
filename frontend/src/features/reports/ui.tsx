@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 const TABS = [
   { to: '/reports', label: 'Geocercas' },
   { to: '/reports/km', label: 'Kilometraje' },
+  { to: '/reports/route', label: 'Recorrido' },
 ]
 
 export function ReportTabs() {
