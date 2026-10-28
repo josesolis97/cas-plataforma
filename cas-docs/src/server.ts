@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { daysLeft, docStatus, isDocType, type DocStatus, type DocType } from "./expiry";
+import { DOC_TYPE_ORDER, daysLeft, docStatus, isDocType, nextRolloverAt, type DocStatus, type DocType } from "./expiry";
 import { localDate } from "./localdate";
 import { log as defaultLog, type LogFn } from "./log";
 import { UpstreamError, type UserSession, type UserTraccar } from "./session";
@@ -167,7 +167,17 @@ export function createApp(deps: AppDeps): Server {
     if (deviceDocs) {
       const deviceId = parseId(deviceDocs[1]!);
       if (!(await user.canSeeDevice(cookie, deviceId, fresh))) throw NOT_FOUND;
-      if (method === "GET") throw NOT_FOUND; // 1.7
+      if (method === "GET") {
+        const docs = store.listByDevice(deviceId).sort((a, b) => DOC_TYPE_ORDER.indexOf(a.type) - DOC_TYPE_ORDER.indexOf(b.type));
+        const present = new Set(docs.map((x) => x.type));
+        return send(200, {
+          asOf: today,
+          nextRolloverAt: nextRolloverAt(now(), tz),
+          canEdit: canWrite(session),
+          documents: docs.map((x) => docView(x, today)),
+          missingTypes: DOC_TYPE_ORDER.filter((t) => !present.has(t)),
+        });
+      }
       const body = await readJson(req);
       if (!isObject(body)) throw new HttpError(400, "invalid_body");
       const fields = parseFields(body, ["type"]);
