@@ -260,6 +260,7 @@ export function createDetector(deps: DetectorDeps): Detector {
         try {
           const history = await reader.replay(plan.deviceId, new Date(plan.state.fixTime as number), new Date(plan.latest.fixTime));
           fixes = [...history.map(toFix), plan.latest];
+          throwIfAborted(); // never touch the database after shutdown began
         } catch (error) {
           if (error instanceof TraccarError && (error.kind === "aborted" || error.kind === "auth")) throw error;
           // One device must not block the others; its cursor stays, so the next cycle retries it.
