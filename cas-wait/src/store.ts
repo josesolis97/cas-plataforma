@@ -1,0 +1,306 @@
+import { DatabaseSync } from "node:sqlite";
+import type { DeviceState, EndReason, Wait } from "./machine";
+import { migrate } from "./migrations";
+import type { SensorConfig } from "./sensor";
+
+export interface ControlledGeofenceRow {
+  geofenceId: number;
+  thresholdMin: number;
+  /** Epoch ms of the last config write; the detector uses it as `controlledSince`. */
+  updatedAt: number;
+}
+
+export interface GeofenceConfigInput {
+  geofenceId: number;
+  controlled: boolean;
+  thresholdMin: number;
+  userId: number | null;
+}
+
+export interface SensorInput extends SensorConfig {
+  deviceId: number;
+  userId: number | null;
+}
+
+export interface StoredDevice {
+  state: DeviceState;
+  /** Latest Traccar position id this device's cursor has been advanced to. */
+  positionId: number;
+}
+
+export interface Batch {
+  devices: StoredDevice[];
+  /** New waits have `id: null`; the rest are updated by id. */
+  waits: Wait[];
+}
+
+interface WaitRow {
+  id: number;
+  device_id: number;
+  geofence_id: number;
+  status: "open" | "closed";
+  mode: "sensor" | "geofence";
+  started_at: string;
+  sensor_at: string | null;
+  ended_at: string | null;
+  end_reason: EndReason | null;
+  threshold_min: number;
+  exceeded_at: string | null;
+  exceeded_notified_at: string | null;
+  sin_operacion: number;
+  merge_count: number;
+  low_confidence: number;
+  last_inside_at: string | null;
+}
+
+const iso = (ms: number | null): string | null => (ms === null ? null : new Date(ms).toISOString());
+const ms = (text: string | null): number | null => (text === null ? null : Date.parse(text));
+
+function toWait(r: WaitRow): Wait {
+  return {
+    id: r.id,
+    deviceId: r.device_id,
+    geofenceId: r.geofence_id,
+    status: r.status,
+    mode: r.mode,
+    startedAt: Date.parse(r.started_at),
+    sensorAt: ms(r.sensor_at),
+    endedAt: ms(r.ended_at),
+    endReason: r.end_reason,
+    thresholdMin: r.threshold_min,
+    exceededAt: ms(r.exceeded_at),
+    exceededNotifiedAt: ms(r.exceeded_notified_at),
+    sinOperacion: r.sin_operacion === 1,
+    mergeCount: r.merge_count,
+    lowConfidence: r.low_confidence === 1,
+    lastInsideAt: ms(r.last_inside_at),
+  };
+}
+
+export class WaitStore {
+  private readonly db: DatabaseSync;
+
+  constructor(path: string) {
+    this.db = new DatabaseSync(path);
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+    migrate(this.db);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  /** Throws when the database cannot be queried (liveness probe). */
+  ping(): void {
+    this.db.prepare("SELECT 1").get();
+  }
+
+  /** Consistent copy of the database into a NEW file (`VACUUM INTO` fails if `target` exists). */
+  snapshotTo(target: string): void {
+    this.db.prepare("VACUUM INTO ?").run(target);
+  }
+
+  /** Runs `fn` in one `BEGIN IMMEDIATE` transaction; any throw rolls everything back. */
+  private tx<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const out = fn();
+      this.db.exec("COMMIT");
+      return out;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // keep the original error
+      }
+      throw err;
+    }
+  }
+
+  // --- geofence config: a geofence without a row is uncontrolled ---
+
+  controlledGeofences(): ControlledGeofenceRow[] {
+    const rows = this.db
+      .prepare("SELECT geofence_id, threshold_min, updated_at FROM geofence_config WHERE controlled = 1 ORDER BY geofence_id")
+      .all() as { geofence_id: number; threshold_min: number; updated_at: string }[];
+    return rows.map((r) => ({ geofenceId: r.geofence_id, thresholdMin: r.threshold_min, updatedAt: Date.parse(r.updated_at) }));
+  }
+
+  setGeofenceConfig(input: GeofenceConfigInput, now: Date): void {
+    this.db
+      .prepare(
+        `INSERT INTO geofence_config (geofence_id, controlled, threshold_min, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(geofence_id) DO UPDATE SET controlled = excluded.controlled, threshold_min = excluded.threshold_min,
+           updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      )
+      .run(input.geofenceId, input.controlled ? 1 : 0, input.thresholdMin, input.userId, now.toISOString());
+  }
+
+  // --- unit sensor ---
+
+  sensorOf(deviceId: number): SensorConfig | null {
+    const r = this.db.prepare("SELECT attribute_key, trigger_kind, trigger_value FROM unit_sensor WHERE device_id = ?").get(deviceId) as
+      | { attribute_key: string; trigger_kind: "equals" | "rising"; trigger_value: string }
+      | undefined;
+    return r ? { attributeKey: r.attribute_key, triggerKind: r.trigger_kind, triggerValue: r.trigger_value } : null;
+  }
+
+  allSensors(): Map<number, SensorConfig> {
+    const rows = this.db.prepare("SELECT device_id, attribute_key, trigger_kind, trigger_value FROM unit_sensor").all() as {
+      device_id: number;
+      attribute_key: string;
+      trigger_kind: "equals" | "rising";
+      trigger_value: string;
+    }[];
+    return new Map(rows.map((r) => [r.device_id, { attributeKey: r.attribute_key, triggerKind: r.trigger_kind, triggerValue: r.trigger_value }]));
+  }
+
+  setSensor(input: SensorInput, now: Date): void {
+    this.db
+      .prepare(
+        `INSERT INTO unit_sensor (device_id, attribute_key, trigger_kind, trigger_value, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(device_id) DO UPDATE SET attribute_key = excluded.attribute_key, trigger_kind = excluded.trigger_kind,
+           trigger_value = excluded.trigger_value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      )
+      .run(input.deviceId, input.attributeKey, input.triggerKind, input.triggerValue, input.userId, now.toISOString());
+  }
+
+  // --- device cursors ---
+
+  loadDevice(deviceId: number): StoredDevice | null {
+    const r = this.db.prepare("SELECT * FROM device_cursor WHERE device_id = ?").get(deviceId) as CursorRow | undefined;
+    return r ? toStored(r) : null;
+  }
+
+  allDevices(): Map<number, StoredDevice> {
+    const rows = this.db.prepare("SELECT * FROM device_cursor").all() as unknown as CursorRow[];
+    return new Map(rows.map((r) => [r.device_id, toStored(r)]));
+  }
+
+  // --- waits ---
+
+  openWaits(): Wait[] {
+    const rows = this.db.prepare("SELECT * FROM waits WHERE status = 'open' ORDER BY id").all() as unknown as WaitRow[];
+    return rows.map(toWait);
+  }
+
+  /** The device's open waits plus the latest closed wait of each geofence (the merge candidates). */
+  waitsForDevice(deviceId: number): Wait[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM waits WHERE device_id = ? AND (
+           status = 'open' OR id IN (
+             SELECT id FROM (
+               SELECT id, ROW_NUMBER() OVER (PARTITION BY geofence_id ORDER BY started_at DESC, id DESC) AS rn
+               FROM waits WHERE device_id = ? AND status = 'closed'
+             ) WHERE rn = 1
+           )
+         ) ORDER BY id`,
+      )
+      .all(deviceId, deviceId) as unknown as WaitRow[];
+    return rows.map(toWait);
+  }
+
+  /**
+   * Persists one detector step atomically: the device cursors and every wait that changed. Returns the waits as
+   * stored (new ones carry their id), in the order given.
+   */
+  applyBatch(batch: Batch, now: Date): Wait[] {
+    return this.tx(() => {
+      const stamp = now.toISOString();
+      const insert = this.db.prepare(
+        `INSERT INTO waits (device_id, geofence_id, status, mode, started_at, sensor_at, ended_at, end_reason, threshold_min,
+           exceeded_at, exceeded_notified_at, sin_operacion, merge_count, low_confidence, last_inside_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      const update = this.db.prepare(
+        `UPDATE waits SET status = ?, mode = ?, sensor_at = ?, ended_at = ?, end_reason = ?, exceeded_at = ?,
+           exceeded_notified_at = ?, sin_operacion = ?, merge_count = ?, low_confidence = ?, last_inside_at = ?, updated_at = ?
+         WHERE id = ?`,
+      );
+      const saved: Wait[] = [];
+      for (const w of batch.waits) {
+        if (w.id === null) {
+          const res = insert.run(
+            w.deviceId,
+            w.geofenceId,
+            w.status,
+            w.mode,
+            iso(w.startedAt),
+            iso(w.sensorAt),
+            iso(w.endedAt),
+            w.endReason,
+            w.thresholdMin,
+            iso(w.exceededAt),
+            iso(w.exceededNotifiedAt),
+            w.sinOperacion ? 1 : 0,
+            w.mergeCount,
+            w.lowConfidence ? 1 : 0,
+            iso(w.lastInsideAt),
+            stamp,
+          );
+          saved.push({ ...w, id: Number(res.lastInsertRowid) });
+        } else {
+          update.run(
+            w.status,
+            w.mode,
+            iso(w.sensorAt),
+            iso(w.endedAt),
+            w.endReason,
+            iso(w.exceededAt),
+            iso(w.exceededNotifiedAt),
+            w.sinOperacion ? 1 : 0,
+            w.mergeCount,
+            w.lowConfidence ? 1 : 0,
+            iso(w.lastInsideAt),
+            stamp,
+            w.id,
+          );
+          saved.push({ ...w });
+        }
+      }
+      const cursor = this.db.prepare(
+        `INSERT INTO device_cursor (device_id, position_id, fix_time, sensor_value, inside) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(device_id) DO UPDATE SET position_id = excluded.position_id, fix_time = excluded.fix_time,
+           sensor_value = excluded.sensor_value, inside = excluded.inside`,
+      );
+      for (const d of batch.devices) {
+        if (d.state.fixTime === null) continue; // never seen: nothing to remember
+        cursor.run(d.state.deviceId, d.positionId, iso(d.state.fixTime), d.state.sensor ? JSON.stringify(d.state.sensor) : null, JSON.stringify(d.state.inside));
+      }
+      return saved;
+    });
+  }
+
+  // --- detector bookkeeping ---
+
+  /** End of the last successful detector cycle (epoch ms), null on a cold start. */
+  lastCycleAt(): number | null {
+    const r = this.db.prepare("SELECT value FROM meta WHERE key = 'last_cycle_at'").get() as { value: string } | undefined;
+    return r ? Number(r.value) : null;
+  }
+
+  setLastCycleAt(at: number): void {
+    this.db.prepare("INSERT INTO meta (key, value) VALUES ('last_cycle_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(at));
+  }
+}
+
+interface CursorRow {
+  device_id: number;
+  position_id: number;
+  fix_time: string;
+  sensor_value: string | null;
+  inside: string;
+}
+
+function toStored(r: CursorRow): StoredDevice {
+  return {
+    positionId: r.position_id,
+    state: {
+      deviceId: r.device_id,
+      fixTime: Date.parse(r.fix_time),
+      sensor: r.sensor_value === null ? null : (JSON.parse(r.sensor_value) as DeviceState["sensor"]),
+      inside: JSON.parse(r.inside) as number[],
+    },
+  };
+}
