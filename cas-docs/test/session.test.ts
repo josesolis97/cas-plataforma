@@ -173,3 +173,13 @@ test("getOnly refuses non-GET methods", () => {
   assert.throws(() => send("http://x", { method: "POST" }), /only issues GET/);
   assert.doesNotThrow(() => send("http://x"));
 });
+
+test("getOnly also refuses a Request input whose method is not GET", () => {
+  const send = getOnly((async () => new Response("")) as typeof fetch);
+  assert.throws(() => send(new Request("http://x", { method: "POST", body: "a" })), /only issues GET/);
+  assert.throws(() => send(new Request("http://x", { method: "DELETE" })), /only issues GET/);
+  assert.doesNotThrow(() => send(new Request("http://x")));
+  // an explicit init.method wins over the Request's own, as fetch does
+  assert.doesNotThrow(() => send(new Request("http://x", { method: "POST", body: "a" }), { method: "GET" }));
+  assert.throws(() => send(new Request("http://x"), { method: "POST" }), /only issues GET/);
+});
