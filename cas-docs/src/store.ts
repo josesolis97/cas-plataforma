@@ -1,0 +1,176 @@
+import { DatabaseSync } from "node:sqlite";
+import { assertLocalDate } from "./localdate";
+import { DOC_TYPES, type DocType } from "./expiry";
+import { migrate } from "./migrations";
+
+export interface DocFile {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  uploadedAt: string;
+}
+
+export interface DocRow {
+  id: number;
+  deviceId: number;
+  type: DocType;
+  expiresOn: string | null;
+  number: string | null;
+  issuer: string | null;
+  notes: string | null;
+  file: DocFile | null;
+  createdAt: string;
+  createdBy: number | null;
+  updatedAt: string | null;
+  updatedBy: number | null;
+}
+
+export interface DocFields {
+  /** `null` = no expiry date. */
+  expiresOn?: string | null;
+  number?: string | null;
+  issuer?: string | null;
+  notes?: string | null;
+}
+
+export interface CreateInput extends DocFields {
+  deviceId: number;
+  type: DocType;
+  userId: number | null;
+}
+
+export class DuplicateTypeError extends Error {}
+
+export class ValidationError extends Error {
+  constructor(readonly code: "invalid_date" | "invalid_field", message: string) {
+    super(message);
+  }
+}
+
+const LIMITS = { number: 64, issuer: 120, notes: 500 } as const;
+
+interface Row {
+  id: number;
+  device_id: number;
+  type: string;
+  expires_on: string | null;
+  number: string | null;
+  issuer: string | null;
+  notes: string | null;
+  file_id: string | null;
+  file_name: string | null;
+  file_mime: string | null;
+  file_size: number | null;
+  file_uploaded_at: string | null;
+  created_at: string;
+  created_by: number | null;
+  updated_at: string | null;
+  updated_by: number | null;
+}
+
+function toDoc(r: Row): DocRow {
+  return {
+    id: r.id,
+    deviceId: r.device_id,
+    type: r.type as DocType,
+    expiresOn: r.expires_on,
+    number: r.number,
+    issuer: r.issuer,
+    notes: r.notes,
+    file:
+      r.file_id === null
+        ? null
+        : { id: r.file_id, name: r.file_name ?? "", mime: r.file_mime ?? "", size: r.file_size ?? 0, uploadedAt: r.file_uploaded_at ?? "" },
+    createdAt: r.created_at,
+    createdBy: r.created_by,
+    updatedAt: r.updated_at,
+    updatedBy: r.updated_by,
+  };
+}
+
+/** Trims and bounds a free-text field; blank becomes null. */
+function text(field: keyof typeof LIMITS, value: string | null): string | null {
+  const v = (value ?? "").trim();
+  if (v === "") return null;
+  if ([...v].length > LIMITS[field]) throw new ValidationError("invalid_field", `${field} is longer than ${LIMITS[field]} characters`);
+  return v;
+}
+
+function date(value: string | null): string | null {
+  if (value === null) return null;
+  try {
+    assertLocalDate(value);
+  } catch {
+    throw new ValidationError("invalid_date", "expiresOn is not a real YYYY-MM-DD date");
+  }
+  return value;
+}
+
+export class DocsStore {
+  private readonly db: DatabaseSync;
+
+  constructor(path: string) {
+    this.db = new DatabaseSync(path);
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+    migrate(this.db);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  get(id: number): DocRow | null {
+    const r = this.db.prepare("SELECT * FROM documents WHERE id = ?").get(id) as Row | undefined;
+    return r ? toDoc(r) : null;
+  }
+
+  listByDevice(deviceId: number): DocRow[] {
+    return (this.db.prepare("SELECT * FROM documents WHERE device_id = ? ORDER BY id").all(deviceId) as unknown as Row[]).map(toDoc);
+  }
+
+  /** Documents of the given devices only (the caller's visible set). */
+  listByDevices(deviceIds: number[]): DocRow[] {
+    if (deviceIds.length === 0) return [];
+    const sql = "SELECT * FROM documents WHERE device_id IN (SELECT value FROM json_each(?)) ORDER BY id";
+    return (this.db.prepare(sql).all(JSON.stringify(deviceIds)) as unknown as Row[]).map(toDoc);
+  }
+
+  create(input: CreateInput, now: Date): DocRow {
+    const expiresOn = date(input.expiresOn ?? null);
+    const number = text("number", input.number ?? null);
+    const issuer = DOC_TYPES[input.type].issuer ? text("issuer", input.issuer ?? null) : null;
+    const notes = text("notes", input.notes ?? null);
+    try {
+      const res = this.db
+        .prepare("INSERT INTO documents(device_id, type, expires_on, number, issuer, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(input.deviceId, input.type, expiresOn, number, issuer, notes, now.toISOString(), input.userId);
+      return this.get(Number(res.lastInsertRowid))!;
+    } catch (err) {
+      if (/UNIQUE constraint failed: documents\.device_id, documents\.type/.test(String((err as Error).message))) throw new DuplicateTypeError();
+      throw err;
+    }
+  }
+
+  /** `undefined` keeps a field, `null` clears it. Returns null when the document does not exist. */
+  update(id: number, patch: DocFields, userId: number | null, now: Date): DocRow | null {
+    const cur = this.get(id);
+    if (!cur) return null;
+    const expiresOn = patch.expiresOn === undefined ? cur.expiresOn : date(patch.expiresOn);
+    const number = patch.number === undefined ? cur.number : text("number", patch.number);
+    const issuer = !DOC_TYPES[cur.type].issuer ? null : patch.issuer === undefined ? cur.issuer : text("issuer", patch.issuer);
+    const notes = patch.notes === undefined ? cur.notes : text("notes", patch.notes);
+    this.db
+      .prepare("UPDATE documents SET expires_on = ?, number = ?, issuer = ?, notes = ?, updated_at = ?, updated_by = ? WHERE id = ?")
+      .run(expiresOn, number, issuer, notes, now.toISOString(), userId, id);
+    return this.get(id);
+  }
+
+  /** Deletes the row and returns it so the caller can remove its file. */
+  remove(id: number): DocRow | null {
+    const cur = this.get(id);
+    if (!cur) return null;
+    this.db.prepare("DELETE FROM documents WHERE id = ?").run(id);
+    return cur;
+  }
+}
