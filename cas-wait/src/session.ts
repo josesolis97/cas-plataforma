@@ -33,9 +33,12 @@ export interface UserTraccar {
   visibleGeofences(cookie: string): Promise<{ id: number; name: string }[]>;
   /** Whether the user can see the geofence. Traccar has no by-id filter, so this reads the user's list. */
   canSeeGeofence(cookie: string, geofenceId: number, opts?: Fresh): Promise<boolean>;
+  /** The WKT area of a geofence the user can see ("" when Traccar sent none), null when the user cannot see it. */
+  geofenceArea(cookie: string, geofenceId: number, opts?: Fresh): Promise<string | null>;
 }
 
-type Named = { id: number; name: string };
+type Named = { id: number; name: string; area: string };
+const plain = (list: Named[]): { id: number; name: string }[] => list.map(({ id, name }) => ({ id, name }));
 
 export interface UserTraccarDeps {
   fetch: typeof fetch;
@@ -138,10 +141,19 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
       throw new UpstreamError("traccar returned an unreadable body");
     }
     if (!Array.isArray(body)) throw new UpstreamError("traccar returned an unexpected payload");
-    return (body as { id?: unknown; name?: unknown }[])
+    return (body as { id?: unknown; name?: unknown; area?: unknown }[])
       .filter((d) => typeof d?.id === "number")
-      .map((d) => ({ id: d.id as number, name: typeof d.name === "string" ? d.name : "" }))
+      .map((d) => ({ id: d.id as number, name: typeof d.name === "string" ? d.name : "", area: typeof d.area === "string" ? d.area : "" }))
       .sort((a, b) => a.id - b.id);
+  }
+
+  // A fresh read replaces the cached list, so the visibility check and the shape check of one write cost one call.
+  async function geofences(cookie: string, opts?: Fresh): Promise<Named[]> {
+    const hit = cached(cookie);
+    if (hit?.geofences && !opts?.fresh) return hit.geofences;
+    const list = (await named("/api/geofences", cookie)) ?? [];
+    if (hit) hit.geofences = list;
+    return list;
   }
 
   return {
@@ -176,24 +188,22 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
 
     async visibleDevices(cookie) {
       const hit = cached(cookie);
-      if (hit?.devices) return hit.devices;
+      if (hit?.devices) return plain(hit.devices);
       const list = (await named("/api/devices", cookie)) ?? [];
       if (hit) hit.devices = list;
-      return list;
+      return plain(list);
     },
 
     async visibleGeofences(cookie) {
-      const hit = cached(cookie);
-      if (hit?.geofences) return hit.geofences;
-      const list = (await named("/api/geofences", cookie)) ?? [];
-      if (hit) hit.geofences = list;
-      return list;
+      return plain(await geofences(cookie));
     },
 
     async canSeeGeofence(cookie, geofenceId, opts) {
-      const hit = opts?.fresh ? null : cached(cookie);
-      if (hit?.geofences) return hit.geofences.some((g) => g.id === geofenceId);
-      return ((await named("/api/geofences", cookie)) ?? []).some((g) => g.id === geofenceId);
+      return (await geofences(cookie, opts)).some((g) => g.id === geofenceId);
+    },
+
+    async geofenceArea(cookie, geofenceId, opts) {
+      return (await geofences(cookie, opts)).find((g) => g.id === geofenceId)?.area ?? null;
     },
   };
 }

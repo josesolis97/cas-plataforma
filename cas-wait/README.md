@@ -2,7 +2,7 @@
 
 Site wait-time detection for the CAS platform. Read-only against Traccar: nothing in this service ever writes to it.
 
-The pure domain lives in `src/{wkt,geo,sensor,machine,localdate}.ts`. The runtime is the detector loop (`detector.ts`, `traccar.ts`, `store.ts`), the HTTP skeleton (`server.ts`, `session.ts`) and `main.ts`. The feature routes (geofence config, sensor, live, report, push) arrive in later PRs: today the API serves `GET /wait-api/health` only.
+The pure domain lives in `src/{wkt,geo,sensor,machine,localdate}.ts`. The runtime is the detector loop (`detector.ts`, `traccar.ts`, `store.ts`), the HTTP skeleton (`server.ts`, `session.ts`) and `main.ts`. The geofence config routes live in `geofenceRoutes.ts`; the other feature routes (sensor, live, report, push) arrive in later PRs.
 
 ## Runtime
 
@@ -63,3 +63,12 @@ Rollback: remove the `wait` service and the `/wait-api/` location in `frontend/n
 - **Sensor state.** The previous sensor value is stored as `{ key, value }` and is reset when the configured key changes or the sensor is removed, so a re-added sensor never fires on stale state. The wait's mode is frozen once `sensor_at` is set.
 - **Invalid fixes.** A fix with `valid = false` or non-finite coordinates never changes containment; the sensor is still evaluated.
 - **Known limit.** Polygon containment is planar ray casting and is not antimeridian-safe (not applicable to Argentina).
+
+## Geofence config API
+
+| Route | Who | Notes |
+| --- | --- | --- |
+| `GET /wait-api/geofences` | any session | `{canEdit, items:[{geofenceId, controlled, thresholdMin}]}` for the geofences the caller sees in Traccar. No row means `controlled:false, thresholdMin:null`. `canEdit` is `!readonly` (the session flag only). |
+| `PUT /wait-api/geofences/:id` | session without `readonly`, geofence visible (fresh read) | Body `{controlled:boolean, thresholdMin?:integer 1..1440}`. `thresholdMin` is required when `controlled` is true; switching off a never-configured geofence stores and returns `null`. Errors: `invalid_body`, `invalid_controlled`/`invalid_threshold` (with `field`), `unsupported_shape` (LINESTRING or multi-ring, only when switching ON), `invalid_area` (Traccar sent no area), `404 not_found` for an invisible or missing geofence. |
+
+Visibility is always read with the caller's own cookie; cas-wait never writes to Traccar. `controlled_since` (column) moves only when the geofence is switched on, so a threshold-only edit does not make later entries look low-confidence.

@@ -5,9 +5,14 @@ import { GEOFENCE_DEFAULT_COLOR } from '@/components/map/geofences'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { Input, Label } from '@/components/ui/input'
+import { errorText } from '@/lib/errors'
 import { isAreaComplete } from '@/lib/geo'
 import { cn } from '@/lib/utils'
 import { draftInput, GEOFENCE_COLORS, type GeofenceDraft } from './draft'
+import { parseThreshold, saveStep, shapeBlock, type SaveStep } from '@/features/waits/geofenceConfig'
+import { useGeofenceWaitConfigs, useSaveGeofenceWait } from '@/features/waits/hooks'
+import type { GeofenceWaitInput } from '@/features/waits/service'
+import { WaitControl } from '@/features/waits/WaitControl'
 import { useDeleteGeofence, useSaveGeofence } from './hooks'
 
 const SHAPES: { shape: GeofenceShape; label: string; Icon: typeof Circle }[] = [
@@ -42,10 +47,26 @@ export function GeofenceEditor({ draft, onChange, onClose, onSaved }: Props) {
   const save = useSaveGeofence()
   const remove = useDeleteGeofence()
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const configs = useGeofenceWaitConfigs()
+  const saveWait = useSaveGeofenceWait()
+  // Wait control edits; undefined = untouched, so the stored value shows until the user changes it
+  const [waitEdit, setWaitEdit] = useState<{ controlled?: boolean; threshold?: string }>({})
+  const [thresholdError, setThresholdError] = useState<string | null>(null)
+  // Traccar was saved but the wait service was not: kept so a retry does not create the geofence twice
+  const [saved, setSaved] = useState<{ geofence: Geofence; message: string } | null>(null)
   const set = (patch: Partial<GeofenceDraft>) => onChange({ ...draft, ...patch })
   const { area, shape } = draft
   const color = draft.color ?? GEOFENCE_DEFAULT_COLOR
-  const canSave = draft.name.trim() !== '' && isAreaComplete(area) && !save.isPending
+  const busy = save.isPending || saveWait.isPending
+  const canSave = draft.name.trim() !== '' && isAreaComplete(area) && !busy
+
+  const id = draft.id ?? saved?.geofence.id ?? null
+  const stored = configs.data?.items.find((c) => c.geofenceId === id) ?? { controlled: false, thresholdMin: null }
+  const blockedText = shapeBlock(shape, area)
+  const controlled = waitEdit.controlled ?? stored.controlled
+  const threshold = waitEdit.threshold ?? (stored.thresholdMin === null ? '' : String(stored.thresholdMin))
+  const step = (): SaveStep =>
+    saveStep({ known: configs.isSuccess && configs.data.canEdit, stored, controlled, threshold, blocked: blockedText !== null })
 
   const changeShape = (next: GeofenceShape) => {
     if (next === shape) return
@@ -64,10 +85,42 @@ export function GeofenceEditor({ draft, onChange, onClose, onSaved }: Props) {
       })
   }
 
-  const submit = (e: FormEvent) => {
+  const putWait = async (geofence: Geofence, input: GeofenceWaitInput) => {
+    try {
+      await saveWait.mutateAsync({ geofenceId: geofence.id, input })
+      onSaved(geofence)
+    } catch (e) {
+      setSaved({ geofence, message: errorText(e) })
+    }
+  }
+
+  // Retry rebuilds the request from the form as it is NOW, not from the failed attempt
+  const retry = async () => {
+    if (!saved) return
+    if (!controlled) return void (await putWait(saved.geofence, { controlled: false }))
+    const t = parseThreshold(threshold)
+    if (!t.ok) return setThresholdError(t.message)
+    setThresholdError(null)
+    await putWait(saved.geofence, { controlled: true, thresholdMin: t.value })
+  }
+
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (!canSave || !isAreaComplete(area)) return
-    save.mutate({ id: draft.id, input: draftInput(draft, area) }, { onSuccess: onSaved })
+    const next = step()
+    if (next.kind === 'invalid') return setThresholdError(next.message)
+    setThresholdError(null)
+    setSaved(null)
+    let geofence: Geofence
+    try {
+      // The user's own Traccar session writes the geofence; the wait service only stores the config afterwards
+      // After a partial failure of a new geofence, `id` is the one Traccar assigned: save again as an update, never a duplicate
+      geofence = await save.mutateAsync({ id, input: draftInput(draft, area) })
+    } catch {
+      return
+    }
+    if (next.kind === 'skip') return onSaved(geofence)
+    await putWait(geofence, next.input)
   }
 
   return (
@@ -177,6 +230,25 @@ export function GeofenceEditor({ draft, onChange, onClose, onSaved }: Props) {
           />
         </Field>
 
+        <WaitControl
+          ready={configs.isSuccess}
+          loading={configs.isPending}
+          unavailable={configs.isError}
+          canEdit={configs.data?.canEdit ?? false}
+          blockedText={blockedText}
+          controlled={blockedText ? stored.controlled : controlled}
+          threshold={threshold}
+          thresholdError={thresholdError}
+          onControlled={(on) => {
+            setThresholdError(null)
+            setWaitEdit((w) => ({ ...w, controlled: on }))
+          }}
+          onThreshold={(text) => {
+            setThresholdError(null)
+            setWaitEdit((w) => ({ ...w, threshold: text }))
+          }}
+        />
+
         <Field label="Color">
           <div className="flex flex-wrap items-center gap-2">
             {GEOFENCE_COLORS.map((c) => (
@@ -208,6 +280,16 @@ export function GeofenceEditor({ draft, onChange, onClose, onSaved }: Props) {
         </Field>
 
         {save.isError && <p className="text-xs text-red-400">No se pudo guardar: {save.error.message}</p>}
+        {saved && (
+          <div role="alert" className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs">
+            <p>
+              La geocerca se guardó, pero no se pudo guardar el control de tiempo de espera: {saved.message}
+            </p>
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void retry()}>
+              Reintentar
+            </Button>
+          </div>
+        )}
         {remove.isError && <p className="text-xs text-red-400">No se pudo eliminar: {remove.error.message}</p>}
 
         {draft.id !== null &&
@@ -256,7 +338,7 @@ export function GeofenceEditor({ draft, onChange, onClose, onSaved }: Props) {
           Cancelar
         </Button>
         <Button type="submit" className="flex-1" disabled={!canSave}>
-          {save.isPending ? <Spinner className="text-current" /> : <Save />}
+          {busy ? <Spinner className="text-current" /> : <Save />}
           Guardar
         </Button>
       </footer>

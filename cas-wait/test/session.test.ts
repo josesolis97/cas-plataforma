@@ -254,3 +254,19 @@ test("negative cache is bounded", async () => {
   await user.session("JSESSIONID=a"); // evicted: looked up again
   assert.equal(calls.length, 4);
 });
+
+test("geofenceArea: the visible geofence's WKT from the caller's own list; fresh visibility is reused, not re-fetched", async () => {
+  const { user, calls } = fake((u) => (u.pathname === "/api/session" ? json(sessionBody) : json([{ id: 2, name: "B", area: "CIRCLE (1 2, 30)" }, { id: 3, name: "C" }])));
+  await user.session("c", { fresh: true });
+  assert.equal(await user.canSeeGeofence("c", 2, { fresh: true }), true);
+  assert.equal(await user.geofenceArea("c", 2), "CIRCLE (1 2, 30)");
+  assert.equal(await user.geofenceArea("c", 3), "");
+  assert.equal(await user.geofenceArea("c", 9), null);
+  assert.deepEqual(calls.map((c) => c.url), ["http://traccar.test/api/session", "http://traccar.test/api/geofences"]);
+  assert.deepEqual(await user.visibleGeofences("c"), [{ id: 2, name: "B" }, { id: 3, name: "C" }]);
+});
+
+test("geofenceArea fails closed on upstream errors and treats 403 as not visible", async () => {
+  assert.equal(await fake(() => json({}, 403)).user.geofenceArea("c", 1), null);
+  await assert.rejects(fake(() => json({}, 500)).user.geofenceArea("c", 1), UpstreamError);
+});

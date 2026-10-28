@@ -240,7 +240,7 @@ export function createDetector(deps: DetectorDeps): Detector {
         continue;
       }
       controlledIds.add(c.geofenceId);
-      evaluable.push({ id: c.geofenceId, area, thresholdMin: c.thresholdMin, controlledSince: c.updatedAt });
+      evaluable.push({ id: c.geofenceId, area, thresholdMin: c.thresholdMin, controlledSince: c.controlledSince });
     }
 
     const sensors = store.allSensors();

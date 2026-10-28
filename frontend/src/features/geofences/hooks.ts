@@ -14,7 +14,8 @@ export function useSaveGeofence() {
   return useMutation({
     mutationFn: ({ id, input }: { id: number | null; input: GeofenceInput }) =>
       id === null ? api.createGeofence(input) : api.updateGeofence(id, input),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['geofences'] }),
+    // The wait configs follow the geofences the user can see
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ['geofences'] }), qc.invalidateQueries({ queryKey: ['waits'] })]),
   })
 }
 

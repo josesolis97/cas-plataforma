@@ -62,16 +62,63 @@ test("a geofence without a row is uncontrolled; threshold is bounded 1..1440 by 
   // The CHECK is in the schema, not only in application code.
   const db = new DatabaseSync(":memory:");
   migrate(db);
-  assert.throws(() => db.exec("INSERT INTO geofence_config VALUES (1, 1, 0, 1, '2026-01-01')"), /CHECK/);
-  assert.throws(() => db.exec("INSERT INTO geofence_config VALUES (1, 1, 1441, 1, '2026-01-01')"), /CHECK/);
+  assert.throws(() => db.exec("INSERT INTO geofence_config (geofence_id, controlled, threshold_min, updated_by, updated_at) VALUES (1, 1, 0, 1, '2026-01-01')"), /CHECK/);
+  assert.throws(() => db.exec("INSERT INTO geofence_config (geofence_id, controlled, threshold_min, updated_by, updated_at) VALUES (1, 1, 1441, 1, '2026-01-01')"), /CHECK/);
 });
 
-test("controlled geofences carry the instant of the last config write as epoch ms", () => {
+test("controlledSince only moves when a geofence becomes controlled, never on a threshold-only edit", () => {
+  const s = mk();
+  const later = (sec: number) => new Date(NOW.getTime() + sec * 1000);
+  s.setGeofenceConfig({ geofenceId: 1, controlled: true, thresholdMin: 20, userId: 9 }, NOW);
+  assert.deepEqual(s.controlledGeofences(), [{ geofenceId: 1, thresholdMin: 20, controlledSince: NOW.getTime() }]);
+  s.setGeofenceConfig({ geofenceId: 1, controlled: true, thresholdMin: 45, userId: 9 }, later(1));
+  assert.equal(s.controlledGeofences()[0]!.thresholdMin, 45);
+  assert.equal(s.controlledGeofences()[0]!.controlledSince, NOW.getTime());
+  s.setGeofenceConfig({ geofenceId: 1, controlled: false, thresholdMin: 45, userId: 9 }, later(2));
+  assert.deepEqual(s.controlledGeofences(), []);
+  s.setGeofenceConfig({ geofenceId: 1, controlled: true, thresholdMin: 45, userId: 9 }, later(3));
+  assert.equal(s.controlledGeofences()[0]!.controlledSince, later(3).getTime());
+});
+
+test("geofenceConfigs returns every stored row keyed by geofence id", () => {
   const s = mk();
   s.setGeofenceConfig({ geofenceId: 1, controlled: true, thresholdMin: 20, userId: 9 }, NOW);
-  assert.deepEqual(s.controlledGeofences(), [{ geofenceId: 1, thresholdMin: 20, updatedAt: NOW.getTime() }]);
-  s.setGeofenceConfig({ geofenceId: 1, controlled: true, thresholdMin: 45, userId: 9 }, new Date(NOW.getTime() + 1000));
-  assert.equal(s.controlledGeofences()[0]!.thresholdMin, 45);
+  s.setGeofenceConfig({ geofenceId: 2, controlled: false, thresholdMin: 30, userId: 9 }, NOW);
+  assert.deepEqual([...s.geofenceConfigs()], [
+    [1, { controlled: true, thresholdMin: 20 }],
+    [2, { controlled: false, thresholdMin: 30 }],
+  ]);
+});
+
+test("a geofence can be stored uncontrolled without a threshold, but not controlled", () => {
+  const s = mk();
+  s.setGeofenceConfig({ geofenceId: 1, controlled: false, thresholdMin: null, userId: 9 }, NOW);
+  assert.deepEqual([...s.geofenceConfigs()], [[1, { controlled: false, thresholdMin: null }]]);
+  assert.throws(() => s.setGeofenceConfig({ geofenceId: 2, controlled: true, thresholdMin: null, userId: 9 }, NOW), /CHECK|constraint/i);
+});
+
+test("migration 4 keeps existing rows and makes the threshold optional", () => {
+  const db = new DatabaseSync(":memory:");
+  migrate(db, MIGRATIONS.slice(0, 3));
+  db.prepare("INSERT INTO geofence_config (geofence_id, controlled, threshold_min, updated_by, updated_at, controlled_since) VALUES (1, 1, 20, 7, '2026-10-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z')").run();
+  migrate(db);
+  const row = db.prepare("SELECT geofence_id, controlled, threshold_min, updated_by, controlled_since FROM geofence_config").get();
+  assert.deepEqual({ ...row }, { geofence_id: 1, controlled: 1, threshold_min: 20, updated_by: 7, controlled_since: "2026-10-01T00:00:00.000Z" });
+  db.exec("INSERT INTO geofence_config (geofence_id, controlled, threshold_min, updated_at) VALUES (2, 0, NULL, 'x')");
+  assert.throws(() => db.exec("INSERT INTO geofence_config (geofence_id, controlled, threshold_min, updated_at) VALUES (3, 1, NULL, 'x')"), /CHECK/);
+  assert.throws(() => db.exec("INSERT INTO geofence_config (geofence_id, controlled, threshold_min, updated_at) VALUES (4, 1, 1441, 'x')"), /CHECK/);
+});
+
+test("migration 3 backfills controlled_since from updated_at for rows already controlled", () => {
+  const db = new DatabaseSync(":memory:");
+  migrate(db, MIGRATIONS.slice(0, 2));
+  db.prepare("INSERT INTO geofence_config (geofence_id, controlled, threshold_min, updated_at) VALUES (1, 1, 20, '2026-10-01T00:00:00.000Z'), (2, 0, 20, '2026-10-02T00:00:00.000Z')").run();
+  migrate(db);
+  const rows = db.prepare("SELECT geofence_id, controlled_since FROM geofence_config ORDER BY geofence_id").all();
+  assert.deepEqual(rows.map((r) => ({ ...r })), [
+    { geofence_id: 1, controlled_since: "2026-10-01T00:00:00.000Z" },
+    { geofence_id: 2, controlled_since: null },
+  ]);
 });
 
 test("unit sensor round trip, one per device, kind constrained", () => {

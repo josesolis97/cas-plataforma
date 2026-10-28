@@ -6,14 +6,15 @@ import type { SensorConfig } from "./sensor";
 export interface ControlledGeofenceRow {
   geofenceId: number;
   thresholdMin: number;
-  /** Epoch ms of the last config write; the detector uses it as `controlledSince`. */
-  updatedAt: number;
+  /** Epoch ms of the moment the geofence became controlled; the detector uses it as `controlledSince`. */
+  controlledSince: number;
 }
 
 export interface GeofenceConfigInput {
   geofenceId: number;
   controlled: boolean;
-  thresholdMin: number;
+  /** null only while uncontrolled and never configured */
+  thresholdMin: number | null;
   userId: number | null;
 }
 
@@ -131,19 +132,35 @@ export class WaitStore {
 
   controlledGeofences(): ControlledGeofenceRow[] {
     const rows = this.db
-      .prepare("SELECT geofence_id, threshold_min, updated_at FROM geofence_config WHERE controlled = 1 ORDER BY geofence_id")
-      .all() as { geofence_id: number; threshold_min: number; updated_at: string }[];
-    return rows.map((r) => ({ geofenceId: r.geofence_id, thresholdMin: r.threshold_min, updatedAt: Date.parse(r.updated_at) }));
+      .prepare("SELECT geofence_id, threshold_min, controlled_since, updated_at FROM geofence_config WHERE controlled = 1 ORDER BY geofence_id")
+      .all() as { geofence_id: number; threshold_min: number; controlled_since: string | null; updated_at: string }[];
+    return rows.map((r) => ({ geofenceId: r.geofence_id, thresholdMin: r.threshold_min, controlledSince: Date.parse(r.controlled_since ?? r.updated_at) }));
+  }
+
+  /** Every stored config row. A geofence without a row is uncontrolled. */
+  geofenceConfigs(): Map<number, { controlled: boolean; thresholdMin: number | null }> {
+    const rows = this.db.prepare("SELECT geofence_id, controlled, threshold_min FROM geofence_config ORDER BY geofence_id").all() as {
+      geofence_id: number;
+      controlled: number;
+      threshold_min: number | null;
+    }[];
+    return new Map(rows.map((r) => [r.geofence_id, { controlled: r.controlled === 1, thresholdMin: r.threshold_min }]));
   }
 
   setGeofenceConfig(input: GeofenceConfigInput, now: Date): void {
+    const at = now.toISOString();
+    // controlled_since is set when the flag flips on (or is missing), kept while it stays on, cleared when it goes off.
     this.db
       .prepare(
-        `INSERT INTO geofence_config (geofence_id, controlled, threshold_min, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(geofence_id) DO UPDATE SET controlled = excluded.controlled, threshold_min = excluded.threshold_min,
+        `INSERT INTO geofence_config (geofence_id, controlled, threshold_min, updated_by, updated_at, controlled_since) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(geofence_id) DO UPDATE SET
+           controlled_since = CASE WHEN excluded.controlled = 0 THEN NULL
+                                   WHEN geofence_config.controlled = 1 AND geofence_config.controlled_since IS NOT NULL THEN geofence_config.controlled_since
+                                   ELSE excluded.controlled_since END,
+           controlled = excluded.controlled, threshold_min = excluded.threshold_min,
            updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
       )
-      .run(input.geofenceId, input.controlled ? 1 : 0, input.thresholdMin, input.userId, now.toISOString());
+      .run(input.geofenceId, input.controlled ? 1 : 0, input.thresholdMin, input.userId, at, input.controlled ? at : null);
   }
 
   // --- unit sensor ---
