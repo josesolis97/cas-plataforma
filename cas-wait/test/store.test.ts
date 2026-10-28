@@ -131,6 +131,43 @@ test("unit sensor round trip, one per device, kind constrained", () => {
   assert.throws(() => s.setSensor({ deviceId: 8, attributeKey: "k", triggerKind: "falling" as "equals", triggerValue: "1", userId: 1 }, NOW), /CHECK/);
 });
 
+const cursor = (sensor: { key: string; value: string | null } | null) => ({
+  devices: [{ positionId: 5, state: { deviceId: 7, fixTime: T, sensor, inside: [] } }],
+  waits: [],
+});
+
+test("changing the sensor key drops the stored previous value; same key or a new sensor keeps it", () => {
+  const s = mk();
+  s.applyBatch(cursor({ key: "door", value: "false" }), NOW);
+  const prev = () => s.loadDevice(7)?.state.sensor;
+  s.setSensor({ deviceId: 7, attributeKey: "door", triggerKind: "rising", triggerValue: "true", userId: 1 }, NOW);
+  assert.deepEqual(prev(), { key: "door", value: "false" }); // first config for the key: nothing to reset
+  s.setSensor({ deviceId: 7, attributeKey: "door", triggerKind: "equals", triggerValue: "true", userId: 1 }, NOW);
+  assert.deepEqual(prev(), { key: "door", value: "false" }); // only the mode changed
+  s.setSensor({ deviceId: 7, attributeKey: "lock", triggerKind: "equals", triggerValue: "1", userId: 1 }, NOW);
+  assert.equal(prev(), null); // key changed
+  assert.equal(s.loadDevice(7)?.state.fixTime, T); // the cursor itself is untouched
+});
+
+test("a stale previous value cannot survive a key round trip (door -> lock -> door)", () => {
+  const s = mk();
+  s.setSensor({ deviceId: 7, attributeKey: "door", triggerKind: "rising", triggerValue: "true", userId: 1 }, NOW);
+  s.applyBatch(cursor({ key: "door", value: "false" }), NOW);
+  s.setSensor({ deviceId: 7, attributeKey: "lock", triggerKind: "rising", triggerValue: "true", userId: 1 }, NOW);
+  s.setSensor({ deviceId: 7, attributeKey: "door", triggerKind: "rising", triggerValue: "true", userId: 1 }, NOW);
+  assert.equal(s.loadDevice(7)?.state.sensor, null);
+});
+
+test("clearSensor removes the config and the stored previous value; clearing nothing is a no-op", () => {
+  const s = mk();
+  s.setSensor({ deviceId: 7, attributeKey: "door", triggerKind: "rising", triggerValue: "true", userId: 1 }, NOW);
+  s.applyBatch(cursor({ key: "door", value: "false" }), NOW);
+  assert.equal(s.clearSensor(7), true);
+  assert.equal(s.sensorOf(7), null);
+  assert.equal(s.loadDevice(7)?.state.sensor, null);
+  assert.equal(s.clearSensor(7), false);
+});
+
 test("saving a wait assigns an id and round-trips every field", () => {
   const s = mk();
   const full = wait({

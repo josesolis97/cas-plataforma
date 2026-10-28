@@ -182,14 +182,35 @@ export class WaitStore {
     return new Map(rows.map((r) => [r.device_id, { attributeKey: r.attribute_key, triggerKind: r.trigger_kind, triggerValue: r.trigger_value }]));
   }
 
+  /**
+   * Saves the unit's sensor. A different attribute key forgets the device's stored previous value, so a rising edge is
+   * never judged against a reading of another attribute (the machine also compares keys; this covers key round trips).
+   */
   setSensor(input: SensorInput, now: Date): void {
-    this.db
-      .prepare(
-        `INSERT INTO unit_sensor (device_id, attribute_key, trigger_kind, trigger_value, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(device_id) DO UPDATE SET attribute_key = excluded.attribute_key, trigger_kind = excluded.trigger_kind,
-           trigger_value = excluded.trigger_value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
-      )
-      .run(input.deviceId, input.attributeKey, input.triggerKind, input.triggerValue, input.userId, now.toISOString());
+    this.tx(() => {
+      const before = this.sensorOf(input.deviceId);
+      this.db
+        .prepare(
+          `INSERT INTO unit_sensor (device_id, attribute_key, trigger_kind, trigger_value, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(device_id) DO UPDATE SET attribute_key = excluded.attribute_key, trigger_kind = excluded.trigger_kind,
+             trigger_value = excluded.trigger_value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+        )
+        .run(input.deviceId, input.attributeKey, input.triggerKind, input.triggerValue, input.userId, now.toISOString());
+      if (before && before.attributeKey !== input.attributeKey) this.forgetSensorValue(input.deviceId);
+    });
+  }
+
+  /** Removes the unit's sensor and its stored previous value. Returns whether there was one. */
+  clearSensor(deviceId: number): boolean {
+    return this.tx(() => {
+      const removed = this.db.prepare("DELETE FROM unit_sensor WHERE device_id = ?").run(deviceId).changes > 0;
+      this.forgetSensorValue(deviceId);
+      return removed;
+    });
+  }
+
+  private forgetSensorValue(deviceId: number): void {
+    this.db.prepare("UPDATE device_cursor SET sensor_value = NULL WHERE device_id = ?").run(deviceId);
   }
 
   // --- device cursors ---
