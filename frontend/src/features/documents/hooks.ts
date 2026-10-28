@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createDocument, deleteDocument, deleteFile, fetchDocuments, updateDocument, uploadFile, type DocInput } from './service'
+import { useEffect } from 'react'
+import { scheduleRollover } from './rollover'
+import { createDocument, deleteDocument, deleteFile, fetchDocuments, fetchExpiries, updateDocument, uploadFile, type DocInput } from './service'
 
 export const useDeviceDocuments = (deviceId: number) =>
   useQuery({
@@ -9,6 +11,29 @@ export const useDeviceDocuments = (deviceId: number) =>
     // No polling and no retries: a missing service should show its message once, not hammer nginx
     retry: false,
   })
+
+/**
+ * Fleet-wide list. The shell indicator and the Vencimientos page read this one cache entry.
+ * It is long-lived, so it also refreshes on focus (only once stale) and every 30 min, but stops polling while it fails.
+ */
+export const useExpiries = () =>
+  useQuery({
+    queryKey: ['documents', 'expiries'],
+    queryFn: fetchExpiries,
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: true,
+    refetchInterval: (q) => (q.state.status === 'error' ? false : 30 * 60_000),
+    retry: false,
+  })
+
+/**
+ * Statuses change at the Buenos Aires midnight, which the server reports as `nextRolloverAt`.
+ * Refetches every documents query then; re-armed whenever an answer brings a new instant, cleared on unmount.
+ */
+export function useRolloverInvalidate(nextRolloverAt: string | undefined) {
+  const qc = useQueryClient()
+  useEffect(() => scheduleRollover(nextRolloverAt, () => void qc.invalidateQueries({ queryKey: ['documents'] })), [nextRolloverAt, qc])
+}
 
 function useInvalidate() {
   const qc = useQueryClient()
