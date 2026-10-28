@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { api, type Unit } from '@/api'
 import { Spinner } from '@/components/Spinner'
@@ -31,10 +32,8 @@ import {
   type RouteRow,
 } from './routeRows'
 import { Button } from '@/components/ui/button'
+import { paginate } from './pagination'
 import { Empty, ExportButtons, Field, ReportTabs, Stat, Td, Th } from './ui'
-
-/** Rows drawn in the table; the Excel and PDF exports carry all of them */
-const MAX_ROWS = 1000
 
 const PRESETS: PeriodPreset[] = [
   { label: 'Hoy', range: (now) => [now.startOf('day'), now] },
@@ -55,6 +54,8 @@ export function RouteReportPage() {
   const [from, setFrom] = useState(() => dayjs().startOf('day').format(DATETIME_FORMAT))
   const [to, setTo] = useState(() => dayjs().format(DATETIME_FORMAT))
   const [search, setSearch] = useState<ReportSearch | null>(null)
+  // Bumped on every Generar: the results remount, so the table starts at page 1 even if the data came back identical
+  const [run, setRun] = useState(0)
 
   const error = routeRangeError(target, from, to)
 
@@ -73,6 +74,7 @@ export function RouteReportPage() {
     e.preventDefault()
     const unit = rows.find((r) => String(r.unit.id) === target)?.unit
     if (!unit || error) return
+    setRun((r) => r + 1)
     // Same query as the current one: the key does not change, so ask the server again explicitly
     if (search && search.unit.id === unit.id && search.from === from && search.to === to) void report.refetch()
     else setSearch({ unit, from, to })
@@ -125,7 +127,7 @@ export function RouteReportPage() {
         ) : report.data.rows.length === 0 ? (
           <Empty>La unidad no informó posiciones en ese período.</Empty>
         ) : (
-          <Results rows={report.data.rows} hasTemp={report.data.hasTemp} search={search} />
+          <Results key={run} rows={report.data.rows} hasTemp={report.data.hasTemp} search={search} />
         )}
       </div>
     </div>
@@ -169,7 +171,16 @@ function Results({ rows, hasTemp, search }: { rows: RouteRow[]; hasTemp: boolean
     hasTemp,
   }
   const fileName = (ext: string) => exportFileName('recorrido', [search.unit.name], search.from, search.to, ext)
-  const shown = useMemo(() => rows.slice(0, MAX_ROWS), [rows])
+  // The parent remounts this component on every Generar (key), so a new or identical result starts at page 1
+  const [requestedPage, setRequestedPage] = useState(1)
+  const pageInfo = paginate(rows.length, requestedPage)
+  const section = useRef<HTMLElement>(null)
+  const setPage = (page: number) => {
+    setRequestedPage(page)
+    section.current?.scrollIntoView({ block: 'start' })
+  }
+  // Only the visible page is geocoded; a stable slice per page keeps re-renders from restarting the lookups
+  const shown = useMemo(() => rows.slice(pageInfo.start, pageInfo.end), [rows, pageInfo.start, pageInfo.end])
   useVisibleAddresses(shown)
 
   // Exports look up every address of the rows they carry first; a failed lookup keeps lat/lon
@@ -229,7 +240,7 @@ function Results({ rows, hasTemp, search }: { rows: RouteRow[]; hasTemp: boolean
         </p>
       )}
 
-      <section className="glass overflow-hidden rounded-2xl">
+      <section ref={section} className="glass overflow-hidden rounded-2xl">
         <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2">
           <h3 className="eyebrow min-w-0 flex-1 truncate">Recorrido · {search.unit.name}</h3>
           {rows.length > PDF_MAX_ROWS && <p className="w-full text-xs text-muted sm:w-auto">{pdfLimitNote(rows.length)}</p>}
@@ -282,11 +293,35 @@ function Results({ rows, hasTemp, search }: { rows: RouteRow[]; hasTemp: boolean
             </tbody>
           </table>
         </div>
-        {rows.length > MAX_ROWS && (
-          <p className="border-t border-line px-4 py-2 text-xs text-muted">
-            Se muestran las primeras {MAX_ROWS.toLocaleString('es-AR')} de {rows.length.toLocaleString('es-AR')} posiciones. El Excel y el PDF
-            llevan todas.
-          </p>
+        {pageInfo.totalPages > 1 && (
+          <nav aria-label="Paginación" className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-2">
+            <div className="space-y-0.5">
+              <p className="text-xs text-muted">
+                Mostrando {pageInfo.from.toLocaleString('es-AR')}–{pageInfo.to.toLocaleString('es-AR')} de {rows.length.toLocaleString('es-AR')}{' '}
+                posiciones
+              </p>
+              <p className="text-xs text-muted">
+                {rows.length > PDF_MAX_ROWS ? 'El Excel incluye' : 'Las exportaciones incluyen'} las {rows.length.toLocaleString('es-AR')} posiciones
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" aria-label="Página anterior" disabled={pageInfo.page <= 1} onClick={() => setPage(pageInfo.page - 1)}>
+                <ChevronLeft className="size-4" aria-hidden />
+              </Button>
+              <span className="data text-xs text-muted" aria-live="polite">
+                Página {pageInfo.page.toLocaleString('es-AR')} de {pageInfo.totalPages.toLocaleString('es-AR')}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label="Página siguiente"
+                disabled={pageInfo.page >= pageInfo.totalPages}
+                onClick={() => setPage(pageInfo.page + 1)}
+              >
+                <ChevronRight className="size-4" aria-hidden />
+              </Button>
+            </div>
+          </nav>
         )}
         {hasTemp && (
           <p className="border-t border-line px-4 py-2 text-xs text-muted">
