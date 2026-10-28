@@ -43,6 +43,7 @@ describe('errors', () => {
   it.each([
     ['invalid_threshold', 400, /entre 1 y 1440/],
     ['unsupported_shape', 400, /rutas/],
+    ['invalid_area', 400, /no tiene un área/],
     ['readonly', 403, /solo lectura/],
     ['not_found', 404, /ya no existe/],
     ['forbidden_origin', 403, /Recargá/],

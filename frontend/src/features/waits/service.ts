@@ -39,6 +39,7 @@ const MESSAGES: Record<string, string> = {
   invalid_controlled: GENERIC_INVALID,
   invalid_body: GENERIC_INVALID,
   invalid_id: GENERIC_INVALID,
+  invalid_area: 'La geocerca no tiene un área válida. Dibujala de nuevo y guardá.',
   unsupported_shape: 'Las rutas y las geocercas con huecos no se pueden controlar.',
   readonly: 'Tu usuario es de solo lectura.',
   not_found: 'La geocerca ya no existe o no tenés acceso a ella.',

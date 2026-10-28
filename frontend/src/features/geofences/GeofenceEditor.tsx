@@ -9,7 +9,7 @@ import { errorText } from '@/lib/errors'
 import { isAreaComplete } from '@/lib/geo'
 import { cn } from '@/lib/utils'
 import { draftInput, GEOFENCE_COLORS, type GeofenceDraft } from './draft'
-import { saveStep, shapeBlock, type SaveStep } from '@/features/waits/geofenceConfig'
+import { parseThreshold, saveStep, shapeBlock, type SaveStep } from '@/features/waits/geofenceConfig'
 import { useGeofenceWaitConfigs, useSaveGeofenceWait } from '@/features/waits/hooks'
 import type { GeofenceWaitInput } from '@/features/waits/service'
 import { WaitControl } from '@/features/waits/WaitControl'
@@ -53,7 +53,7 @@ export function GeofenceEditor({ draft, onChange, onClose, onSaved }: Props) {
   const [waitEdit, setWaitEdit] = useState<{ controlled?: boolean; threshold?: string }>({})
   const [thresholdError, setThresholdError] = useState<string | null>(null)
   // Traccar was saved but the wait service was not: kept so a retry does not create the geofence twice
-  const [saved, setSaved] = useState<{ geofence: Geofence; input: GeofenceWaitInput; message: string } | null>(null)
+  const [saved, setSaved] = useState<{ geofence: Geofence; message: string } | null>(null)
   const set = (patch: Partial<GeofenceDraft>) => onChange({ ...draft, ...patch })
   const { area, shape } = draft
   const color = draft.color ?? GEOFENCE_DEFAULT_COLOR
@@ -90,8 +90,18 @@ export function GeofenceEditor({ draft, onChange, onClose, onSaved }: Props) {
       await saveWait.mutateAsync({ geofenceId: geofence.id, input })
       onSaved(geofence)
     } catch (e) {
-      setSaved({ geofence, input, message: errorText(e) })
+      setSaved({ geofence, message: errorText(e) })
     }
+  }
+
+  // Retry rebuilds the request from the form as it is NOW, not from the failed attempt
+  const retry = async () => {
+    if (!saved) return
+    if (!controlled) return void (await putWait(saved.geofence, { controlled: false }))
+    const t = parseThreshold(threshold)
+    if (!t.ok) return setThresholdError(t.message)
+    setThresholdError(null)
+    await putWait(saved.geofence, { controlled: true, thresholdMin: t.value })
   }
 
   const submit = async (e: FormEvent) => {
@@ -275,7 +285,7 @@ export function GeofenceEditor({ draft, onChange, onClose, onSaved }: Props) {
             <p>
               La geocerca se guardó, pero no se pudo guardar el control de tiempo de espera: {saved.message}
             </p>
-            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void putWait(saved.geofence, saved.input)}>
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void retry()}>
               Reintentar
             </Button>
           </div>

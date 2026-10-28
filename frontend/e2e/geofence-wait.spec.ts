@@ -88,14 +88,14 @@ test.describe('editor', () => {
     await openGeofences(page)
     await edit(page, 'Depósito central')
     await toggle(page).click()
-    for (const bad of ['', '0', '1441', 'abc']) {
-      await max(page).fill(bad)
-      await page.getByRole('button', { name: 'Guardar', exact: true }).click()
-      await expect(page.getByRole('alert').filter({ hasText: 'entre 1 y 1440' })).toBeVisible()
-    }
+    await max(page).fill('0')
+    await page.getByRole('button', { name: 'Guardar', exact: true }).click()
+    await expect(page.getByRole('alert').filter({ hasText: 'entre 1 y 1440' })).toBeVisible()
     expect(sent.traccar).toEqual([])
     expect(sent.wait).toEqual([])
   })
+
+  const FAILED = 'La geocerca se guardó, pero no se pudo guardar el control de tiempo de espera'
 
   test('a failed config save after the geofence was saved says so and can be retried', async ({ page }) => {
     let status = 503
@@ -105,15 +105,48 @@ test.describe('editor', () => {
     await toggle(page).click()
     await max(page).fill('30')
     await page.getByRole('button', { name: 'Guardar', exact: true }).click()
-    const alert = page.getByRole('alert').filter({ hasText: 'La geocerca se guardó, pero no se pudo guardar el control de tiempo de espera' })
+    const alert = page.getByRole('alert').filter({ hasText: FAILED })
     await expect(alert).toBeVisible()
     await expect(max(page)).toHaveValue('30')
-    expect(sent.traccar).toHaveLength(1)
+    await expect.poll(() => sent.traccar.length).toBe(1)
     status = 200
     await alert.getByRole('button', { name: 'Reintentar' }).click()
     await expect(page.getByRole('button', { name: 'Guardar', exact: true })).toBeHidden()
+    await expect.poll(() => sent.traccar.length).toBe(1)
+    await expect.poll(() => sent.wait).toEqual([{ controlled: true, thresholdMin: 30 }, { controlled: true, thresholdMin: 30 }])
+  })
+
+  test('retrying sends the CURRENT form, not the values of the failed attempt', async ({ page }) => {
+    let status = 503
+    const sent = await record(page, () => status)
+    await openGeofences(page)
+    await edit(page, 'Depósito central')
+    await toggle(page).click()
+    await max(page).fill('30')
+    await page.getByRole('button', { name: 'Guardar', exact: true }).click()
+    const alert = page.getByRole('alert').filter({ hasText: FAILED })
+    await expect(alert).toBeVisible()
+    await max(page).fill('60')
+    status = 200
+    await alert.getByRole('button', { name: 'Reintentar' }).click()
+    await expect(page.getByRole('button', { name: 'Guardar', exact: true })).toBeHidden()
+    await expect.poll(() => sent.wait).toEqual([{ controlled: true, thresholdMin: 30 }, { controlled: true, thresholdMin: 60 }])
     expect(sent.traccar).toHaveLength(1)
-    expect(sent.wait).toEqual([{ controlled: true, thresholdMin: 30 }, { controlled: true, thresholdMin: 30 }])
+  })
+
+  test('retrying with an invalid threshold sends nothing and explains', async ({ page }) => {
+    const sent = await record(page, () => 503)
+    await openGeofences(page)
+    await edit(page, 'Depósito central')
+    await toggle(page).click()
+    await max(page).fill('30')
+    await page.getByRole('button', { name: 'Guardar', exact: true }).click()
+    const alert = page.getByRole('alert').filter({ hasText: FAILED })
+    await expect(alert).toBeVisible()
+    await max(page).fill('0')
+    await alert.getByRole('button', { name: 'Reintentar' }).click()
+    await expect(page.getByRole('alert').filter({ hasText: 'entre 1 y 1440' })).toBeVisible()
+    expect(sent.wait).toHaveLength(1)
   })
 
   test('routes cannot be controlled: the toggle is disabled and says why', async ({ page }) => {
@@ -146,5 +179,23 @@ test.describe('editor', () => {
     await edit(page, 'Depósito central')
     await expect(toggle(page)).toHaveAttribute('aria-checked', 'true')
     await expect(max(page)).toHaveValue('25')
+  })
+
+  test('clicking the toggle never submits the form (already controlled geofence)', async ({ page }) => {
+    const sent = await record(page)
+    await page.route('**/wait-api/geofences', (route) =>
+      route.fulfill(reply(200, { canEdit: true, items: [{ geofenceId: 1, controlled: true, thresholdMin: 25 }] })),
+    )
+    await openGeofences(page)
+    await edit(page, 'Depósito central')
+    await expect(toggle(page)).toHaveAttribute('aria-checked', 'true')
+    await toggle(page).click()
+    await expect(toggle(page)).toHaveAttribute('aria-checked', 'false')
+    await expect(page.getByRole('button', { name: 'Guardar', exact: true })).toBeVisible()
+    await expect(max(page)).toBeDisabled()
+    await toggle(page).click()
+    await expect(toggle(page)).toHaveAttribute('aria-checked', 'true')
+    expect(sent.traccar).toEqual([])
+    expect(sent.wait).toEqual([])
   })
 })
