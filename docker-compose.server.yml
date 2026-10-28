@@ -125,6 +125,8 @@ services:
   # It only READS Traccar, with the caller's own session cookie, so it has no token and no env_file.
   # /data holds the database, the uploaded files and in-volume snapshots. Snapshots on the same volume are NOT a backup:
   # back up the volume cas-plataforma_cas-docs-data from the host (see the go-live gate in the PR description).
+  # Restore files/ and the database TOGETHER from the same backup: the startup sweep moves any file the database does not
+  # reference to files/.quarantine (purged after 30 days) and refuses to sweep when the database references none.
   # Deploy it alone, never with a bare `up -d`:
   #   docker compose -f docker-compose.server.yml up -d --no-deps --build docs
   docs:
@@ -136,6 +138,7 @@ services:
       TZ: America/Argentina/Buenos_Aires
       TRACCAR_URL: http://traccar-app:8082
       NODE_OPTIONS: --max-old-space-size=80
+      DOCS_TZ: America/Argentina/Buenos_Aires
       DOCS_PUBLIC_URL: ${DOCS_PUBLIC_URL:-https://gps.castecnologia.com.ar}
     volumes:
       - cas-docs-data:/data

@@ -52,7 +52,10 @@ let stopSnapshots = (): void => {};
 files
   .sweep(store.fileIds())
   .then(
-    (swept) => log("info", "docs.startup.sweep", swept),
+    (swept) =>
+      swept.refused
+        ? log("error", "docs.startup.sweep_refused", { reason: "no document references a file but files/ is not empty; check the database against the volume" })
+        : log("info", "docs.startup.sweep", swept),
     (error) => log("error", "docs.startup.sweep_failed", { error }),
   )
   .then(() => {

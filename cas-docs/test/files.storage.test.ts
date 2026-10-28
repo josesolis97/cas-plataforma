@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { FileStorage, MAX_FILE_BYTES, UploadError } from "../src/files";
+import { FileStorage, MAX_FILE_BYTES, QUARANTINE_DAYS, UploadError } from "../src/files";
 
 const PDF = Buffer.from("%PDF-1.7\nhello");
 const UUID_A = "11111111-1111-4111-8111-111111111111";
@@ -103,14 +103,148 @@ test("remove deletes a file, tolerates a missing one and rejects ids that are no
     await assert.rejects(fs.remove("../tmp/x"), /invalid file id/);
   }));
 
-test("sweep empties tmp/ and deletes files nobody references", () =>
+const NOW = new Date("2026-10-28T15:00:00Z");
+const daysAgo = (n: number) => new Date(NOW.getTime() - n * 24 * 60 * 60 * 1000);
+
+test("sweep empties tmp/ and QUARANTINES unreferenced files instead of deleting them", () =>
   withStorage(async (fs, dir) => {
     writeFileSync(join(dir, "files", UUID_A), "keep");
     writeFileSync(join(dir, "files", UUID_B), "orphan");
     writeFileSync(join(dir, "tmp", "abc.part"), "partial");
     mkdirSync(join(dir, "tmp", "weird"));
-    const res = await fs.sweep(new Set([UUID_A]));
-    assert.deepEqual(res, { partials: 2, orphans: 1 });
-    assert.deepEqual(list(dir, "files"), [UUID_A]);
+    const res = await fs.sweep(new Set([UUID_A]), NOW);
+    assert.deepEqual(res, { refused: false, partials: 2, quarantined: 1, purged: 0 });
+    assert.deepEqual(list(dir, "files"), [".quarantine", UUID_A]);
+    assert.deepEqual(list(dir, "files/.quarantine"), [UUID_B]);
+    assert.equal(readFileSync(join(dir, "files", ".quarantine", UUID_B), "utf8"), "orphan");
     assert.deepEqual(list(dir, "tmp"), []);
+  }));
+
+test("a second sweep does not treat the quarantine directory as an orphan", () =>
+  withStorage(async (fs, dir) => {
+    writeFileSync(join(dir, "files", UUID_A), "keep");
+    writeFileSync(join(dir, "files", UUID_B), "orphan");
+    await fs.sweep(new Set([UUID_A]), NOW);
+    const again = await fs.sweep(new Set([UUID_A]), NOW);
+    assert.equal(again.quarantined, 0);
+    assert.deepEqual(list(dir, "files/.quarantine"), [UUID_B]);
+  }));
+
+test(`quarantined files are purged after ${QUARANTINE_DAYS} days, counted from when they were quarantined`, () =>
+  withStorage(async (fs, dir) => {
+    mkdirSync(join(dir, "files", ".quarantine"));
+    for (const [name, age] of [[UUID_A, 31], [UUID_B, 29]] as const) {
+      const path = join(dir, "files", ".quarantine", name);
+      writeFileSync(path, "x");
+      utimesSync(path, daysAgo(age), daysAgo(age));
+    }
+    writeFileSync(join(dir, "files", "33333333-3333-4333-8333-333333333333"), "live");
+    const res = await fs.sweep(new Set(["33333333-3333-4333-8333-333333333333"]), NOW);
+    assert.equal(res.purged, 1);
+    assert.deepEqual(list(dir, "files/.quarantine"), [UUID_B]);
+  }));
+
+test("a file quarantined by this sweep is not purged by it, whatever its old mtime", () =>
+  withStorage(async (fs, dir) => {
+    writeFileSync(join(dir, "files", UUID_A), "keep");
+    writeFileSync(join(dir, "files", UUID_B), "old orphan");
+    utimesSync(join(dir, "files", UUID_B), daysAgo(400), daysAgo(400));
+    const res = await fs.sweep(new Set([UUID_A]), NOW);
+    assert.equal(res.purged, 0);
+    assert.deepEqual(list(dir, "files/.quarantine"), [UUID_B]);
+  }));
+
+test("refuses to sweep when the database references no file but files/ is not empty", () =>
+  withStorage(async (fs, dir) => {
+    writeFileSync(join(dir, "files", UUID_A), "a");
+    writeFileSync(join(dir, "tmp", "abc.part"), "partial");
+    const res = await fs.sweep(new Set(), NOW);
+    assert.equal(res.refused, true);
+    assert.deepEqual(list(dir, "files"), [UUID_A]);
+    assert.deepEqual(list(dir, "tmp"), ["abc.part"]);
+  }));
+
+test("no references and nothing in files/ (only the quarantine) is a normal sweep", () =>
+  withStorage(async (fs, dir) => {
+    mkdirSync(join(dir, "files", ".quarantine"));
+    writeFileSync(join(dir, "tmp", "abc.part"), "partial");
+    const res = await fs.sweep(new Set(), NOW);
+    assert.equal(res.refused, false);
+    assert.equal(res.partials, 1);
+  }));
+
+test("the quarantine directory is not reachable through a file id", () =>
+  withStorage(async (fs) => {
+    await assert.rejects(fs.remove(".quarantine"), /invalid file id/);
+    await assert.rejects(fs.openRead(".quarantine/x"), /invalid file id/);
+  }));
+
+// --- partial writes (W3) -------------------------------------------------------------------------------------------
+
+import type { FileHandle } from "node:fs/promises";
+import { open as realOpen } from "node:fs/promises";
+
+type Wrap = (fh: FileHandle) => FileHandle;
+function withFakeHandle(wrap: Wrap, fn: (fs: FileStorage, dir: string) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), "cas-docs-files-"));
+  const fs = new FileStorage(dir, { open: async (path, flags, mode) => wrap(await realOpen(path, flags, mode)) });
+  fs.init();
+  return fn(fs, dir).finally(() => rmSync(dir, { recursive: true, force: true }));
+}
+
+test("a handle that writes only a few bytes per call still stores every byte", () =>
+  withFakeHandle(
+    (fh) =>
+      new Proxy(fh, {
+        get(target, prop) {
+          if (prop === "write")
+            return (buf: Buffer, off: number, len: number) => target.write(buf, off, Math.min(3, len));
+          const v = Reflect.get(target, prop);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      }),
+    async (fs, dir) => {
+      const body = Buffer.concat([PDF, Buffer.alloc(100, 0x41)]);
+      const { id, size } = await fs.receive(Readable.from([body]), "application/pdf");
+      assert.equal(size, body.length);
+      assert.deepEqual(readFileSync(join(dir, "files", id)), body);
+    },
+  ));
+
+test("a handle that reports success but wrote nothing fails the upload on the size check and keeps nothing", () =>
+  withFakeHandle(
+    (fh) =>
+      new Proxy(fh, {
+        get(target, prop) {
+          if (prop === "write") return async (_b: Buffer, _o: number, len: number) => ({ bytesWritten: len });
+          const v = Reflect.get(target, prop);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      }),
+    async (fs, dir) => {
+      await assert.rejects(fs.receive(Readable.from([PDF]), "application/pdf"), /size/);
+      assert.deepEqual(list(dir, "files"), []);
+      assert.deepEqual(list(dir, "tmp"), []);
+    },
+  ));
+
+test("a handle that makes no progress (0 bytes written) fails instead of looping forever", () =>
+  withFakeHandle(
+    (fh) =>
+      new Proxy(fh, {
+        get(target, prop) {
+          if (prop === "write") return async () => ({ bytesWritten: 0 });
+          const v = Reflect.get(target, prop);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      }),
+    async (fs, dir) => {
+      await assert.rejects(fs.receive(Readable.from([PDF]), "application/pdf"), /no progress/);
+      assert.deepEqual(list(dir, "tmp"), []);
+    },
+  ));
+
+test("freeBytes reports the free space of the data volume", () =>
+  withStorage(async (fs) => {
+    assert.ok((await fs.freeBytes()) > 0);
   }));

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { open, readdir, rename, rm } from "node:fs/promises";
+import { type FileHandle, mkdir, open as fsOpen, readdir, rename, rm, stat, statfs, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 
@@ -65,6 +65,15 @@ export class UploadError extends Error {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SNIFF_BYTES = 8;
+const QUARANTINE_DIR = ".quarantine";
+/** How long a file the sweep found unreferenced is kept (in files/.quarantine) before it is deleted for good. */
+export const QUARANTINE_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export interface FileStorageOptions {
+  /** Test seam: how temp files are opened. */
+  open?: typeof fsOpen;
+}
 
 /**
  * Files live under `<dataDir>/files/<uuid>` and are written via `<dataDir>/tmp/<uuid>.part` on the same filesystem, so the
@@ -75,7 +84,13 @@ export class FileStorage {
   readonly tmpDir: string;
   readonly backupDir: string;
 
-  constructor(readonly dataDir: string) {
+  private readonly open: typeof fsOpen;
+
+  constructor(
+    readonly dataDir: string,
+    opts: FileStorageOptions = {},
+  ) {
+    this.open = opts.open ?? fsOpen;
     this.filesDir = join(dataDir, "files");
     this.tmpDir = join(dataDir, "tmp");
     this.backupDir = join(dataDir, "backup");
@@ -105,7 +120,7 @@ export class FileStorage {
     src.on("error", onEarly).on("close", onEarly);
     let fh;
     try {
-      fh = await open(tmp, "wx", 0o600);
+      fh = await this.open(tmp, "wx", 0o600);
     } finally {
       src.off("error", onEarly).off("close", onEarly);
     }
@@ -117,6 +132,9 @@ export class FileStorage {
         let sniffed = false;
         let settled = false;
         let refused = false;
+        let ended = false;
+        // 'end' can be emitted while the last write is still in flight; the size is only final once it has finished.
+        let pending: Promise<void> = Promise.resolve();
         const fail = (err: unknown): void => {
           if (settled) return;
           settled = true;
@@ -140,19 +158,25 @@ export class FileStorage {
             if (refused) return;
           }
           src.pause();
-          fh.write(chunk).then(() => src.resume(), fail);
+          pending = writeAll(fh!, chunk);
+          pending.then(() => src.resume(), fail);
         });
         src.on("end", () => {
-          if (settled) return;
-          if (!sniffed && total > 0) sniff();
-          if (settled) return;
-          settled = true;
-          resolve(total);
+          ended = true;
+          pending.then(() => {
+            if (settled) return;
+            if (!sniffed && total > 0) sniff();
+            if (settled) return;
+            settled = true;
+            resolve(total);
+          }, fail);
         });
         src.on("error", fail);
-        src.on("close", () => fail(new Error("upload aborted")));
+        src.on("close", () => ended || fail(new Error("upload aborted")));
       });
       if (size === 0) throw new UploadError(400, "empty_file");
+      // Never publish a file that is not exactly what was received.
+      if ((await fh.stat()).size !== size) throw new Error("stored size does not match the bytes received");
       await fh.sync();
       await fh.close();
       await rename(tmp, this.pathOf(id));
@@ -169,7 +193,7 @@ export class FileStorage {
     const path = this.pathOf(id);
     let fh;
     try {
-      fh = await open(path, "r");
+      fh = await fsOpen(path, "r");
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw err;
@@ -188,19 +212,61 @@ export class FileStorage {
     await rm(this.pathOf(id), { force: true });
   }
 
-  /** Startup cleanup: drops leftover partial uploads and every file no database row references. */
-  async sweep(referenced: Set<string>): Promise<{ partials: number; orphans: number }> {
+  /** Free bytes on the volume that holds the data directory. */
+  async freeBytes(): Promise<number> {
+    const st = await statfs(this.dataDir);
+    return Number(st.bavail) * Number(st.bsize);
+  }
+
+  /**
+   * Startup cleanup. Leftover partial uploads are deleted. Files no row references are MOVED to files/.quarantine (never
+   * deleted outright: a restored or wrongly empty database must not wipe the files) and purged after QUARANTINE_DAYS.
+   * With no referenced file at all while files/ holds some, the database is more likely wrong than the files, so nothing
+   * is touched (`refused`).
+   */
+  async sweep(
+    referenced: Set<string>,
+    now: Date = new Date(),
+  ): Promise<{ refused: boolean; partials: number; quarantined: number; purged: number }> {
+    const names = (await readdir(this.filesDir)).filter((n) => n !== QUARANTINE_DIR);
+    if (referenced.size === 0 && names.length > 0) return { refused: true, partials: 0, quarantined: 0, purged: 0 };
+
     let partials = 0;
     for (const name of await readdir(this.tmpDir)) {
       await rm(join(this.tmpDir, name), { recursive: true, force: true });
       partials++;
     }
-    let orphans = 0;
-    for (const name of await readdir(this.filesDir)) {
+
+    const quarantine = join(this.filesDir, QUARANTINE_DIR);
+    await mkdir(quarantine, { recursive: true });
+    const fresh = new Set<string>();
+    for (const name of names) {
       if (referenced.has(name)) continue;
-      await rm(join(this.filesDir, name), { recursive: true, force: true });
-      orphans++;
+      await rename(join(this.filesDir, name), join(quarantine, name));
+      // The retention clock starts now, not at upload time.
+      await utimes(join(quarantine, name), now, now);
+      fresh.add(name);
     }
-    return { partials, orphans };
+
+    let purged = 0;
+    for (const name of await readdir(quarantine)) {
+      if (fresh.has(name)) continue;
+      const { mtimeMs } = await stat(join(quarantine, name));
+      if (now.getTime() - mtimeMs > QUARANTINE_DAYS * DAY_MS) {
+        await rm(join(quarantine, name), { recursive: true, force: true });
+        purged++;
+      }
+    }
+    return { refused: false, partials, quarantined: fresh.size, purged };
+  }
+}
+
+/** Writes the whole chunk: a write may accept fewer bytes than asked, so loop until none are left. */
+async function writeAll(fh: FileHandle, chunk: Buffer): Promise<void> {
+  let offset = 0;
+  while (offset < chunk.length) {
+    const { bytesWritten } = await fh.write(chunk, offset, chunk.length - offset);
+    if (bytesWritten <= 0) throw new Error("write made no progress");
+    offset += bytesWritten;
   }
 }
