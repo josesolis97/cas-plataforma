@@ -106,15 +106,12 @@ test("runtime: the token client sends GET only, with Bearer and no secret in any
   await reader.listGeofences();
   await reader.positions([1]);
   await reader.replay(1, new Date(0), new Date(1));
-  await reader.users();
-  await reader.devicesOfUser(1);
-  await reader.geofencesOfUser(1);
-  assert.equal(seen.length, 7);
+  assert.equal(seen.length, 4);
   for (const s of seen) {
     assert.equal(s.method, "GET");
     assert.equal(s.auth, `Bearer ${TOKEN}`);
     assert.ok(!s.url.includes(TOKEN));
   }
   // The reader exposes reads only.
-  assert.deepEqual(Object.keys(reader).sort(), ["devicesOfUser", "geofencesOfUser", "listDevices", "listGeofences", "positions", "replay", "users"]);
+  assert.deepEqual(Object.keys(reader).sort(), ["listDevices", "listGeofences", "positions", "replay"]);
 });

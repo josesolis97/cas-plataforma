@@ -53,15 +53,6 @@ export function fakeReader(): FakeReader {
       if (err) throw err;
       return (r.history.get(deviceId) ?? []).filter((p) => p.fixTime >= from.getTime() && p.fixTime <= to.getTime());
     },
-    async users() {
-      return [];
-    },
-    async devicesOfUser() {
-      return [];
-    },
-    async geofencesOfUser() {
-      return [];
-    },
   };
   return r;
 }

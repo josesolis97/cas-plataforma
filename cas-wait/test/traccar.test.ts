@@ -29,10 +29,7 @@ test("the token is only ever an Authorization: Bearer header, never in the URL",
   await reader.listGeofences();
   await reader.positions([1, 2]);
   await reader.replay(1, new Date(0), new Date(1000));
-  await reader.users();
-  await reader.devicesOfUser(5);
-  await reader.geofencesOfUser(5);
-  assert.ok(calls.length >= 7);
+  assert.equal(calls.length, 4);
   for (const c of calls) {
     assert.equal(c.method, "GET");
     assert.equal(c.headers.authorization, `Bearer ${TOKEN}`);
@@ -125,17 +122,9 @@ test("replay: GET /api/positions?deviceId&from&to with ISO instants", async () =
   assert.equal(u.searchParams.get("to"), "2026-10-28T11:00:00.000Z");
 });
 
-test("users, devices?userId= and geofences?userId=", async () => {
-  const { reader, calls } = fake((u) => {
-    if (u.pathname === "/api/users") return json([{ id: 1, attributes: { notificationTokens: "a,b" } }, { id: 2 }, { x: 1 }]);
-    if (u.pathname === "/api/devices") return json([{ id: 7 }, { id: 8 }]);
-    return json([{ id: 3 }]);
-  });
-  assert.deepEqual(await reader.users(), [{ id: 1, attributes: { notificationTokens: "a,b" } }, { id: 2, attributes: {} }]);
-  assert.deepEqual(await reader.devicesOfUser(5), [7, 8]);
-  assert.deepEqual(await reader.geofencesOfUser(5), [3]);
-  assert.equal(calls[1]!.url, "http://traccar.test/api/devices?userId=5&excludeAttributes=true");
-  assert.equal(calls[2]!.url, "http://traccar.test/api/geofences?userId=5");
+test("least privilege: the reader exposes only what the detector needs", () => {
+  const { reader } = fake(() => json([]));
+  assert.deepEqual(Object.keys(reader).sort(), ["listDevices", "listGeofences", "positions", "replay"]);
 });
 
 test("error kinds: 401/403 auth, 5xx/408/429 transient, other 4xx and bad payloads protocol, network transient", async () => {

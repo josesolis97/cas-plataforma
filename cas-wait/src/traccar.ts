@@ -64,11 +64,6 @@ export interface PositionInfo {
   attributes: Record<string, unknown>;
 }
 
-export interface UserInfo {
-  id: number;
-  attributes: Record<string, unknown>;
-}
-
 /**
  * Read-only view of Traccar with the service token. cas-wait never writes to Traccar: this module issues GET
  * requests only and deliberately exposes no method that could write (enforced by test/nowrites.test.ts).
@@ -82,11 +77,6 @@ export interface TraccarReader {
   positions(ids: number[]): Promise<PositionInfo[]>;
   /** Position history of one device (GET /api/positions?deviceId&from&to). */
   replay(deviceId: number, from: Date, to: Date): Promise<PositionInfo[]>;
-  users(): Promise<UserInfo[]>;
-  /** Ids of the devices a user effectively sees. */
-  devicesOfUser(userId: number): Promise<number[]>;
-  /** Ids of the geofences a user effectively sees. */
-  geofencesOfUser(userId: number): Promise<number[]>;
 }
 
 export interface TraccarReaderDeps {
@@ -103,7 +93,7 @@ export interface TraccarReaderDeps {
   sleep?: (ms: number) => Promise<void>;
 }
 
-const INVALID_TOKEN = /[\s\u0000-\u001f\u007f]/;
+const INVALID_TOKEN = /[^\x21-\x7e]/;
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -153,7 +143,7 @@ function toPosition(raw: unknown): PositionInfo | null {
 export function createTraccarReader(deps: TraccarReaderDeps): TraccarReader {
   // The message must not echo the rejected value: it may be a secret with a stray character.
   if (!deps.token || INVALID_TOKEN.test(deps.token)) {
-    throw new Error("Traccar token must be non-empty and contain no whitespace or control characters");
+    throw new Error("Traccar token must be non-empty and contain only visible ASCII characters");
   }
   const send = getOnly(deps.fetch);
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -191,8 +181,6 @@ export function createTraccarReader(deps: TraccarReaderDeps): TraccarReader {
     if (!Array.isArray(body)) throw new TraccarError("protocol", `Traccar ${path} returned an unexpected payload`, path, res.status);
     return body;
   }
-
-  const ids = (list: unknown[]): number[] => list.map((d) => num(isRecord(d) ? d.id : null)).filter((id): id is number => id !== null);
 
   return {
     async listDevices() {
@@ -236,23 +224,6 @@ export function createTraccarReader(deps: TraccarReaderDeps): TraccarReader {
         ["to", to.toISOString()],
       ]);
       return list.map(toPosition).filter((p): p is PositionInfo => p !== null);
-    },
-
-    async users() {
-      const out: UserInfo[] = [];
-      for (const u of await get("/api/users")) {
-        if (!isRecord(u) || num(u.id) === null) continue;
-        out.push({ id: u.id as number, attributes: isRecord(u.attributes) ? u.attributes : {} });
-      }
-      return out;
-    },
-
-    async devicesOfUser(userId) {
-      return ids(await get("/api/devices", [["userId", String(userId)], ["excludeAttributes", "true"]]));
-    },
-
-    async geofencesOfUser(userId) {
-      return ids(await get("/api/geofences", [["userId", String(userId)]]));
-    },
+    }
   };
 }
