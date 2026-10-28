@@ -50,7 +50,12 @@ export interface DetectorStatus {
   /** ISO time of the next armed run, null when none is armed. */
   nextRunAt: string | null;
   consecutiveFailures: number;
+  /** Why an ENABLED detector is unhealthy: stuck in auth backoff, or no successful cycle for 5 poll intervals. */
+  degraded: "auth" | "stalled" | null;
 }
+
+/** No successful cycle for more than this many poll intervals counts as stalled. */
+export const STALL_POLLS = 5;
 
 export interface Detector {
   /** Starts the first cycle (not awaited) and the loop. */
@@ -101,6 +106,7 @@ export function createDisabledDetector(reason: string): Detector {
       lastErrorAt: null,
       nextRunAt: null,
       consecutiveFailures: 0,
+      degraded: null,
     }),
   };
 }
@@ -135,6 +141,7 @@ export function createDetector(deps: DetectorDeps): Detector {
   let lastSuccessAt: number | null = null;
   let lastErrorKind: string | null = null;
   let lastErrorAt: number | null = null;
+  const createdAt = now();
 
   const aborted = (): boolean => stopped || deps.signal?.aborted === true;
   const throwIfAborted = (): void => {
@@ -383,6 +390,8 @@ export function createDetector(deps: DetectorDeps): Detector {
         lastErrorAt: lastErrorAt === null ? null : new Date(lastErrorAt).toISOString(),
         nextRunAt: nextRunAt === null ? null : new Date(nextRunAt).toISOString(),
         consecutiveFailures,
+        degraded:
+          lastErrorKind === "auth" ? "auth" : now() - (lastSuccessAt ?? createdAt) > STALL_POLLS * deps.pollMs ? "stalled" : null,
       };
     },
   };

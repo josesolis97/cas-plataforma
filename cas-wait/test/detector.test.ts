@@ -590,3 +590,33 @@ test("outbox: without a handler nothing is queued", async () => {
   await r.cycle(31 * MIN);
   assert.equal(r.store.outboxPending(10).length, 0);
 });
+
+// --- degraded status ---
+
+test("status.degraded: null while healthy, 'stalled' after 5 poll intervals without a success, 'auth' in auth backoff", async () => {
+  const r = seed();
+  publish(r.reader, pos(7, 0, OUTSIDE));
+  assert.equal(r.detector.status().degraded, null);
+  r.clock.t = at(5 * 30 * SEC);
+  assert.equal(r.detector.status().degraded, null, "exactly 5 x poll is not yet stalled");
+  r.clock.t = at(5 * 30 * SEC + 1);
+  assert.equal(r.detector.status().degraded, "stalled", "never succeeded since creation");
+  await r.cycle(5 * 30 * SEC + 2);
+  assert.equal(r.detector.status().degraded, null);
+  r.clock.t = at(400 * SEC);
+  assert.equal(r.detector.status().degraded, "stalled");
+  await r.cycle(400 * SEC);
+  r.reader.fail.devices = new TraccarError("transient", "x", "/api/devices");
+  await r.cycle(430 * SEC);
+  assert.equal(r.detector.status().degraded, null, "a short outage is not degraded");
+  r.reader.fail.devices = new TraccarError("auth", "x", "/api/devices", 401);
+  await r.cycle(460 * SEC);
+  assert.equal(r.detector.status().degraded, "auth");
+  r.reader.fail.devices = null;
+  await r.cycle(490 * SEC);
+  assert.equal(r.detector.status().degraded, null);
+});
+
+test("the disabled detector is never degraded", () => {
+  assert.equal(createDisabledDetector("x").status().degraded, null);
+});

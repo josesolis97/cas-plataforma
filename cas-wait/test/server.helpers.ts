@@ -102,7 +102,7 @@ export interface Harness {
 
 export async function withApp(
   fn: (h: Harness) => Promise<void>,
-  opts: { routes?: Route[]; detector?: Detector; deps?: Partial<AppDeps> } = {},
+  opts: { routes?: Route[]; detector?: Pick<Detector, "status">; deps?: Partial<AppDeps> } = {},
 ): Promise<void> {
   const user = fakeUser();
   const logs: Harness["logs"] = [];

@@ -119,6 +119,7 @@ export function createApp(deps: AppDeps): Server {
   const requestMs = deps.timeouts?.requestMs ?? REQUEST_TIMEOUT_MS;
   const publicOrigin = new URL(deps.publicUrl).origin;
   const NOT_FOUND = new HttpError(404, "not_found");
+  let degradedBefore = false;
 
   /** CSRF: writes must be same-origin by Origin, else Referer, and carry a JSON body type (forces a CORS preflight). */
   function assertSameOrigin(req: IncomingMessage, method: string): void {
@@ -205,17 +206,25 @@ export function createApp(deps: AppDeps): Server {
           return send(503, { status: "degraded", db: "error" });
         }
         const d = detector.status();
-        return send(200, {
-          status: "ok",
-          db: "ok",
-          detector: d.enabled
-            ? { enabled: true, lastSuccessAt: d.lastSuccessAt, lastErrorKind: d.lastErrorKind, consecutiveFailures: d.consecutiveFailures }
-            : { enabled: false, reason: d.reason },
-        });
+        // A detector that is off because the token is not configured yet is healthy by design.
+        const degraded = d.enabled ? d.degraded : null;
+        if (degraded && !degradedBefore) {
+          log("error", "wait.detector.stalled", { reason: degraded, lastSuccessAt: d.lastSuccessAt, lastErrorKind: d.lastErrorKind, consecutiveFailures: d.consecutiveFailures });
+        }
+        degradedBefore = degraded !== null;
+        const view = d.enabled
+          ? { enabled: true, lastSuccessAt: d.lastSuccessAt, lastErrorKind: d.lastErrorKind, consecutiveFailures: d.consecutiveFailures }
+          : { enabled: false, reason: d.reason };
+        if (degraded) return send(503, { status: "degraded", db: "ok", detector: { ...view, degraded } });
+        return send(200, { status: "ok", db: "ok", detector: view });
       }
       if (!path.startsWith(`${PREFIX}/`)) return send(404, { error: "not_found" });
       await route(req, url, path, send);
     } catch (err) {
+      if (res.headersSent) {
+        log("error", "wait.request.failed", { error: err });
+        return void res.destroy();
+      }
       if (err instanceof HttpError) {
         // The unread rest of an oversized body is being discarded; do not reuse the connection afterwards.
         if (err.status === 413) res.setHeader("connection", "close");

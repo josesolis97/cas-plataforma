@@ -227,3 +227,84 @@ test("responses are JSON with no-store; query strings do not change routing", as
     assert.match(res.headers.get("content-type") ?? "", /^application\/json/);
   }, { routes });
 });
+
+// --- late throws and degraded health ---
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { DetectorStatus } from "../src/detector";
+
+test("a throw after the response was sent destroys the socket and never crashes the service", async () => {
+  const late: Route[] = [
+    {
+      method: "GET",
+      pattern: /^\/late$/,
+      handler: async (c) => {
+        c.send(200, { ok: true });
+        throw new Error("late failure");
+      },
+    },
+    { method: "GET", pattern: /^\/ok$/, handler: async (c) => c.send(200, { ok: true }) },
+  ];
+  const rejections: unknown[] = [];
+  const onRejection = (e: unknown) => void rejections.push(e);
+  process.on("unhandledRejection", onRejection);
+  try {
+    await withApp(async ({ call, logs }) => {
+      await call("GET", `${P}/late`, { cookie: COOKIES.w }).catch(() => {}); // the socket may be cut; either outcome is fine
+      assert.equal((await call("GET", `${P}/ok`, { cookie: COOKIES.w })).status, 200, "still serving");
+      assert.ok(logs.some((l) => l.level === "error" && l.event === "wait.request.failed"));
+      await new Promise((r) => setImmediate(r));
+    }, { routes: late });
+  } finally {
+    process.off("unhandledRejection", onRejection);
+  }
+  assert.deepEqual(rejections, []);
+});
+
+const status = (over: Partial<DetectorStatus> = {}): DetectorStatus => ({
+  enabled: true,
+  running: false,
+  lastSuccessAt: "2026-10-28T14:59:00.000Z",
+  lastErrorKind: null,
+  lastErrorAt: null,
+  nextRunAt: null,
+  consecutiveFailures: 0,
+  degraded: null,
+  ...over,
+});
+
+test("health is 503 degraded when the enabled detector is stalled or in auth backoff, 200 again on recovery", async () => {
+  let current = status();
+  await withApp(async ({ call, logs }) => {
+    assert.equal((await call("GET", `${P}/health`)).status, 200);
+    current = status({ degraded: "stalled", consecutiveFailures: 7, lastErrorKind: "transient" });
+    const res = await call("GET", `${P}/health`);
+    assert.deepEqual([res.status, res.json.status, res.json.db, res.json.detector.degraded], [503, "degraded", "ok", "stalled"]);
+    await call("GET", `${P}/health`);
+    current = status({ degraded: "auth", lastErrorKind: "auth", consecutiveFailures: 1 });
+    assert.equal((await call("GET", `${P}/health`)).json.detector.degraded, "auth");
+    // Logged once per transition into degraded, not once per probe.
+    assert.equal(logs.filter((l) => l.event === "wait.detector.stalled").length, 1);
+    assert.equal(logs.find((l) => l.event === "wait.detector.stalled")!.level, "error");
+    current = status();
+    assert.equal((await call("GET", `${P}/health`)).status, 200);
+    current = status({ degraded: "stalled" });
+    await call("GET", `${P}/health`);
+    assert.equal(logs.filter((l) => l.event === "wait.detector.stalled").length, 2);
+  }, { detector: { status: () => current } });
+});
+
+test("a detector disabled for lack of a token is healthy by design", async () => {
+  await withApp(async ({ call }) => {
+    const res = await call("GET", `${P}/health`);
+    assert.deepEqual([res.status, res.json.detector.enabled], [200, false]);
+  }, { detector: { status: () => ({ ...status(), enabled: false, reason: "WAIT_TRACCAR_TOKEN is not set", degraded: null }) } });
+});
+
+test("the container HEALTHCHECK fails on a 503 (wget exits non-zero) and probes the exact health path", () => {
+  let dir = __dirname;
+  while (!existsSync(join(dir, "Dockerfile"))) dir = join(dir, "..");
+  const docker = readFileSync(join(dir, "Dockerfile"), "utf8");
+  assert.match(docker, /HEALTHCHECK[^\n]*\\\n\s*CMD wget -q -O \/dev\/null http:\/\/127\.0\.0\.1:3000\/wait-api\/health \|\| exit 1/);
+});
