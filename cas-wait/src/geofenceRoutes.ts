@@ -6,8 +6,6 @@ import type { WaitStore } from "./store";
 
 export const MIN_THRESHOLD = 1;
 export const MAX_THRESHOLD = 1440;
-/** Stored when a geofence is switched off before it ever had a threshold (the column is NOT NULL). */
-const DEFAULT_THRESHOLD = 30;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const validThreshold = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= MIN_THRESHOLD && v <= MAX_THRESHOLD;
@@ -35,9 +33,10 @@ export function geofenceRoutes(store: WaitStore, user: Pick<UserTraccar, "visibl
     if (!isRecord(body) || Object.keys(body).some((k) => k !== "controlled" && k !== "thresholdMin")) throw new HttpError(400, "invalid_body");
     if (typeof body.controlled !== "boolean") return c.send(400, { error: "invalid_controlled", field: "controlled" });
     const stored = store.geofenceConfigs().get(geofenceId);
-    let thresholdMin: number;
-    if (body.thresholdMin === undefined && !body.controlled) {
-      thresholdMin = stored?.thresholdMin ?? DEFAULT_THRESHOLD;
+    let thresholdMin: number | null;
+    if ((body.thresholdMin === undefined || body.thresholdMin === null) && !body.controlled) {
+      // Switching off needs no threshold: keep what is stored, or nothing (never invent one)
+      thresholdMin = stored?.thresholdMin ?? null;
     } else if (validThreshold(body.thresholdMin)) {
       thresholdMin = body.thresholdMin;
     } else {
@@ -47,6 +46,7 @@ export function geofenceRoutes(store: WaitStore, user: Pick<UserTraccar, "visibl
       // Only what the editor writes can be tested for containment. A geofence may always be switched OFF.
       const area = await user.geofenceArea(c.cookie, geofenceId);
       if (area === null) throw new HttpError(404, "not_found");
+      if (area === "") return c.send(400, { error: "invalid_area" });
       if (!parseWkt(area).ok) return c.send(400, { error: "unsupported_shape" });
     }
     store.setGeofenceConfig({ geofenceId, controlled: body.controlled, thresholdMin, userId: c.session.id }, c.now);

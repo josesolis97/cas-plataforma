@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { geofenceRoutes } from "../src/geofenceRoutes";
 import type { WaitStore } from "../src/store";
-import { COOKIES, NOW, P, fakeUser, withApp, type Harness } from "./server.helpers";
+import { AREAS, COOKIES, NOW, P, fakeUser, withApp, type Harness } from "./server.helpers";
 
 const withRoutes = async (fn: (h: Harness) => Promise<void>) => {
   // The routes need the store the harness creates, so they are built lazily through a proxy store.
@@ -113,9 +113,39 @@ test("PUT controlled=false needs no threshold, keeps a stored one and still vali
     const off = await put(h, 10, { controlled: false });
     assert.deepEqual([off.status, off.json], [200, { geofenceId: 10, controlled: false, thresholdMin: 45 }]);
     assert.deepEqual(h.store.controlledGeofences(), []);
-    const first = await put(h, 13, { controlled: false });
-    assert.equal(first.status, 200);
     assert.equal((await put(h, 10, { controlled: false, thresholdMin: 0 })).json.error, "invalid_threshold");
+  });
+});
+
+test("PUT switching off a never-configured geofence stores no threshold and GET reports null (nothing invented)", async () => {
+  await withRoutes(async (h) => {
+    for (const body of [{ controlled: false }, { controlled: false, thresholdMin: null }]) {
+      const res = await put(h, 13, body);
+      assert.deepEqual([res.status, res.json], [200, { geofenceId: 13, controlled: false, thresholdMin: null }], JSON.stringify(body));
+    }
+    assert.deepEqual([...h.store.geofenceConfigs()], [[13, { controlled: false, thresholdMin: null }]]);
+    const list = await h.call("GET", `${P}/geofences`, { cookie: COOKIES.w });
+    assert.deepEqual(list.json.items.find((i: any) => i.geofenceId === 13), { geofenceId: 13, controlled: false, thresholdMin: null });
+  });
+});
+
+test("PUT controlled=true with thresholdMin null is an invalid threshold", async () => {
+  await withRoutes(async (h) => {
+    const res = await put(h, 10, { controlled: true, thresholdMin: null });
+    assert.deepEqual([res.status, res.json], [400, { error: "invalid_threshold", field: "thresholdMin" }]);
+  });
+});
+
+test("PUT: a geofence Traccar returned without an area is invalid_area, not an unsupported shape", async () => {
+  await withRoutes(async (h) => {
+    AREAS[10] = "";
+    try {
+      const res = await put(h, 10, { controlled: true, thresholdMin: 30 });
+      assert.deepEqual([res.status, res.json], [400, { error: "invalid_area" }]);
+      assert.equal((await put(h, 10, { controlled: false })).status, 200);
+    } finally {
+      AREAS[10] = "CIRCLE (-34.6 -58.4, 200)";
+    }
   });
 });
 

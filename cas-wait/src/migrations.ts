@@ -69,7 +69,25 @@ export const MIGRATIONS: string[] = [
   // controlled_since moves only when a geofence becomes controlled; a threshold-only edit must not look like "controlled just now".
   `
   ALTER TABLE geofence_config ADD COLUMN controlled_since TEXT;
+  -- Approximation: the last write of a controlled row is the closest instant we have to when it was switched on.
   UPDATE geofence_config SET controlled_since = updated_at WHERE controlled = 1;
+  `,
+  // A geofence that was never configured and is switched off has no threshold: it is stored as NULL, not invented.
+  // SQLite cannot relax a NOT NULL in place, so the table is rebuilt. A controlled row must still carry 1..1440.
+  `
+  CREATE TABLE geofence_config_new (
+    geofence_id INTEGER PRIMARY KEY,
+    controlled INTEGER NOT NULL DEFAULT 0,
+    threshold_min INTEGER CHECK (threshold_min IS NULL OR threshold_min BETWEEN 1 AND 1440),
+    updated_by INTEGER,
+    updated_at TEXT NOT NULL,
+    controlled_since TEXT,
+    CHECK (controlled = 0 OR threshold_min IS NOT NULL)
+  );
+  INSERT INTO geofence_config_new (geofence_id, controlled, threshold_min, updated_by, updated_at, controlled_since)
+    SELECT geofence_id, controlled, threshold_min, updated_by, updated_at, controlled_since FROM geofence_config;
+  DROP TABLE geofence_config;
+  ALTER TABLE geofence_config_new RENAME TO geofence_config;
   `,
 ];
 

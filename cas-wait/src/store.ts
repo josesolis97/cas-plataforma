@@ -13,7 +13,8 @@ export interface ControlledGeofenceRow {
 export interface GeofenceConfigInput {
   geofenceId: number;
   controlled: boolean;
-  thresholdMin: number;
+  /** null only while uncontrolled and never configured */
+  thresholdMin: number | null;
   userId: number | null;
 }
 
@@ -137,11 +138,11 @@ export class WaitStore {
   }
 
   /** Every stored config row. A geofence without a row is uncontrolled. */
-  geofenceConfigs(): Map<number, { controlled: boolean; thresholdMin: number }> {
+  geofenceConfigs(): Map<number, { controlled: boolean; thresholdMin: number | null }> {
     const rows = this.db.prepare("SELECT geofence_id, controlled, threshold_min FROM geofence_config ORDER BY geofence_id").all() as {
       geofence_id: number;
       controlled: number;
-      threshold_min: number;
+      threshold_min: number | null;
     }[];
     return new Map(rows.map((r) => [r.geofence_id, { controlled: r.controlled === 1, thresholdMin: r.threshold_min }]));
   }

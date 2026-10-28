@@ -90,6 +90,25 @@ test("geofenceConfigs returns every stored row keyed by geofence id", () => {
   ]);
 });
 
+test("a geofence can be stored uncontrolled without a threshold, but not controlled", () => {
+  const s = mk();
+  s.setGeofenceConfig({ geofenceId: 1, controlled: false, thresholdMin: null, userId: 9 }, NOW);
+  assert.deepEqual([...s.geofenceConfigs()], [[1, { controlled: false, thresholdMin: null }]]);
+  assert.throws(() => s.setGeofenceConfig({ geofenceId: 2, controlled: true, thresholdMin: null, userId: 9 }, NOW), /CHECK|constraint/i);
+});
+
+test("migration 4 keeps existing rows and makes the threshold optional", () => {
+  const db = new DatabaseSync(":memory:");
+  migrate(db, MIGRATIONS.slice(0, 3));
+  db.prepare("INSERT INTO geofence_config (geofence_id, controlled, threshold_min, updated_by, updated_at, controlled_since) VALUES (1, 1, 20, 7, '2026-10-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z')").run();
+  migrate(db);
+  const row = db.prepare("SELECT geofence_id, controlled, threshold_min, updated_by, controlled_since FROM geofence_config").get();
+  assert.deepEqual({ ...row }, { geofence_id: 1, controlled: 1, threshold_min: 20, updated_by: 7, controlled_since: "2026-10-01T00:00:00.000Z" });
+  db.exec("INSERT INTO geofence_config (geofence_id, controlled, threshold_min, updated_at) VALUES (2, 0, NULL, 'x')");
+  assert.throws(() => db.exec("INSERT INTO geofence_config (geofence_id, controlled, threshold_min, updated_at) VALUES (3, 1, NULL, 'x')"), /CHECK/);
+  assert.throws(() => db.exec("INSERT INTO geofence_config (geofence_id, controlled, threshold_min, updated_at) VALUES (4, 1, 1441, 'x')"), /CHECK/);
+});
+
 test("migration 3 backfills controlled_since from updated_at for rows already controlled", () => {
   const db = new DatabaseSync(":memory:");
   migrate(db, MIGRATIONS.slice(0, 2));

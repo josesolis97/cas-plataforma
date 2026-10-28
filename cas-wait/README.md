@@ -69,6 +69,6 @@ Rollback: remove the `wait` service and the `/wait-api/` location in `frontend/n
 | Route | Who | Notes |
 | --- | --- | --- |
 | `GET /wait-api/geofences` | any session | `{canEdit, items:[{geofenceId, controlled, thresholdMin}]}` for the geofences the caller sees in Traccar. No row means `controlled:false, thresholdMin:null`. `canEdit` is `!readonly` (the session flag only). |
-| `PUT /wait-api/geofences/:id` | session without `readonly`, geofence visible (fresh read) | Body `{controlled:boolean, thresholdMin?:integer 1..1440}`. `thresholdMin` is required when `controlled` is true. Errors: `invalid_body`, `invalid_controlled`/`invalid_threshold` (with `field`), `unsupported_shape` (LINESTRING or multi-ring, only when switching ON), `404 not_found` for an invisible or missing geofence. |
+| `PUT /wait-api/geofences/:id` | session without `readonly`, geofence visible (fresh read) | Body `{controlled:boolean, thresholdMin?:integer 1..1440}`. `thresholdMin` is required when `controlled` is true; switching off a never-configured geofence stores and returns `null`. Errors: `invalid_body`, `invalid_controlled`/`invalid_threshold` (with `field`), `unsupported_shape` (LINESTRING or multi-ring, only when switching ON), `invalid_area` (Traccar sent no area), `404 not_found` for an invisible or missing geofence. |
 
 Visibility is always read with the caller's own cookie; cas-wait never writes to Traccar. `controlled_since` (column) moves only when the geofence is switched on, so a threshold-only edit does not make later entries look low-confidence.
