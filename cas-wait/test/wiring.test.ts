@@ -42,3 +42,10 @@ test("a valid token builds the real detector", () => {
   assert.equal(detector.status().enabled, true);
   assert.deepEqual(logs, []);
 });
+
+test("a token with non-ASCII characters disables the detector with a clear reason and is never logged", () => {
+  const { detector, logs } = setup({ WAIT_TRACCAR_TOKEN: "tókén-secreto" });
+  assert.equal(detector.status().enabled, false);
+  assert.match(detector.status().reason ?? "", /non-ASCII/);
+  assert.ok(!JSON.stringify(logs).includes("secreto"));
+});

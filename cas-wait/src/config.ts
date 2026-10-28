@@ -86,11 +86,23 @@ export function loadConfig(env: Env): Config {
   };
 }
 
+/** The Traccar URL without credentials: `http://user:pass@host` must not reach a log line. */
+function withoutUserinfo(raw: string): string {
+  try {
+    const u = new URL(raw);
+    u.username = "";
+    u.password = "";
+    return u.toString().replace(/\/+$/, "");
+  } catch {
+    return "[invalid]";
+  }
+}
+
 /** What may be logged at startup: never the token or any push credential. */
 export function publicConfig(c: Config): Record<string, unknown> {
   return {
     port: c.port,
-    traccarUrl: c.traccarUrl,
+    traccarUrl: withoutUserinfo(c.traccarUrl),
     dbPath: c.dbPath,
     tz: c.tz,
     pollMs: c.pollMs,

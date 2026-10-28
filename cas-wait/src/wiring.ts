@@ -23,6 +23,10 @@ export function buildDetector({ config, store, fetch: doFetch, log, signal }: De
     return createDisabledDetector(reason);
   };
   if (!config.token) return disabled("WAIT_TRACCAR_TOKEN is not set");
+  // HTTP header values must be plain visible ASCII; anything else is a paste accident, and fetch would throw on it.
+  if (/[^\x21-\x7e]/.test(config.token)) {
+    return disabled(/[^\x00-\x7f]/.test(config.token) ? "WAIT_TRACCAR_TOKEN contains non-ASCII characters" : "WAIT_TRACCAR_TOKEN contains whitespace or control characters");
+  }
   let reader;
   try {
     reader = createTraccarReader({ fetch: doFetch, traccarUrl: config.traccarUrl, token: config.token, timeoutMs: config.traccarTimeoutMs, signal });

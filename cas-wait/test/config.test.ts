@@ -71,3 +71,10 @@ test("publicConfig never carries the token or the FCM key", () => {
   assert.equal(publicConfig(loadConfig({})).detector, "disabled");
   assert.equal(publicConfig(c).push, "configured");
 });
+
+test("publicConfig strips credentials from the Traccar URL", () => {
+  const c = loadConfig({ TRACCAR_URL: "http://svc:s3cret@traccar.test:8082/" });
+  const text = JSON.stringify(publicConfig(c));
+  assert.doesNotMatch(text, /s3cret|svc/);
+  assert.equal(publicConfig(c).traccarUrl, "http://traccar.test:8082");
+});
