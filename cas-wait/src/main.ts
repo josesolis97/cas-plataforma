@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { loadConfig, publicConfig } from "./config";
 import { log } from "./log";
 import { geofenceRoutes } from "./geofenceRoutes";
+import { sensorRoutes } from "./sensorRoutes";
 import { createApp } from "./server";
 import { createUserTraccar } from "./session";
 import { createShutdown } from "./shutdown";
@@ -47,7 +48,7 @@ const app = createApp({
   store,
   user,
   detector,
-  routes: [...geofenceRoutes(store, user)],
+  routes: [...geofenceRoutes(store, user), ...sensorRoutes(store, user)],
   publicUrl: config.publicUrl,
   tz: config.tz,
 });
