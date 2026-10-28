@@ -122,6 +122,11 @@ export class DocsStore {
     this.db.close();
   }
 
+  /** Throws when the database cannot be queried (liveness probe). */
+  ping(): void {
+    this.db.prepare("SELECT 1").get();
+  }
+
   get(id: number): DocRow | null {
     const r = this.db.prepare("SELECT * FROM documents WHERE id = ?").get(id) as Row | undefined;
     return r ? toDoc(r) : null;

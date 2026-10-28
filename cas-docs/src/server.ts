@@ -270,6 +270,15 @@ export function createApp(deps: AppDeps): Server {
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
       const path = url.pathname.replace(/\/+$/, "") || "/";
+      // Exact path only: a trailing slash is not health, so a proxy rule matching "/health" cannot be bypassed.
+      if (req.method === "GET" && url.pathname === `${PREFIX}/health`) {
+        try {
+          store.ping();
+        } catch {
+          return send(503, { status: "degraded", db: "error" });
+        }
+        return send(200, { status: "ok", db: "ok" });
+      }
       if (!path.startsWith(`${PREFIX}/`)) return send(404, { error: "not_found" });
       await route(req, path, send);
     } catch (err) {
