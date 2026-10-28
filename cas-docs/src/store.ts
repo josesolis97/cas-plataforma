@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { assertLocalDate } from "./localdate";
-import { DOC_TYPES, type DocType } from "./expiry";
+import { DOC_TYPES, isDocType, type DocType } from "./expiry";
+import { log as defaultLog, type LogFn } from "./log";
 import { migrate } from "./migrations";
 
 export interface DocFile {
@@ -112,7 +113,10 @@ function date(value: string | null): string | null {
 export class DocsStore {
   private readonly db: DatabaseSync;
 
-  constructor(path: string) {
+  constructor(
+    path: string,
+    private readonly log: LogFn = defaultLog,
+  ) {
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
     migrate(this.db);
@@ -122,20 +126,44 @@ export class DocsStore {
     this.db.close();
   }
 
+  /** Throws when the database cannot be queried (liveness probe). */
+  ping(): void {
+    this.db.prepare("SELECT 1").get();
+  }
+
+  /**
+   * Rows whose type the config no longer knows (orphans) are invisible to every read: they cannot be computed on, so
+   * the API treats them as absent. They stay in the table (`remove` can still delete them) and each sighting is logged.
+   */
+  private known(rows: Row[]): DocRow[] {
+    const out: DocRow[] = [];
+    for (const r of rows) {
+      if (isDocType(r.type)) out.push(toDoc(r));
+      else this.log("warn", "docs.document.unknown_type", { documentId: r.id, deviceId: r.device_id, type: r.type });
+    }
+    return out;
+  }
+
   get(id: number): DocRow | null {
     const r = this.db.prepare("SELECT * FROM documents WHERE id = ?").get(id) as Row | undefined;
-    return r ? toDoc(r) : null;
+    return r ? (this.known([r])[0] ?? null) : null;
+  }
+
+  /** Device of a document of ANY type (orphans included), so an orphan can still be cleaned up by someone who sees its device. */
+  deviceIdOf(id: number): number | null {
+    const r = this.db.prepare("SELECT device_id FROM documents WHERE id = ?").get(id) as { device_id: number } | undefined;
+    return r ? r.device_id : null;
   }
 
   listByDevice(deviceId: number): DocRow[] {
-    return (this.db.prepare("SELECT * FROM documents WHERE device_id = ? ORDER BY id").all(deviceId) as unknown as Row[]).map(toDoc);
+    return this.known(this.db.prepare("SELECT * FROM documents WHERE device_id = ? ORDER BY id").all(deviceId) as unknown as Row[]);
   }
 
   /** Documents of the given devices only (the caller's visible set). */
   listByDevices(deviceIds: number[]): DocRow[] {
     if (deviceIds.length === 0) return [];
     const sql = "SELECT * FROM documents WHERE device_id IN (SELECT value FROM json_each(?)) ORDER BY id";
-    return (this.db.prepare(sql).all(JSON.stringify(deviceIds)) as unknown as Row[]).map(toDoc);
+    return this.known(this.db.prepare(sql).all(JSON.stringify(deviceIds)) as unknown as Row[]);
   }
 
   create(input: CreateInput, now: Date): DocRow {
@@ -168,11 +196,11 @@ export class DocsStore {
     return this.get(id);
   }
 
-  /** Deletes the row and returns it so the caller can remove its file. */
+  /** Deletes the row (orphans included) and returns it so the caller can remove its file. */
   remove(id: number): DocRow | null {
-    const cur = this.get(id);
-    if (!cur) return null;
+    const r = this.db.prepare("SELECT * FROM documents WHERE id = ?").get(id) as Row | undefined;
+    if (!r) return null;
     this.db.prepare("DELETE FROM documents WHERE id = ?").run(id);
-    return cur;
+    return toDoc(r);
   }
 }
