@@ -1,0 +1,9 @@
+{
+ "attributes": [
+  { "key": "enganchado", "value": false, "type": "boolean" },
+  { "key": "in1", "value": true, "type": "boolean" },
+  { "key": "io252", "value": 0, "type": "number" },
+  { "key": "power", "value": 12.6, "type": "number" },
+  { "key": "puertaCarga", "value": false, "type": "boolean" }
+ ]
+}

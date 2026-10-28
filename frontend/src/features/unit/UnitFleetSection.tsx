@@ -6,6 +6,7 @@ import { DocumentsSection } from '@/features/documents/DocumentsSection'
 import { useDrivers, useUnitDriverIds } from '@/features/drivers/hooks'
 import { useGroupNames, useGroups } from '@/features/live/useCatalog'
 import { UnitAlertsSection } from '@/features/notifications/UnitAlertsSection'
+import { SENSOR_TITLE, UnitSensorSection } from '@/features/waits/UnitSensorSection'
 import { fleetLine } from './fleetLine'
 
 /** Valor de la línea: "…" cargando, "—" si falló (con title), texto normal si hay dato */
@@ -47,11 +48,13 @@ function FleetLine({ unit }: { unit: Unit }) {
 
 /** Fleet admin sections of the vehicle panel; every section is lazy and lives in its own file */
 export function UnitFleetSection({ unit }: { unit: Unit }) {
+  const admin = useSession().data?.admin ?? false
   return (
     <section className="space-y-2">
       <FleetLine unit={unit} />
       <Collapsible title="Alertas">{() => <UnitAlertsSection unit={unit} />}</Collapsible>
       <Collapsible title="Documentos">{() => <DocumentsSection key={unit.id} unit={unit} />}</Collapsible>
+      {admin && <Collapsible title={SENSOR_TITLE}>{() => <UnitSensorSection key={unit.id} unit={unit} />}</Collapsible>}
     </section>
   )
 }
