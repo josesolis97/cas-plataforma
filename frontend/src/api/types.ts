@@ -334,6 +334,8 @@ export interface PlatformApi {
   /** Traccar manda un push de prueba a los dispositivos activados del usuario */
   sendTestPush(): Promise<void>
   getRoute(unitId: number, from: Date, to: Date): Promise<Position[]>
+  /** Reporte de recorrido de Traccar: todas las posiciones del período, de la más vieja a la más nueva */
+  getRouteReport(unitId: number, from: Date, to: Date, signal?: AbortSignal): Promise<Position[]>
   getEvents(unitId: number, from: Date, to: Date): Promise<UnitEvent[]>
   /** Eventos de varias unidades (o de un grupo con sus subgrupos, en un solo pedido) en el período, de los tipos pedidos, del más viejo al más nuevo */
   getFleetEvents(target: number[] | { groupId: number }, from: Date, to: Date, types: string[]): Promise<UnitEvent[]>

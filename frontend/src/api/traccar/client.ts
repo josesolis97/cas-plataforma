@@ -499,6 +499,11 @@ export const traccarApi: PlatformApi = {
     return (await request<TraccarPosition[]>(`/api/positions?${q}`)).map(toPosition)
   },
 
+  async getRouteReport(unitId, from, to, signal) {
+    const q = rangeQuery(unitId, from, to)
+    return (await request<TraccarPosition[]>(`/api/reports/route?${q}`, { headers: { Accept: 'application/json' }, signal })).map(toPosition)
+  },
+
   async getEvents(unitId, from, to) {
     const q = rangeQuery(unitId, from, to)
     return (await request<TraccarEvent[]>(`/api/reports/events?${q}`)).map(toEvent)

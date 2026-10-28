@@ -1,0 +1,217 @@
+import { useQuery } from '@tanstack/react-query'
+import { useMemo, useState, type FormEvent } from 'react'
+import { api, type Unit } from '@/api'
+import { Spinner } from '@/components/Spinner'
+import { UnitSelect } from '@/features/live/UnitSelect'
+import { useUnitRows } from '@/features/live/useUnitRows'
+import { errorText } from '@/lib/errors'
+import { dayjs, formatDateTime } from '@/lib/format'
+import { cn } from '@/lib/utils'
+import { downloadXlsx } from './excel'
+import { exportFileName } from './fileName'
+import { GenerateButton, PeriodPresets, RangeError, RangeFields } from './form'
+import { DATETIME_FORMAT, type PeriodPreset } from './period'
+import {
+  EMPTY_TEMP,
+  PDF_MAX_ROWS,
+  hasTemperatureSensor,
+  routeHead,
+  ROUTE_MAX_DAYS,
+  buildRouteRows,
+  ignitionText,
+  pdfLimitNote,
+  routeRangeError,
+  routeSheets,
+  speedText,
+  summarizeTemperature,
+  tempText,
+  type RouteMeta,
+  type RouteRow,
+} from './routeRows'
+import { Button } from '@/components/ui/button'
+import { Empty, ExportButtons, Field, ReportTabs, Stat, Td, Th } from './ui'
+
+/** Rows drawn in the table; the Excel and PDF exports carry all of them */
+const MAX_ROWS = 1000
+
+const PRESETS: PeriodPreset[] = [
+  { label: 'Hoy', range: (now) => [now.startOf('day'), now] },
+  { label: 'Ayer', range: (now) => [now.subtract(1, 'day').startOf('day'), now.startOf('day')] },
+  { label: 'Últimos 3 días', range: (now) => [now.subtract(3, 'day'), now] },
+  { label: `Últimos ${ROUTE_MAX_DAYS} días`, range: (now) => [now.subtract(ROUTE_MAX_DAYS, 'day'), now] },
+]
+
+interface ReportSearch {
+  unit: Unit
+  from: string
+  to: string
+}
+
+export function RouteReportPage() {
+  const rows = useUnitRows()
+  const [target, setTarget] = useState('')
+  const [from, setFrom] = useState(() => dayjs().startOf('day').format(DATETIME_FORMAT))
+  const [to, setTo] = useState(() => dayjs().format(DATETIME_FORMAT))
+  const [search, setSearch] = useState<ReportSearch | null>(null)
+
+  const error = routeRangeError(target, from, to)
+
+  const report = useQuery({
+    queryKey: ['route-report', search?.unit.id, search?.from, search?.to],
+    queryFn: async ({ signal }) => {
+      const positions = await api.getRouteReport(search!.unit.id, dayjs(search!.from).toDate(), dayjs(search!.to).toDate(), signal)
+      return { rows: buildRouteRows(search!.unit, positions), hasTemp: hasTemperatureSensor(search!.unit, positions) }
+    },
+    enabled: !!search,
+    // The period often ends at "now": never serve a cached copy of a report
+    staleTime: 0,
+  })
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    const unit = rows.find((r) => String(r.unit.id) === target)?.unit
+    if (!unit || error) return
+    // Same query as the current one: the key does not change, so ask the server again explicitly
+    if (search && search.unit.id === unit.id && search.from === from && search.to === to) void report.refetch()
+    else setSearch({ unit, from, to })
+  }
+
+  return (
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto max-w-6xl space-y-4 p-3 sm:p-5">
+        <ReportTabs />
+        <form onSubmit={submit} className="glass space-y-3 rounded-2xl p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-base font-semibold">Recorrido</h2>
+            <p className="text-xs text-muted">
+              Posiciones de la unidad con velocidad y temperatura. Máximo {ROUTE_MAX_DAYS} días.
+            </p>
+          </div>
+          <PeriodPresets
+            presets={PRESETS}
+            format={DATETIME_FORMAT}
+            onPick={(r) => {
+              setFrom(r.from)
+              setTo(r.to)
+            }}
+          />
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_auto] lg:items-end">
+            <Field label="Unidad" htmlFor="r-target">
+              <UnitSelect id="r-target" value={target} onChange={setTarget} />
+            </Field>
+            <RangeFields idPrefix="r" from={from} to={to} onFrom={setFrom} onTo={setTo} />
+            <GenerateButton disabled={!!error} busy={report.isFetching} />
+          </div>
+          <RangeError message={target ? error : null} />
+        </form>
+
+        {!search ? (
+          <Empty>Elegí una unidad y el período, y generá el reporte.</Empty>
+        ) : report.isPending ? (
+          <Empty>
+            <Spinner />
+          </Empty>
+        ) : report.isError ? (
+          <Empty>
+            <div className="space-y-3">
+              <p>No se pudo generar el reporte: {errorText(report.error)}</p>
+              <Button variant="outline" size="sm" onClick={() => void report.refetch()} disabled={report.isFetching}>
+                Reintentar
+              </Button>
+            </div>
+          </Empty>
+        ) : report.data.rows.length === 0 ? (
+          <Empty>La unidad no informó posiciones en ese período.</Empty>
+        ) : (
+          <Results rows={report.data.rows} hasTemp={report.data.hasTemp} search={search} />
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Results({ rows, hasTemp, search }: { rows: RouteRow[]; hasTemp: boolean; search: ReportSearch }) {
+  const summary = useMemo(() => summarizeTemperature(rows), [rows])
+  const meta: RouteMeta = {
+    unitName: search.unit.name,
+    from: search.from,
+    to: search.to,
+    summary,
+    positions: rows.length,
+    hasTemp,
+  }
+  const fileName = (ext: string) => exportFileName('recorrido', [search.unit.name], search.from, search.to, ext)
+  const temp = (v: number | undefined) => (v === undefined ? '—' : `${tempText(v)} °C`)
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
+        <Stat label="Posiciones" value={rows.length.toLocaleString('es-AR')} />
+        {hasTemp && (
+          <>
+            <Stat label="Temp. mín" value={temp(summary?.min)} />
+            <Stat label="Temp. máx" value={temp(summary?.max)} />
+            <Stat label="Temp. promedio" value={temp(summary?.avg)} />
+          </>
+        )}
+      </div>
+      {hasTemp && !summary && (
+        <p role="status" className="glass rounded-2xl p-3 text-sm text-muted">
+          El sensor de temperatura no reportó lecturas en este período.
+        </p>
+      )}
+
+      <section className="glass overflow-hidden rounded-2xl">
+        <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2">
+          <h3 className="eyebrow min-w-0 flex-1 truncate">Recorrido · {search.unit.name}</h3>
+          {rows.length > PDF_MAX_ROWS && <p className="w-full text-xs text-muted sm:w-auto">{pdfLimitNote(rows.length)}</p>}
+          <ExportButtons
+            onXlsx={() => downloadXlsx(fileName('xlsx'), routeSheets(meta, rows))}
+            onPdf={async () => {
+              const { downloadRoutePdf } = await import('./pdf')
+              await downloadRoutePdf({ meta, rows, fileName: fileName('pdf') })
+            }}
+          />
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm" aria-label={`Recorrido de ${search.unit.name}`}>
+            <thead>
+              <tr className="eyebrow text-left">
+                {routeHead(hasTemp).map((h, i) => (
+                  <Th key={h} className={cn((i === 1 || (hasTemp && i === 2)) && 'text-right')}>
+                    {h}
+                  </Th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.slice(0, MAX_ROWS).map((r) => (
+                <tr key={r.id} className="border-t border-line hover:bg-hover">
+                  <Td className="data">{formatDateTime(r.time)}</Td>
+                  <Td className="data text-right">{speedText(r.speedKmh)}</Td>
+                  {hasTemp && <Td className={cn('data text-right', r.temp === null && 'text-faint')}>{tempText(r.temp)}</Td>}
+                  <Td>{ignitionText(r.ignition)}</Td>
+                  <Td className="max-w-xs truncate" title={r.location}>
+                    {r.location}
+                  </Td>
+                  <Td>{r.event}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {rows.length > MAX_ROWS && (
+          <p className="border-t border-line px-4 py-2 text-xs text-muted">
+            Se muestran las primeras {MAX_ROWS.toLocaleString('es-AR')} de {rows.length.toLocaleString('es-AR')} posiciones. El Excel y el PDF
+            llevan todas.
+          </p>
+        )}
+        {hasTemp && (
+          <p className="border-t border-line px-4 py-2 text-xs text-muted">
+            Temperatura de la fuente configurada en la unidad (por defecto, sensor 1); las lecturas fuera de rango figuran como "{EMPTY_TEMP}".
+          </p>
+        )}
+      </section>
+    </div>
+  )
+}
