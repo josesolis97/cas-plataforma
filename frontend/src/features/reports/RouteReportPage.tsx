@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { api, type Unit } from '@/api'
 import { Spinner } from '@/components/Spinner'
 import { UnitSelect } from '@/features/live/UnitSelect'
@@ -7,6 +7,15 @@ import { useUnitRows } from '@/features/live/useUnitRows'
 import { errorText } from '@/lib/errors'
 import { dayjs, formatDateTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import {
+  GEOCODE_CONCURRENCY,
+  GEOCODE_PAUSE_MS,
+  addressCache,
+  applyAddresses,
+  coordKey,
+  coordsToLookup,
+  resolveAddresses,
+} from './addresses'
 import { downloadXlsx } from './excel'
 import { exportFileName } from './fileName'
 import { GenerateButton, PeriodPresets, RangeError, RangeFields } from './form'
@@ -19,6 +28,7 @@ import {
   ROUTE_MAX_DAYS,
   buildRouteRows,
   ignitionText,
+  capForPdf,
   pdfLimitNote,
   routeRangeError,
   routeSheets,
@@ -130,6 +140,36 @@ export function RouteReportPage() {
   )
 }
 
+/** Looks up the addresses of the rows on screen, progressively; leaving or regenerating cancels what is pending */
+function useVisibleAddresses(rows: RouteRow[]) {
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    const coords = coordsToLookup(rows)
+    if (coords.length === 0) return
+    const controller = new AbortController()
+    resolveAddresses(coords, {
+      lookup: (c, signal) => api.geocode(c.lat, c.lng, signal),
+      cache: addressCache,
+      limit: GEOCODE_CONCURRENCY,
+      pauseMs: GEOCODE_PAUSE_MS,
+      signal: controller.signal,
+      onResolved: () => setTick((t) => t + 1),
+    }).catch(() => {})
+    return () => controller.abort()
+  }, [rows])
+}
+
+/** The address when known; until it resolves (or if it never does) the coordinates, muted */
+function AddressCell({ row }: { row: RouteRow }) {
+  const address = row.address ?? addressCache.get(coordKey(row.lat, row.lng)) ?? null
+  const text = address ?? row.location
+  return (
+    <Td className={cn('max-w-xs truncate', !address && 'text-faint')} title={text}>
+      {text}
+    </Td>
+  )
+}
+
 function Results({ rows, hasTemp, search }: { rows: RouteRow[]; hasTemp: boolean; search: ReportSearch }) {
   const summary = useMemo(() => summarizeTemperature(rows), [rows])
   const meta: RouteMeta = {
@@ -141,6 +181,35 @@ function Results({ rows, hasTemp, search }: { rows: RouteRow[]; hasTemp: boolean
     hasTemp,
   }
   const fileName = (ext: string) => exportFileName('recorrido', [search.unit.name], search.from, search.to, ext)
+  const shown = useMemo(() => rows.slice(0, MAX_ROWS), [rows])
+  useVisibleAddresses(shown)
+
+  // Exports look up every address of the rows they carry first; a failed lookup keeps lat/lon
+  const [lookup, setLookup] = useState<{ done: number; total: number } | null>(null)
+  const abort = useRef<AbortController | null>(null)
+  const withAddresses = async (list: RouteRow[]): Promise<RouteRow[] | null> => {
+    const controller = new AbortController()
+    abort.current = controller
+    try {
+      await resolveAddresses(coordsToLookup(list), {
+        lookup: (c, signal) => api.geocode(c.lat, c.lng, signal),
+        cache: addressCache,
+        limit: GEOCODE_CONCURRENCY,
+        pauseMs: GEOCODE_PAUSE_MS,
+        signal: controller.signal,
+        onProgress: (done, total) => setLookup({ done, total }),
+      })
+      return applyAddresses(list, addressCache)
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return null
+      throw e
+    } finally {
+      setLookup(null)
+      abort.current = null
+    }
+  }
+  useEffect(() => () => abort.current?.abort(), [])
+
   const temp = (v: number | undefined) => (v === undefined ? '—' : `${tempText(v)} °C`)
 
   return (
@@ -165,11 +234,27 @@ function Results({ rows, hasTemp, search }: { rows: RouteRow[]; hasTemp: boolean
         <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2">
           <h3 className="eyebrow min-w-0 flex-1 truncate">Recorrido · {search.unit.name}</h3>
           {rows.length > PDF_MAX_ROWS && <p className="w-full text-xs text-muted sm:w-auto">{pdfLimitNote(rows.length)}</p>}
+          {lookup && (
+            <>
+              <span role="status" className="data text-xs text-muted">
+                Buscando direcciones {lookup.done}/{lookup.total}…
+              </span>
+              <Button variant="outline" size="sm" onClick={() => abort.current?.abort()}>
+                Cancelar
+              </Button>
+            </>
+          )}
           <ExportButtons
-            onXlsx={() => downloadXlsx(fileName('xlsx'), routeSheets(meta, rows))}
+            onXlsx={async () => {
+              const full = await withAddresses(rows)
+              if (full) await downloadXlsx(fileName('xlsx'), routeSheets(meta, full))
+            }}
             onPdf={async () => {
+              const capped = capForPdf(rows).rows
+              const full = await withAddresses(capped)
+              if (!full) return
               const { downloadRoutePdf } = await import('./pdf')
-              await downloadRoutePdf({ meta, rows, fileName: fileName('pdf') })
+              await downloadRoutePdf({ meta, rows: full, total: rows.length, fileName: fileName('pdf') })
             }}
           />
         </div>
@@ -185,15 +270,13 @@ function Results({ rows, hasTemp, search }: { rows: RouteRow[]; hasTemp: boolean
               </tr>
             </thead>
             <tbody>
-              {rows.slice(0, MAX_ROWS).map((r) => (
+              {shown.map((r) => (
                 <tr key={r.id} className="border-t border-line hover:bg-hover">
                   <Td className="data">{formatDateTime(r.time)}</Td>
                   <Td className="data text-right">{speedText(r.speedKmh)}</Td>
                   {hasTemp && <Td className={cn('data text-right', r.temp === null && 'text-faint')}>{tempText(r.temp)}</Td>}
                   <Td>{ignitionText(r.ignition)}</Td>
-                  <Td className="max-w-xs truncate" title={r.location}>
-                    {r.location}
-                  </Td>
+                  <AddressCell row={r} />
                   <Td>{r.event}</Td>
                 </tr>
               ))}

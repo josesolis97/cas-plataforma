@@ -49,6 +49,9 @@ const row = (over: Partial<RouteRow> = {}): RouteRow => ({
   speedKmh: 0,
   temp: null,
   ignition: null,
+  lat: -34.6,
+  lng: -58.4,
+  address: null,
   location: '-34.600000, -58.400000',
   event: '',
   ...over,
@@ -157,7 +160,7 @@ describe('export', () => {
 
   it('builds the xlsx sheets with numeric temperature and an empty cell when missing', () => {
     const [route, summary] = routeSheets(meta, rows)
-    expect(route.columns).toHaveLength(ROUTE_HEAD.length)
+    expect(route.columns).toHaveLength(ROUTE_HEAD.length + 2)
     expect(route.rows).toHaveLength(2)
     expect(route.rows[0][2]).toMatchObject({ value: 4.25, type: Number })
     expect(route.rows[1][2]).toBe('')
@@ -249,6 +252,15 @@ describe('timezone (America/Argentina/Buenos_Aires)', () => {
   })
 })
 
+describe('xlsx coordinates', () => {
+  it('keeps separate numeric Latitud and Longitud columns after Dirección, even with an address', () => {
+    const r = row({ temp: 4, address: 'Calle 1', location: 'Calle 1', lat: -34.123456, lng: -58.654321 })
+    const [route] = routeSheets({ unitName: 'U', from: '2026-03-02T00:00', to: '2026-03-02T01:00', summary: null, positions: 1, hasTemp: true }, [r])
+    expect(route.columns.map((c) => c.header)).toEqual(['Fecha/hora', 'Velocidad (km/h)', 'Temperatura (°C)', 'Encendido', 'Dirección', 'Latitud', 'Longitud', 'Evento'])
+    expect(route.rows[0].slice(4, 7)).toEqual(['Calle 1', expect.objectContaining({ value: -34.123456, type: Number }), expect.objectContaining({ value: -58.654321, type: Number })])
+  })
+})
+
 describe('PDF row cap', () => {
   const many = (n: number) => Array.from({ length: n }, (_, i) => row({ id: i }))
 
@@ -297,12 +309,12 @@ describe('report without a temperature sensor', () => {
 
   it('drops the column from the pdf and xlsx rows', () => {
     expect(routePdfRows(rows, false)[0]).toEqual([expect.any(String), '0', '—', '-34.600000, -58.400000', ''])
-    expect(routeXlsxRows(rows, false)[0]).toHaveLength(5)
+    expect(routeXlsxRows(rows, false)[0]).toHaveLength(7)
   })
 
   it('has no temperature column or Resumen rows in the xlsx', () => {
     const [route, summary] = routeSheets(meta, rows)
-    expect(route.columns.map((c) => c.header)).toEqual(routeHead(false))
+    expect(route.columns.map((c) => c.header)).toEqual(['Fecha/hora', 'Velocidad (km/h)', 'Encendido', 'Dirección', 'Latitud', 'Longitud', 'Evento'])
     const labels = summary.rows.map((r) => String(r[0]))
     expect(labels).toEqual(['Unidad', 'Desde', 'Hasta', 'Posiciones'])
   })

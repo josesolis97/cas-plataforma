@@ -343,7 +343,7 @@ export interface PlatformApi {
   getAuditActions(from: Date, to: Date): Promise<AuditAction[]>
   /** Resumen por día (solo los días con actividad), del más viejo al más nuevo */
   getDailySummary(unitId: number, from: Date, to: Date): Promise<DailySummary[]>
-  geocode(lat: number, lng: number): Promise<string | null>
+  geocode(lat: number, lng: number, signal?: AbortSignal): Promise<string | null>
   /** Fotos y videos de la unidad en el período, del más nuevo al más viejo */
   getMedia(unit: Unit, from: Date, to: Date): Promise<MediaFile[]>
   /** URL para mostrar o descargar un archivo multimedia de la unidad */

@@ -26,7 +26,7 @@ interface NominatimReverse {
 // 4 decimales ≈ 11 m: puntos cercanos comparten la respuesta cacheada por nginx
 const PRECISION = 4
 
-export async function reverseGeocode(lat: number, lng: number): Promise<string | null> {
+export async function reverseGeocode(lat: number, lng: number, signal?: AbortSignal): Promise<string | null> {
   const q = new URLSearchParams({
     lat: lat.toFixed(PRECISION),
     lon: lng.toFixed(PRECISION),
@@ -36,7 +36,7 @@ export async function reverseGeocode(lat: number, lng: number): Promise<string |
   })
   let res: Response
   try {
-    res = await fetch(`/nominatim/reverse?${q}`, { headers: { Accept: 'application/json' } })
+    res = await fetch(`/nominatim/reverse?${q}`, { headers: { Accept: 'application/json' }, signal })
   } catch {
     throw new ApiError(0, 'network', 'No se pudo conectar con el servidor')
   }

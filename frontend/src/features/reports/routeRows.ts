@@ -35,7 +35,11 @@ export interface RouteRow {
   speedKmh: number
   temp: number | null
   ignition: boolean | null
-  /** Address when Traccar resolved it, else "lat, lon" */
+  lat: number
+  lng: number
+  /** Address Traccar resolved, if any */
+  address: string | null
+  /** What the report shows: the address when known, else "lat, lon" (geocoding may replace it) */
   location: string
   /** Alarm label, empty when the position carries none */
   event: string
@@ -52,6 +56,9 @@ export function buildRouteRows(unit: Pick<Unit, 'attributes'>, positions: Positi
       speedKmh: p.speedKmh,
       temp: routeTemperature(unit, p),
       ignition: p.ignition,
+      lat: p.lat,
+      lng: p.lng,
+      address: p.address || null,
       location: p.address || formatCoords(p.lat, p.lng),
       event: alarmText(p),
     }))
@@ -77,7 +84,9 @@ export function capForPdf(rows: RouteRow[]): { rows: RouteRow[]; total: number; 
 }
 
 export const ROUTE_HEAD = ['Fecha/hora', 'Velocidad (km/h)', 'Temperatura (°C)', 'Encendido', 'Dirección', 'Evento']
-const ROUTE_WIDTHS = [20, 16, 16, 11, 50, 28]
+/** The Excel also carries the coordinates apart from the address, so they are never lost */
+const XLSX_HEAD = [...ROUTE_HEAD.slice(0, 5), 'Latitud', 'Longitud', ROUTE_HEAD[5]]
+const XLSX_WIDTHS = [20, 16, 16, 11, 50, 12, 12, 28]
 /** Index of the Temperatura column in ROUTE_HEAD */
 const TEMP_COL = 2
 
@@ -137,6 +146,8 @@ export const routeXlsxRows = (rows: RouteRow[], withTemp: boolean): Cell[][] =>
         tempCell(r.temp),
         ignitionText(r.ignition),
         r.location,
+        { value: r.lat, type: Number, format: '0.000000' },
+        { value: r.lng, type: Number, format: '0.000000' },
         r.event,
       ],
       withTemp,
@@ -149,7 +160,7 @@ export function routeSheets(meta: RouteMeta, rows: RouteRow[]): XlsxSheet[] {
   return [
     {
       name: 'Recorrido',
-      columns: withTempColumn(ROUTE_HEAD.map((header, i) => ({ header, width: ROUTE_WIDTHS[i] })), meta.hasTemp),
+      columns: withTempColumn(XLSX_HEAD.map((header, i) => ({ header, width: XLSX_WIDTHS[i] })), meta.hasTemp),
       rows: routeXlsxRows(rows, meta.hasTemp),
     },
     {

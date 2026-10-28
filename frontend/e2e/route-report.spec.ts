@@ -93,6 +93,36 @@ test.describe('route report', () => {
     expect(calls).toBe(4)
   })
 
+  test('replaces the coordinates with the geocoded address, one lookup per distinct place', async ({ page }) => {
+    const lookups: string[] = []
+    await page.route('**/nominatim/reverse*', (route) => {
+      const q = new URL(route.request().url()).searchParams
+      lookups.push(`${q.get('lat')},${q.get('lon')}`)
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ address: { road: 'Calle Falsa', house_number: '123', city: 'Buenos Aires' } }),
+      })
+    })
+    // position(0) has an address from Traccar; the other three share one place
+    await answer(page, [position(0, 2), position(1, 3), position(2, 4), position(3, 5)])
+    await generate(page)
+    const rows = page.getByRole('table', { name: `Recorrido de ${UNIT}` }).locator('tbody tr')
+    await expect(rows.nth(0)).toContainText('Av. Del Libertador 6562')
+    for (const i of [1, 2, 3]) {
+      await expect(rows.nth(i)).toContainText('Calle Falsa 123, Buenos Aires')
+      await expect(rows.nth(i)).not.toContainText('-34.600000')
+    }
+    expect(lookups).toEqual(['-34.6000,-58.4000'])
+  })
+
+  test('keeps the coordinates when the lookup fails', async ({ page }) => {
+    await page.route('**/nominatim/reverse*', (route) => route.fulfill({ status: 500, body: 'no' }))
+    await answer(page, [position(1, 3)])
+    await generate(page)
+    await expect(page.getByRole('table', { name: `Recorrido de ${UNIT}` }).locator('tbody tr').first()).toContainText('-34.600000, -58.400000')
+  })
+
   test('draws at most 1000 rows and says the exports carry all of them', async ({ page }) => {
     await answer(page, Array.from({ length: 1200 }, (_, i) => position(i, 5)))
     await generate(page)

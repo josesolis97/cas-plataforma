@@ -2,7 +2,7 @@ import { dayjs, formatDateTime } from '@/lib/format'
 import { cellText, dailyGrid, periodText, TRIP_HEAD, tripGrid, tripsTotal, type DailyMatrix } from '@/features/odometer/kmRows'
 import { formatKm } from '@/features/odometer/partial'
 import type { Trip } from '@/features/odometer/service'
-import { capForPdf, routeHead, routePdfRows, routeSummaryLines, type RouteMeta, type RouteRow } from './routeRows'
+import { pdfLimitNote, routeHead, routePdfRows, routeSummaryLines, type RouteMeta, type RouteRow } from './routeRows'
 
 // PDF export of the Kilometraje report. jsPDF is loaded only when the user exports, like the Excel library.
 
@@ -88,12 +88,15 @@ export async function downloadKmPdf(input: KmPdfInput) {
 
 export interface RoutePdfInput {
   meta: RouteMeta
+  /** Already capped with capForPdf */
   rows: RouteRow[]
+  /** Rows of the whole report, to say so when the PDF carries fewer */
+  total: number
   fileName: string
 }
 
-export async function downloadRoutePdf({ meta, rows: allRows, fileName }: RoutePdfInput) {
-  const { rows, note } = capForPdf(allRows)
+export async function downloadRoutePdf({ meta, rows, total, fileName }: RoutePdfInput) {
+  const note = total > rows.length ? pdfLimitNote(total) : null
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' })
 
