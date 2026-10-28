@@ -66,6 +66,11 @@ export const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL
   );
   `,
+  // controlled_since moves only when a geofence becomes controlled; a threshold-only edit must not look like "controlled just now".
+  `
+  ALTER TABLE geofence_config ADD COLUMN controlled_since TEXT;
+  UPDATE geofence_config SET controlled_since = updated_at WHERE controlled = 1;
+  `,
 ];
 
 function userVersion(db: DatabaseSync): number {

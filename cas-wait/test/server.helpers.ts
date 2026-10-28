@@ -25,11 +25,21 @@ export const DEVICES = [
 export const GEOFENCES = [
   { id: 10, name: "Dock" },
   { id: 11, name: "Yard" },
+  { id: 12, name: "Route" },
+  { id: 13, name: "Donut" },
 ];
+/** Geofences 10, 12 and 13 are visible to everybody except `x`; 11 is visible to nobody. */
+export const AREAS: Record<number, string> = {
+  10: "CIRCLE (-34.6 -58.4, 200)",
+  11: "CIRCLE (-34.7 -58.5, 100)",
+  12: "LINESTRING (-34.6 -58.4, -34.7 -58.5)",
+  13: "POLYGON ((0 0, 0 10, 10 10, 10 0, 0 0), (2 2, 2 4, 4 4, 4 2, 2 2))",
+};
+const VISIBLE_GEOFENCES = [10, 12, 13];
 
 /**
  * Cookies: `w` writer, `r` readonly, `d` deviceReadonly only, `a` administrator, `ar` readonly administrator,
- * `x` writer that sees nothing. Everybody except `x` sees devices 1-2 and geofence 10.
+ * `x` writer that sees nothing. Everybody except `x` sees devices 1-2 and geofences 10, 12, 13.
  */
 export const COOKIES = { w: "JSESSIONID=w", r: "JSESSIONID=r", d: "JSESSIONID=d", a: "JSESSIONID=a", ar: "JSESSIONID=ar", x: "JSESSIONID=x" } as const;
 
@@ -75,12 +85,17 @@ export function fakeUser(): FakeUser {
     async visibleGeofences(cookie: string) {
       user.calls.push({ fn: "visibleGeofences", fresh: false });
       guard(user);
-      return sees(cookie) ? GEOFENCES.slice(0, 1) : [];
+      return sees(cookie) ? GEOFENCES.filter((g) => VISIBLE_GEOFENCES.includes(g.id)) : [];
     },
     async canSeeGeofence(cookie: string, geofenceId: number, opts?: Fresh) {
       user.calls.push({ fn: "canSeeGeofence", id: geofenceId, fresh: opts?.fresh === true });
       guard(user);
-      return sees(cookie) && geofenceId === 10;
+      return sees(cookie) && VISIBLE_GEOFENCES.includes(geofenceId);
+    },
+    async geofenceArea(cookie: string, geofenceId: number, opts?: Fresh) {
+      user.calls.push({ fn: "geofenceArea", id: geofenceId, fresh: opts?.fresh === true });
+      guard(user);
+      return sees(cookie) && VISIBLE_GEOFENCES.includes(geofenceId) ? (AREAS[geofenceId] ?? "") : null;
     },
   };
   return user;
