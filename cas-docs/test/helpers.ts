@@ -89,9 +89,9 @@ export interface Harness {
 }
 
 export async function withApp(fn: (h: Harness) => Promise<void>, opts: { now?: Date } = {}): Promise<void> {
-  const store = new DocsStore(":memory:");
   const user = fakeUser();
   const logs: Harness["logs"] = [];
+  const store = new DocsStore(":memory:", (level, event) => void logs.push({ level, event }));
   const app = createApp({
     store,
     user,

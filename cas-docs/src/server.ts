@@ -81,7 +81,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 
 function parseId(raw: string): number {
   const n = Number(raw);
-  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n) || n <= 0) throw new HttpError(400, "invalid_id");
+  if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(n) || n <= 0) throw new HttpError(400, "invalid_id");
   return n;
 }
 
@@ -171,7 +171,8 @@ export function createApp(deps: AppDeps): Server {
         from = "invalid";
       }
     }
-    if (from !== undefined && from !== publicOrigin) throw new HttpError(403, "forbidden_origin");
+    // Browsers always send Origin on POST/PATCH/DELETE fetches; a write with neither header is not a browser of ours.
+    if (from === undefined || from !== publicOrigin) throw new HttpError(403, "forbidden_origin");
     if (method !== "DELETE" && !/^application\/json\s*(;|$)/i.test(firstHeader(req.headers["content-type"]) ?? "")) {
       throw new HttpError(415, "content_type");
     }
@@ -237,12 +238,13 @@ export function createApp(deps: AppDeps): Server {
 
     // PATCH / DELETE /documents/:id
     const id = parseId(docById![1]!);
-    const row = store.get(id);
+    // DELETE sees orphan rows too (type no longer configured) so they can be cleaned up; PATCH treats them as absent.
+    const deviceId = method === "DELETE" ? store.deviceIdOf(id) : (store.get(id)?.deviceId ?? null);
     // Same answer for a missing document and for one on a device the caller cannot see, so ids cannot be probed.
-    if (!row || !(await user.canSeeDevice(cookie, row.deviceId, fresh))) throw NOT_FOUND;
+    if (deviceId === null || !(await user.canSeeDevice(cookie, deviceId, fresh))) throw NOT_FOUND;
     if (method === "DELETE") {
       if (!store.remove(id)) throw NOT_FOUND;
-      log("info", "docs.document.deleted", { documentId: id, deviceId: row.deviceId, userId: session.id });
+      log("info", "docs.document.deleted", { documentId: id, deviceId, userId: session.id });
       return send(204, null);
     }
     const body = await readJson(req);
