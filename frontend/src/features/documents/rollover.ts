@@ -3,23 +3,42 @@
 
 /** Margin after the instant, so the server is already on the new day when we ask */
 export const SETTLE_MS = 1000
-/** Floor: an instant that is already past (clock skew, stale answer) must not turn into a refetch loop */
+/** Floor for an instant that is already past (clock skew, stale answer), and so the minimum gap between retries */
 export const MIN_DELAY_MS = 30_000
 /** Cap: also keeps the delay far from the setTimeout limit; a capped timer just refetches and re-arms */
 export const MAX_DELAY_MS = 24 * 60 * 60 * 1000
 
-/** Milliseconds to wait for `nextRolloverAt`, or null when there is no usable instant */
+/**
+ * Milliseconds to wait for `nextRolloverAt`, or null when there is no usable instant. A future instant waits its real
+ * time plus the margin; an instant that is now or past (clock ahead, stale answer) waits the floor.
+ */
 export function rolloverDelay(nextRolloverAt: string | undefined, now: number): number | null {
   if (!nextRolloverAt) return null
   const at = Date.parse(nextRolloverAt)
   if (Number.isNaN(at)) return null
-  return Math.min(Math.max(at - now + SETTLE_MS, MIN_DELAY_MS), MAX_DELAY_MS)
+  const wait = at > now ? at - now + SETTLE_MS : MIN_DELAY_MS
+  return Math.min(wait, MAX_DELAY_MS)
 }
 
-/** Calls `fire` once at the rollover instant; returns the function that cancels it */
+/**
+ * Calls `fire` at the rollover instant and keeps asking: after each call it arms again for the same instant.
+ * If the answer brought a new instant the caller cancels this and schedules the new one; if it did not (the refetch
+ * failed, or the client clock is ahead of the server) the next attempt comes after the floor. Returns the cancel.
+ */
 export function scheduleRollover(nextRolloverAt: string | undefined, fire: () => void): () => void {
-  const delay = rolloverDelay(nextRolloverAt, Date.now())
-  if (delay === null) return () => {}
-  const timer = setTimeout(fire, delay)
-  return () => clearTimeout(timer)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let cancelled = false
+  const arm = () => {
+    const delay = rolloverDelay(nextRolloverAt, Date.now())
+    if (delay === null || cancelled) return
+    timer = setTimeout(() => {
+      fire()
+      arm()
+    }, delay)
+  }
+  arm()
+  return () => {
+    cancelled = true
+    clearTimeout(timer)
+  }
 }

@@ -168,7 +168,10 @@ export async function fetchDocuments(deviceId: number): Promise<DeviceDocuments>
 }
 
 export async function fetchExpiries(): Promise<Expiries> {
-  return json<Expiries>(await call('expiries', { messages: EXPIRIES_MESSAGES }))
+  const body = await json<Expiries | null>(await call('expiries', { messages: EXPIRIES_MESSAGES }))
+  // A 200 that is not the expected shape (a proxy page, a version mismatch) is not an answer: hide, do not render "undefined"
+  if (!body || !Array.isArray(body.items) || typeof body.alertCount !== 'number') throw unavailable()
+  return body
 }
 
 export async function createDocument(deviceId: number, input: DocInput): Promise<DocView> {

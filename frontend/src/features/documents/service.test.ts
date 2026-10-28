@@ -116,6 +116,19 @@ describe('errors', () => {
     expect(err.message).toBe('No tenés acceso a los documentos de esta unidad.')
   })
 
+  it.each([
+    ['no items', { asOf: 'x', nextRolloverAt: 'x', canEdit: true, alertCount: 1 }],
+    ['items that is not a list', { asOf: 'x', nextRolloverAt: 'x', canEdit: true, alertCount: 1, items: {} }],
+    ['no alertCount', { asOf: 'x', nextRolloverAt: 'x', canEdit: true, items: [] }],
+    ['a text alertCount', { asOf: 'x', nextRolloverAt: 'x', canEdit: true, alertCount: '3', items: [] }],
+    ['a JSON null', null],
+  ])('rejects a 200 expiries answer with %s as the service being down', async (_name, body) => {
+    stub(json(200, body))
+    const err = await fail(fetchExpiries())
+    expect(err).toBeInstanceOf(DocsError)
+    expect(err.code).toBe('unavailable')
+  })
+
   it('a 503 on the expiries speaks about the list, not about one unit', async () => {
     stub(json(503, { error: 'traccar_unavailable' }))
     const err = await fail(fetchExpiries())

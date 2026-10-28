@@ -65,6 +65,16 @@ describe('status param', () => {
     expect(parseStatuses('no_expiry,missing')).toEqual(['no_expiry', 'missing'])
   })
 
+  it('trims blanks around each value and ignores empty entries', () => {
+    expect(parseStatuses(' proximo , critico ,, ')).toEqual(['proximo', 'critico'])
+    expect(parseStatuses(' , ,')).toEqual([])
+  })
+
+  it('is case sensitive: only the lowercase codes the app writes are valid', () => {
+    expect(parseStatuses('VENCIDO,Proximo')).toEqual([])
+    expect(parseStatuses('VENCIDO,vencido')).toEqual(['vencido'])
+  })
+
   it('treats a missing or empty param as no filter', () => {
     expect(parseStatuses(null)).toEqual([])
     expect(parseStatuses('')).toEqual([])
@@ -94,5 +104,8 @@ describe('parseType', () => {
     expect(parseType('ANMAT')).toBe('ANMAT')
     expect(parseType('bogus')).toBe('')
     expect(parseType(null)).toBe('')
+    expect(parseType('')).toBe('')
+    expect(parseType('vtv')).toBe('')
+    expect(parseType(' VTV ')).toBe('')
   })
 })
