@@ -88,7 +88,19 @@ async function fakeExpiries(page: Page, initial: Item[], opts: Options = {}) {
   let items = [...initial]
   let nextId = 100
   let failure = opts.fail
-  const requests = { reads: 0, posts: [] as Record<string, unknown>[], heal: () => void (failure = undefined) }
+  let nextRolloverAt = '2026-10-16T03:00:00.000Z'
+  const requests = {
+    reads: 0,
+    posts: [] as Record<string, unknown>[],
+    heal: () => void (failure = undefined),
+    /** Makes the next reads fail, as a service that goes down after the page loaded */
+    break: (f: { status: number; body?: unknown }) => void (failure = f),
+    /** What the service answers once the day has changed */
+    nextDay: (next: Item[], rollover: string) => {
+      items = [...next]
+      nextRolloverAt = rollover
+    },
+  }
   const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 
   await page.route(/\/docs-api\//, async (route) => {
@@ -101,7 +113,7 @@ async function fakeExpiries(page: Page, initial: Item[], opts: Options = {}) {
       const list = sorted(items)
       return json(route, 200, {
         asOf: '2026-10-15',
-        nextRolloverAt: '2026-10-16T03:00:00.000Z',
+        nextRolloverAt,
         canEdit: opts.canEdit ?? true,
         alertCount: list.filter((i) => ALERTS.has(i.status)).length,
         items: list,
@@ -386,5 +398,118 @@ test.describe('shell indicator', () => {
     expect(box!.x + box!.width).toBeLessThanOrEqual(360)
     const { scrollWidth, innerWidth } = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }))
     expect(scrollWidth).toBeLessThanOrEqual(innerWidth)
+  })
+})
+
+// The app's clock is fixed by mock.ts (setFixedTime): these tests install a controllable one at the same instant
+const NOW = '2026-10-15T15:00:00-03:00'
+const HOUR = 3_600_000
+
+test.describe('time and failures', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.clock.install({ time: new Date(NOW) })
+  })
+
+  test('at the next midnight the statuses and the indicator refresh from the new day', async ({ page }) => {
+    const requests = await fakeExpiries(page, FLEET())
+    await page.goto('/expiries')
+    await expect(indicator(page)).toHaveAccessibleName('4 documentos por vencer o vencidos')
+    await expect(row(page, 'Utilitario Fiat', 'VTV').locator('[data-status="vigente"]')).toBeVisible()
+    expect(requests.reads).toBe(1)
+    // On the new day a VTV that was vigente has expired: five alerts instead of four
+    requests.nextDay(FLEET().map((i) => (i.id === 5 ? doc(5, 3, 'VTV', -1) : i)), '2026-10-17T03:00:00.000Z')
+    // Before the rollover nothing is asked again
+    await page.clock.fastForward(8 * HOUR)
+    expect(requests.reads).toBe(1)
+    await page.clock.fastForward(HOUR + 5000)
+    await expect(indicator(page)).toHaveAccessibleName('5 documentos por vencer o vencidos')
+    await expect(row(page, 'Utilitario Fiat', 'VTV').locator('[data-status="vencido"]')).toBeVisible()
+    // The 30 min poll may also have run during the jump; what matters is that the new day was fetched
+    expect(requests.reads).toBeGreaterThan(1)
+  })
+
+  test('a failed refresh keeps the rows, shows a banner and recovers on Reintentar', async ({ page }) => {
+    const requests = await fakeExpiries(page, FLEET())
+    await page.goto('/expiries')
+    await expect(rows(page)).toHaveCount(8)
+    requests.break({ status: 503, body: { error: 'traccar_unavailable' } })
+    await page.clock.fastForward(31 * 60_000)
+    const banner = page.getByRole('alert')
+    await expect(banner).toContainText('No se pudo actualizar.')
+    await expect(rows(page)).toHaveCount(8)
+    // The header keeps the last known count
+    await expect(indicator(page)).toHaveAccessibleName('4 documentos por vencer o vencidos')
+    requests.heal()
+    await banner.getByRole('button', { name: 'Reintentar' }).click()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(rows(page)).toHaveCount(8)
+  })
+
+  test('a failed refresh heals by itself on the next minute', async ({ page }) => {
+    const requests = await fakeExpiries(page, FLEET())
+    await page.goto('/expiries')
+    await expect(rows(page)).toHaveCount(8)
+    requests.break({ status: 502 })
+    await page.clock.fastForward(31 * 60_000)
+    await expect(page.getByRole('alert')).toContainText('No se pudo actualizar.')
+    requests.heal()
+    await page.clock.fastForward(61_000)
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(rows(page)).toHaveCount(8)
+  })
+
+  test('the indicator keeps the last count when a refresh fails', async ({ page }) => {
+    const requests = await fakeExpiries(page, FLEET())
+    await page.goto('/')
+    await expect(indicator(page)).toBeVisible()
+    requests.break({ status: 503, body: { error: 'traccar_unavailable' } })
+    await page.clock.fastForward(31 * 60_000)
+    await expect.poll(() => requests.reads).toBeGreaterThan(1)
+    await expect(indicator(page)).toHaveAccessibleName('4 documentos por vencer o vencidos')
+  })
+})
+
+test.describe('filters in combination and in the URL', () => {
+  test('search narrows the status chips and both can be cleared', async ({ page }) => {
+    await fakeExpiries(page, FLEET())
+    await page.goto('/expiries')
+    await chip(page, 'Crítico').click()
+    await chip(page, 'Falta cargar').click()
+    await expect(rows(page)).toHaveCount(3)
+    await page.getByLabel('Buscar unidad').fill('furgon')
+    await expect(rows(page)).toHaveCount(2)
+    await expect(rows(page).nth(0)).toHaveAccessibleName(`${NAMES[1]} Seguro`)
+    await expect(rows(page).nth(1)).toHaveAccessibleName(`${NAMES[1]} VTV`)
+    await expect(page.getByText('2 de 8 filas')).toBeVisible()
+    await chip(page, 'Falta cargar').click()
+    await expect(rows(page)).toHaveCount(1)
+    await page.getByLabel('Buscar unidad').fill('')
+    await expect(rows(page)).toHaveCount(1)
+    await chip(page, 'Crítico').click()
+    await expect(rows(page)).toHaveCount(8)
+  })
+
+  test('the count stays announced when the filters leave no rows', async ({ page }) => {
+    await fakeExpiries(page, FLEET())
+    await page.goto('/expiries')
+    await page.getByLabel('Buscar unidad').fill('zzz')
+    await expect(page.getByText('Ninguna fila coincide con los filtros.')).toBeVisible()
+    await expect(page.locator('[aria-live="polite"]')).toHaveText('0 de 8 filas')
+  })
+
+  test('unknown or malformed status and type params are ignored', async ({ page }) => {
+    await fakeExpiries(page, FLEET())
+    await page.goto('/expiries?status=bogus,VENCIDO,,&type=xyz')
+    await expect(rows(page)).toHaveCount(8)
+    await expect(page.getByLabel('Tipo de documento')).toHaveValue('')
+    await expect(page.getByRole('group', { name: 'Estado' }).locator('[aria-pressed="true"]')).toHaveCount(0)
+  })
+
+  test('valid values are kept next to invalid ones, and surrounding blanks are trimmed', async ({ page }) => {
+    await fakeExpiries(page, FLEET())
+    await page.goto('/expiries?status=%20vencido%20,bogus&type=vtv')
+    await expect(chip(page, 'Vencido')).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByLabel('Tipo de documento')).toHaveValue('')
+    await expect(rows(page)).toHaveCount(1)
   })
 })
