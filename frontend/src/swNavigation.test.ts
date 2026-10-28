@@ -13,6 +13,8 @@ describe('isAppNavigation', () => {
     '/odometer-api/devices/1',
     '/docs-api/documents/1/file',
     '/docs-api/documents/1/file?download=1',
+    '/wait-api/waits/live',
+    '/wait-api/geofences',
     '/swagger/',
   ])('lets %s reach the network', (path) => {
     expect(isAppNavigation(path)).toBe(false)

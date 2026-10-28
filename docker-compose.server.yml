@@ -7,6 +7,7 @@
 #                                                                          ├─ /share-api/* ──▶ cas-share:3000
 #                                                                          ├─ /odometer-api/* ──▶ cas-odometer:3000 (health is not public)
 #                                                                          ├─ /docs-api/* ──▶ cas-docs:3000 (health is not public)
+#                                                                          ├─ /wait-api/* ──▶ cas-wait:3000 (health is not public)
 #                                                                          └─ rest   ──▶ static frontend
 #
 # Production Traccar is not modified: its position/event forwarding is already used by
@@ -159,6 +160,48 @@ services:
     networks:
       - npm_default
 
+  # Site wait-time detection (waits at controlled geofences). Internal only: no published port, nginx proxies /wait-api/.
+  # The detector READS Traccar with a service token (WAIT_TRACCAR_TOKEN in cas-wait/.env) and the API reads it with the
+  # caller's own session cookie. It never writes to Traccar. Without the token the detector stays off and the API still
+  # serves, so it can be deployed before the technical Traccar user exists.
+  # /data holds the database and in-volume snapshots. Snapshots on the same volume are NOT a backup: back up the volume
+  # cas-plataforma_cas-wait-data from the host and verify a restore BEFORE marking any geofence as controlled.
+  # Deploy it alone, never with a bare `up -d`:
+  #   docker compose -f docker-compose.server.yml up -d --no-deps --build wait
+  wait:
+    build: ./cas-wait
+    image: cas-plataforma-wait
+    container_name: cas-wait
+    restart: unless-stopped
+    # Optional on purpose: a missing file must not break compose for every other service.
+    env_file:
+      - path: ./cas-wait/.env
+        required: false
+    environment:
+      TZ: America/Argentina/Buenos_Aires
+      TRACCAR_URL: http://traccar-app:8082
+      NODE_OPTIONS: --max-old-space-size=80
+      WAIT_TZ: America/Argentina/Buenos_Aires
+      WAIT_PUBLIC_URL: ${WAIT_PUBLIC_URL:-https://gps.castecnologia.com.ar}
+    volumes:
+      - cas-wait-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    pids_limit: 100
+    stop_grace_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    networks:
+      - npm_default
+
   # Traccar API reference (Swagger UI) for the team. Tailscale only: the port is bound to the tailnet IP,
   # never to the public interface. Its /api/ proxy to traccar-app accepts GET only. Deploy it alone:
   #   docker compose -f docker-compose.server.yml up -d --no-deps --build traccar-docs
@@ -186,6 +229,7 @@ volumes:
   cas-share-data:
   cas-odometer-data:
   cas-docs-data:
+  cas-wait-data:
 
 networks:
   npm_default:

@@ -2,7 +2,54 @@
 
 Site wait-time detection for the CAS platform. Read-only against Traccar: nothing in this service ever writes to it.
 
-This directory currently holds the pure domain only (`src/{wkt,geo,sensor,machine,localdate}.ts`); the runtime lands in a later PR.
+The pure domain lives in `src/{wkt,geo,sensor,machine,localdate}.ts`. The runtime is the detector loop (`detector.ts`, `traccar.ts`, `store.ts`), the HTTP skeleton (`server.ts`, `session.ts`) and `main.ts`. The feature routes (geofence config, sensor, live, report, push) arrive in later PRs: today the API serves `GET /wait-api/health` only.
+
+## Runtime
+
+```
+Traccar --GET Bearer--> detector --> machine (pure) --> SQLite /data/wait.db
+SPA --cookie--> nginx /wait-api/ --> server (checks the caller against Traccar with the caller's own cookie)
+```
+
+### Configuration (`.env.example`)
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `WAIT_TRACCAR_TOKEN` | empty | Token of the technical Traccar user. **Empty or malformed: the detector stays off, logs a warning and the API keeps serving** (health says why). Sent only as `Authorization: Bearer`, never in a URL, a log or an error body. |
+| `WAIT_POLL_MS` | 30000 | Detector cycle. |
+| `WAIT_GAP_FACTOR` | 3 | A gap before an entry longer than factor x poll marks it low confidence. |
+| `WAIT_TZ` | America/Argentina/Buenos_Aires | Defines a "day" (report filters, retention). The generic `TZ` is not read. |
+| `WAIT_DATA_DIR` | /data | Database and `backup/` snapshots. |
+| `WAIT_TRACCAR_TIMEOUT_MS` | 15000 | Per Traccar request. |
+| `WAIT_PUBLIC_URL` | https://gps.castecnologia.com.ar | Writes must carry a same-origin `Origin`/`Referer`. |
+| `WAIT_FCM_*` | empty | Push credentials, all three or none (a later PR). |
+
+### Detector cycle
+
+Every `WAIT_POLL_MS`, one cycle at a time: `devices?all=true`, `geofences?all=true`, `positions?id=` in chunks of 50 for the devices whose `positionId` moved, then per device `processFixes`, then `tick`, then `reconcile`. The end of each successful cycle is persisted (`lastCycleAt`).
+
+- A failed devices or geofences fetch fails the whole cycle: nothing is closed, no tick runs. An empty list never closes waits either.
+- Replay (`positions?deviceId&from&to`) rebuilds what happened between polls. Priority: devices whose containment changed, then devices with an open sensor-mode wait; at most 40 per cycle, 250 ms apart. A device whose replay fails is skipped and retried next cycle.
+- Backoff after a failed cycle: transient 30 s, 60 s, 120 s up to 5 min; auth 15 min (error log); protocol or unexpected 5 min.
+- Fix times are clamped to the position's `serverTime`.
+
+### Known miss
+
+A unit that enters AND leaves a controlled geofence between two polls with no containment change visible in the latest position is not detected: replay is only triggered by a containment change or an open sensor-mode wait.
+
+### Backups
+
+`/data/backup/wait-YYYY-MM-DD.db` holds the 7 newest `VACUUM INTO` snapshots (one per local day, the first good one of the day wins). They live on the SAME volume: they protect against a bad write, not against losing the volume. Back up the volume `cas-plataforma_cas-wait-data` from the host and verify a restore before marking any geofence as controlled.
+
+Restore: stop the service, replace `/data/wait.db` (and remove `wait.db-wal` / `wait.db-shm`) with a snapshot or the host backup, start the service. The detector resumes from the stored cursors.
+
+### Deploy
+
+```
+docker compose -f docker-compose.server.yml up -d --no-deps --build wait
+```
+
+Rollback: remove the `wait` service and the `/wait-api/` location in `frontend/nginx.conf`.
 
 ## Domain rules
 
