@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api'
-import { fetchGeofenceConfigs, saveGeofenceConfig, WaitsError } from './service'
+import { clearSensor, fetchAttributes, fetchGeofenceConfigs, fetchSensor, saveGeofenceConfig, saveSensor, WaitsError } from './service'
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -78,5 +78,59 @@ describe('errors', () => {
   it('a 200 that is not the expected shape is unavailable', async () => {
     stub(json(200, { nope: true }))
     expect((await fail(fetchGeofenceConfigs())).code).toBe('unavailable')
+  })
+})
+
+describe('unit sensor', () => {
+  it('reads the sensor of a device', async () => {
+    const fn = stub(json(200, { sensor: { attributeKey: 'in1', mode: 'rising', value: false } }))
+    expect(await fetchSensor(446)).toEqual({ attributeKey: 'in1', mode: 'rising', value: false })
+    expect(fn.mock.calls[0]![0]).toBe('/wait-api/devices/446/sensor')
+    stub(json(200, { sensor: null }))
+    expect(await fetchSensor(446)).toBeNull()
+  })
+
+  it('puts the sensor as JSON with the value in its own type', async () => {
+    const fn = stub(json(200, { deviceId: 446 }))
+    await saveSensor(446, { attributeKey: 'in1', mode: 'rising', value: false })
+    const [url, init] = fn.mock.calls[0]!
+    expect(url).toBe('/wait-api/devices/446/sensor')
+    expect(init).toMatchObject({ method: 'PUT', credentials: 'same-origin' })
+    expect(JSON.parse(init!.body as string)).toEqual({ attributeKey: 'in1', mode: 'rising', value: false })
+  })
+
+  it('clears the sensor: DELETE and a 204 without body is a success', async () => {
+    const fn = stub(new Response(null, { status: 204 }))
+    await clearSensor(446)
+    expect(fn.mock.calls[0]![0]).toBe('/wait-api/devices/446/sensor')
+    expect(fn.mock.calls[0]![1]).toMatchObject({ method: 'DELETE' })
+  })
+
+  it('lists the attributes the unit reports', async () => {
+    const body = { attributes: [{ key: 'in1', value: true, type: 'boolean' }] }
+    const fn = stub(json(200, body))
+    expect(await fetchAttributes(446)).toEqual(body.attributes)
+    expect(fn.mock.calls[0]![0]).toBe('/wait-api/devices/446/attributes')
+  })
+
+  it('a 200 that is not the expected shape is unavailable', async () => {
+    stub(json(200, { nope: 1 }))
+    expect((await fail(fetchSensor(1))).code).toBe('unavailable')
+    stub(json(200, { attributes: 'x' }))
+    expect((await fail(fetchAttributes(1))).code).toBe('unavailable')
+  })
+
+  it.each([
+    ['admin_only', 403, /administrador/],
+    ['invalid_attribute_key', 400, /clave/],
+    ['invalid_mode', 400, /condición/],
+    ['invalid_value', 400, /valor/],
+    ['not_found', 404, /unidad/],
+    ['readonly', 403, /solo lectura/],
+  ])('%s', async (code, status, text) => {
+    stub(json(status, { error: code }))
+    const e = await fail(saveSensor(1, { attributeKey: 'k', mode: 'equals', value: 1 }))
+    expect(e.reason).toBe(code)
+    expect(e.message).toMatch(text)
   })
 })
