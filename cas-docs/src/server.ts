@@ -1,5 +1,15 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { DOC_TYPE_ORDER, daysLeft, docStatus, isDocType, nextRolloverAt, type DocStatus, type DocType } from "./expiry";
+import {
+  DOC_TYPE_ORDER,
+  compareExpiry,
+  daysLeft,
+  docStatus,
+  isAlert,
+  isDocType,
+  nextRolloverAt,
+  type DocStatus,
+  type DocType,
+} from "./expiry";
 import { localDate } from "./localdate";
 import { log as defaultLog, type LogFn } from "./log";
 import { UpstreamError, type UserSession, type UserTraccar } from "./session";
@@ -118,6 +128,30 @@ export function docView(d: DocRow, today: string): DocView {
   };
 }
 
+export type ExpiryItem =
+  | ({ kind: "document"; deviceName: string } & DocView)
+  | { kind: "missing"; deviceId: number; deviceName: string; type: DocType; status: "missing"; daysLeft: null };
+
+/**
+ * One row per (visible device, type): the stored document, else a virtual "missing" row. Documents of devices outside
+ * `devices` are never looked at. Sorted for display.
+ */
+export function expiryItems(devices: { id: number; name: string }[], docs: DocRow[], today: string): ExpiryItem[] {
+  const byKey = new Map(docs.map((d) => [`${d.deviceId}|${d.type}`, d]));
+  const items: ExpiryItem[] = [];
+  for (const dev of devices) {
+    for (const type of DOC_TYPE_ORDER) {
+      const doc = byKey.get(`${dev.id}|${type}`);
+      items.push(
+        doc
+          ? { kind: "document", deviceName: dev.name, ...docView(doc, today) }
+          : { kind: "missing", deviceId: dev.id, deviceName: dev.name, type, status: "missing", daysLeft: null },
+      );
+    }
+  }
+  return items.sort(compareExpiry);
+}
+
 export function createApp(deps: AppDeps): Server {
   const { store, user, tz } = deps;
   const now = deps.now ?? (() => new Date());
@@ -149,7 +183,9 @@ export function createApp(deps: AppDeps): Server {
     const deviceDocs = /^\/devices\/([^/]+)\/documents$/.exec(rest);
     const docById = /^\/documents\/([^/]+)$/.exec(rest);
     const known =
-      (deviceDocs && (method === "POST" || method === "GET")) || (docById && (method === "PATCH" || method === "DELETE"));
+      (deviceDocs && (method === "POST" || method === "GET")) ||
+      (docById && (method === "PATCH" || method === "DELETE")) ||
+      (rest === "/expiries" && method === "GET");
     if (!known) return send(404, { error: "not_found" });
 
     const write = method !== "GET";
@@ -163,6 +199,19 @@ export function createApp(deps: AppDeps): Server {
     // Read-only callers are refused before anything reveals whether the target exists or is visible.
     if (write && !canWrite(session)) return send(403, { error: "readonly" });
     const today = localDate(now(), tz);
+
+    if (rest === "/expiries") {
+      // Everything derives from the caller's own visible devices; if Traccar cannot answer this fails closed (503).
+      const devices = await user.visibleDevices(cookie);
+      const items = expiryItems(devices, store.listByDevices(devices.map((d) => d.id)), today);
+      return send(200, {
+        asOf: today,
+        nextRolloverAt: nextRolloverAt(now(), tz),
+        canEdit: canWrite(session),
+        alertCount: items.filter((i) => isAlert(i.status)).length,
+        items,
+      });
+    }
 
     if (deviceDocs) {
       const deviceId = parseId(deviceDocs[1]!);
