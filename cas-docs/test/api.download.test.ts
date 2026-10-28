@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { COOKIES, withApp, type Harness } from "./helpers";
 
 const PDF = Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.from("download me")]);
-const CSP = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'";
+const CSP = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'";
 
 async function docWithFile(h: Harness, name = "Póliza (1).pdf", deviceId = 1): Promise<number> {
   const created = await h.call("POST", `/docs-api/devices/${deviceId}/documents`, { cookie: COOKIES.w, body: { type: "SEGURO" } });
@@ -110,4 +110,37 @@ test("a stored image is served with its own type", () =>
     const r = await h.call("GET", `/docs-api/documents/${created.json.id}/file`, { cookie: COOKIES.w });
     assert.equal(r.headers.get("content-type"), "image/png");
     assert.match(r.headers.get("content-disposition")!, /filename="documento\.png"/);
+  }));
+
+test("a file replaced while the download was opening is served from the new id, without an error log", () =>
+  withApp(async (h) => {
+    const id = await docWithFile(h);
+    const real = h.files.openRead.bind(h.files);
+    let first = true;
+    h.files.openRead = async (fileId: string) => {
+      if (first) {
+        first = false;
+        // A concurrent upload swaps the file and deletes the old one right before this open.
+        const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("new")]);
+        await h.call("PUT", `/docs-api/documents/${id}/file`, { cookie: COOKIES.w, body: png, headers: { "content-type": "image/png" }, json: false });
+        return null;
+      }
+      return real(fileId);
+    };
+    const r = await h.call("GET", `/docs-api/documents/${id}/file`, { cookie: COOKIES.w });
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("content-type"), "image/png");
+    assert.ok(!h.logs.some((l) => l.level === "error"));
+  }));
+
+test("a file deleted while the download was opening is a quiet 404", () =>
+  withApp(async (h) => {
+    const id = await docWithFile(h);
+    h.files.openRead = async () => {
+      await h.call("DELETE", `/docs-api/documents/${id}/file`, { cookie: COOKIES.w });
+      return null;
+    };
+    const r = await h.call("GET", `/docs-api/documents/${id}/file`, { cookie: COOKIES.w });
+    assert.equal(r.status, 404);
+    assert.ok(!h.logs.some((l) => l.level === "error"));
   }));

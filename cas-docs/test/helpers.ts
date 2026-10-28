@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileStorage } from "../src/files";
-import { createApp } from "../src/server";
+import { createApp, type AppDeps } from "../src/server";
 import { DocsStore } from "../src/store";
 import { UpstreamError, type Fresh, type UserSession, type UserTraccar } from "../src/session";
 
@@ -98,7 +98,7 @@ export interface Harness {
   call(method: string, path: string, opts?: { cookie?: string; body?: unknown; headers?: Record<string, string>; json?: boolean }): Promise<Reply>;
 }
 
-export async function withApp(fn: (h: Harness) => Promise<void>, opts: { now?: Date } = {}): Promise<void> {
+export async function withApp(fn: (h: Harness) => Promise<void>, opts: { now?: Date; deps?: Partial<AppDeps> } = {}): Promise<void> {
   const user = fakeUser();
   const logs: Harness["logs"] = [];
   const store = new DocsStore(":memory:", (level, event) => void logs.push({ level, event }));
@@ -113,6 +113,7 @@ export async function withApp(fn: (h: Harness) => Promise<void>, opts: { now?: D
     tz: "America/Argentina/Buenos_Aires",
     now: () => opts.now ?? NOW,
     log: (level, event) => void logs.push({ level, event }),
+    ...(opts.deps ?? {}),
   });
   await new Promise<void>((r) => app.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;

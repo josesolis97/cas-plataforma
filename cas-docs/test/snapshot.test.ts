@@ -39,15 +39,16 @@ test("the date is the Buenos Aires day, not the UTC one", () =>
     assert.deepEqual(names(dir), ["docs-2026-10-28.db", "docs-2026-10-29.db"]);
   }));
 
-test("a second run on the same day replaces the file", () =>
-  setup(({ dir, store, log }) => {
+test("the first good snapshot of the day is kept: a second run does not overwrite it", () =>
+  setup(({ dir, store, logs, log }) => {
     runSnapshot({ store, dir, now: NOW, tz: TZ, log });
     store.create({ deviceId: 1, type: "SEGURO", userId: 1 }, NOW);
     assert.equal(runSnapshot({ store, dir, now: NOW, tz: TZ, log }), true);
     const copy = new DocsStore(join(dir, "docs-2026-10-28.db"));
-    assert.equal(copy.listByDevice(1).length, 2);
+    assert.equal(copy.listByDevice(1).length, 1);
     copy.close();
     assert.deepEqual(names(dir), ["docs-2026-10-28.db"]);
+    assert.deepEqual(logs, ["info:docs.snapshot.done", "info:docs.snapshot.skipped"]);
   }));
 
 test("a stale temp file from a crashed run does not block the snapshot", () =>

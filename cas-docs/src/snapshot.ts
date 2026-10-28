@@ -1,4 +1,4 @@
-import { readdirSync, renameSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { localDate } from "./localdate";
 import type { LogFn } from "./log";
@@ -20,7 +20,7 @@ export interface SnapshotDeps {
 /**
  * Writes `docs-<local date>.db` with VACUUM INTO (consistent even while the database is being written), then keeps the
  * newest KEEP_SNAPSHOTS. The copy goes to a temp name first, so a crash never leaves a half-written file under a real
- * name; a same-day run replaces the earlier file. Never throws: a failure is logged and the service keeps running.
+ * name; a same-day run keeps the earlier file. Never throws: a failure is logged and the service keeps running.
  *
  * This is a convenience copy on the SAME volume. It does not protect against losing the volume; the host-side backup does.
  */
@@ -29,6 +29,11 @@ export function runSnapshot({ store, dir, now, tz, log }: SnapshotDeps): boolean
   const target = join(dir, `docs-${date}.db`);
   const tmp = join(dir, `.docs-${date}.db.tmp`);
   try {
+    // The first good snapshot of the day wins: a restart after the data was damaged must not replace it with the damage.
+    if (existsSync(target)) {
+      log("info", "docs.snapshot.skipped", { file: `docs-${date}.db` });
+      return true;
+    }
     rmSync(tmp, { force: true });
     store.snapshotTo(tmp);
     renameSync(tmp, target);

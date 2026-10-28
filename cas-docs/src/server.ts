@@ -29,11 +29,18 @@ export interface AppDeps {
   tz: string;
   now?: () => Date;
   log?: LogFn;
+  /** Time allowed to receive a request; uploads get the longer one (slow mobile links), everything else the short one. */
+  timeouts?: { requestMs?: number; uploadMs?: number };
+  /** Upload admission: concurrent uploads, and the free space the volume must keep. */
+  limits?: { maxUploads?: number; minFreeBytes?: number };
 }
 
 export const PREFIX = "/docs-api";
 const MAX_BODY_BYTES = 8 * 1024;
 const REQUEST_TIMEOUT_MS = 30_000;
+const UPLOAD_TIMEOUT_MS = 180_000;
+const MAX_CONCURRENT_UPLOADS = 4;
+const MIN_FREE_BYTES = 100 * 1024 * 1024;
 const HEADERS_TIMEOUT_MS = 15_000;
 
 class HttpError extends Error {
@@ -160,6 +167,11 @@ export function createApp(deps: AppDeps): Server {
   const { store, files, user, tz } = deps;
   const now = deps.now ?? (() => new Date());
   const log = deps.log ?? defaultLog;
+  const requestMs = deps.timeouts?.requestMs ?? REQUEST_TIMEOUT_MS;
+  const uploadMs = Math.max(deps.timeouts?.uploadMs ?? UPLOAD_TIMEOUT_MS, requestMs);
+  const maxUploads = deps.limits?.maxUploads ?? MAX_CONCURRENT_UPLOADS;
+  const minFreeBytes = deps.limits?.minFreeBytes ?? MIN_FREE_BYTES;
+  let uploading = 0;
   const publicOrigin = new URL(deps.publicUrl).origin;
   const NOT_FOUND = new HttpError(404, "not_found");
 
@@ -318,7 +330,19 @@ export function createApp(deps: AppDeps): Server {
       throw err;
     }
 
-    const stored = await files.receive(req, mime);
+    // Admission: bounded concurrency and a free-space floor, so uploads cannot exhaust memory, sockets or the disk.
+    if (uploading >= maxUploads) throw new UploadError(503, "busy");
+    uploading++;
+    let stored: { id: string; size: number };
+    try {
+      if ((await files.freeBytes()) < minFreeBytes) {
+        log("error", "docs.upload.low_disk", { minFreeBytes });
+        throw new UploadError(507, "insufficient_storage");
+      }
+      stored = await files.receive(req, mime);
+    } finally {
+      uploading--;
+    }
     let result: { replaced: string | null } | null;
     try {
       result = store.setFile(id, { id: stored.id, name, mime, size: stored.size }, session.id, now());
@@ -337,21 +361,33 @@ export function createApp(deps: AppDeps): Server {
 
   async function download(req: IncomingMessage, res: ServerResponse, doc: DocRow): Promise<void> {
     if (!doc.file) throw NOT_FOUND;
-    const opened = await files.openRead(doc.file.id);
+    let file = doc.file;
+    let opened = await files.openRead(file.id);
     if (!opened) {
-      log("error", "docs.file.missing_on_disk", { documentId: doc.id, fileId: doc.file.id });
-      throw NOT_FOUND;
+      // A concurrent replace or delete removes the old file right after committing; look at the row once more.
+      const current = store.get(doc.id)?.file ?? null;
+      if (!current || current.id === file.id) {
+        if (current) log("error", "docs.file.missing_on_disk", { documentId: doc.id, fileId: file.id });
+        else log("warn", "docs.file.gone_during_download", { documentId: doc.id, fileId: file.id });
+        throw NOT_FOUND;
+      }
+      file = current;
+      opened = await files.openRead(file.id);
+      if (!opened) {
+        log("warn", "docs.file.gone_during_download", { documentId: doc.id, fileId: file.id });
+        throw NOT_FOUND;
+      }
     }
     const attachment = new URL(req.url ?? "/", "http://localhost").searchParams.get("download") === "1";
     res.writeHead(200, {
-      "content-type": doc.file.mime,
+      "content-type": file.mime,
       "content-length": opened.size,
-      "content-disposition": contentDisposition(attachment ? "attachment" : "inline", doc.file.name),
+      "content-disposition": contentDisposition(attachment ? "attachment" : "inline", file.name),
       "x-content-type-options": "nosniff",
       "cache-control": "private, no-store",
       "cross-origin-resource-policy": "same-origin",
-      // No `sandbox`: it blocks Chrome's built-in PDF viewer. Scripts, frames, objects and connections stay denied.
-      "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'",
+      // No `sandbox`: it blocks Chrome's built-in PDF viewer. Scripts, frames, objects and connections stay denied, and only this site may frame it.
+      "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'",
     });
     try {
       await pipeline(opened.stream, res);
@@ -377,6 +413,15 @@ export function createApp(deps: AppDeps): Server {
       res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
       res.end(JSON.stringify(body));
     };
+    // Uploads may be slow; every other request must arrive within the short limit (the server-level timeout is the long one).
+    const isUpload = req.method === "PUT" && /^\/docs-api\/documents\/[^/]+\/file\/*(\?|$)/.test(req.url ?? "");
+    if (!isUpload) {
+      const timer = setTimeout(() => {
+        if (!req.complete) req.destroy();
+      }, requestMs);
+      timer.unref();
+      res.once("close", () => clearTimeout(timer));
+    }
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
       const path = url.pathname.replace(/\/+$/, "") || "/";
@@ -409,7 +454,7 @@ export function createApp(deps: AppDeps): Server {
       send(500, { error: "internal" });
     }
   });
-  server.requestTimeout = REQUEST_TIMEOUT_MS;
+  server.requestTimeout = uploadMs;
   server.headersTimeout = HEADERS_TIMEOUT_MS;
   return server;
 }
