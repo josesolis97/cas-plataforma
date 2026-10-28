@@ -47,6 +47,8 @@ export interface FakeUser extends UserTraccar {
   down: boolean;
   crash: Error | null;
   calls: { fn: string; id?: number; fresh: boolean }[];
+  /** Attributes of each device's latest position, by device id. */
+  attributes: Record<number, Record<string, unknown> | null>;
 }
 
 export function fakeUser(): FakeUser {
@@ -67,6 +69,10 @@ export function fakeUser(): FakeUser {
     down: false,
     crash: null,
     calls: [],
+    attributes: {
+      1: { puertaCarga: true, enganchado: false, in1: 1, io252: 0, power: 12.6, driverUniqueId: "abc", motion: true },
+      2: null,
+    },
     async session(cookie: string | undefined, opts?: Fresh) {
       user.calls.push({ fn: "session", fresh: opts?.fresh === true });
       guard(user);
@@ -96,6 +102,11 @@ export function fakeUser(): FakeUser {
       user.calls.push({ fn: "geofenceArea", id: geofenceId, fresh: opts?.fresh === true });
       guard(user);
       return sees(cookie) && VISIBLE_GEOFENCES.includes(geofenceId) ? (AREAS[geofenceId] ?? "") : null;
+    },
+    async latestAttributes(_cookie: string, deviceId: number) {
+      user.calls.push({ fn: "latestAttributes", id: deviceId, fresh: false });
+      guard(user);
+      return user.attributes[deviceId] ?? null;
     },
   };
   return user;

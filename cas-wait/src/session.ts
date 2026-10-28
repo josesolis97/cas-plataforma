@@ -35,6 +35,8 @@ export interface UserTraccar {
   canSeeGeofence(cookie: string, geofenceId: number, opts?: Fresh): Promise<boolean>;
   /** The WKT area of a geofence the user can see ("" when Traccar sent none), null when the user cannot see it. */
   geofenceArea(cookie: string, geofenceId: number, opts?: Fresh): Promise<string | null>;
+  /** Attributes of the device's latest position (GET /api/positions?deviceId=), null when there is none. */
+  latestAttributes(cookie: string, deviceId: number): Promise<Record<string, unknown> | null>;
 }
 
 type Named = { id: number; name: string; area: string };
@@ -60,7 +62,7 @@ interface CacheEntry {
 }
 
 /**
- * The user's cookie is used ONLY for GET /api/session, GET /api/devices and GET /api/geofences. The wrapped fetch rejects any other
+ * The user's cookie is used ONLY for GET /api/session, GET /api/devices, GET /api/geofences and GET /api/positions. The wrapped fetch rejects any other
  * method at runtime (see test/nowrites.test.ts for the static side of the guard).
  */
 export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
@@ -204,6 +206,20 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
 
     async geofenceArea(cookie, geofenceId, opts) {
       return (await geofences(cookie, opts)).find((g) => g.id === geofenceId)?.area ?? null;
+    },
+
+    async latestAttributes(cookie, deviceId) {
+      const res = await get(`/api/positions?deviceId=${deviceId}`, cookie);
+      if (res.status === 401 || res.status === 403 || res.status === 404) return null;
+      if (!res.ok) throw new UpstreamError(`traccar answered ${res.status}`);
+      const body = (await res.json().catch(() => null)) as unknown;
+      if (!Array.isArray(body)) throw new UpstreamError("traccar returned an unexpected payload");
+      type Pos = { id?: unknown; deviceId?: unknown; fixTime?: unknown; attributes?: unknown };
+      const mine = (body as Pos[]).filter((p) => p?.deviceId === deviceId);
+      const time = (p: Pos): number => (typeof p.fixTime === "string" ? Date.parse(p.fixTime) || 0 : 0);
+      const latest = mine.reduce<Pos | null>((best, p) => (best === null || time(p) >= time(best) ? p : best), null);
+      const a = latest?.attributes;
+      return typeof a === "object" && a !== null && !Array.isArray(a) ? (a as Record<string, unknown>) : null;
     },
   };
 }
