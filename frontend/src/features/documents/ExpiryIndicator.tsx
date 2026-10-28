@@ -8,7 +8,8 @@ import { alertLabel } from './status'
 export function ExpiryIndicator() {
   const { data } = useExpiries()
   useRolloverInvalidate(data?.nextRolloverAt)
-  // No data (loading, 401, service down) and a count of 0 both render nothing: the header must not nag or break
+  // With data the last known count stays, even if a refresh failed (it retries by itself). Without data (loading, 401,
+  // service down, malformed answer) and with a count of 0 it renders nothing: the header must not nag or break
   if (!data || data.alertCount <= 0) return null
   const label = alertLabel(data.alertCount)
   return (

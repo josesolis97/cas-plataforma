@@ -12,18 +12,21 @@ export const useDeviceDocuments = (deviceId: number) =>
     retry: false,
   })
 
+/** While the last answer failed, ask again this often so the page and the indicator recover without a click */
+export const EXPIRIES_RETRY_MS = 60_000
+
 /**
  * Fleet-wide list. The shell indicator and the Vencimientos page read this one cache entry.
- * It is long-lived, so it also refreshes on focus (only once stale) and every 30 min, but neither while it is failing:
- * an error stays on screen until the user retries.
+ * It is long-lived: it refreshes on focus (once stale) and every 30 min, or every minute while failing.
+ * A failed refresh keeps the last data (react-query), so callers decide what to show with and without it.
  */
 export const useExpiries = () =>
   useQuery({
     queryKey: ['documents', 'expiries'],
     queryFn: fetchExpiries,
     staleTime: 5 * 60_000,
-    refetchOnWindowFocus: (q) => q.state.status !== 'error',
-    refetchInterval: (q) => (q.state.status === 'error' ? false : 30 * 60_000),
+    refetchOnWindowFocus: true,
+    refetchInterval: (q) => (q.state.status === 'error' ? EXPIRIES_RETRY_MS : 30 * 60_000),
     retry: false,
   })
 
@@ -33,7 +36,8 @@ export const useExpiries = () =>
  */
 export function useRolloverInvalidate(nextRolloverAt: string | undefined) {
   const qc = useQueryClient()
-  useEffect(() => scheduleRollover(nextRolloverAt, () => void qc.invalidateQueries({ queryKey: ['documents'] })), [nextRolloverAt, qc])
+  // cancelRefetch:false joins a refetch already in flight: the shell, the page and the section all arm the same instant
+  useEffect(() => scheduleRollover(nextRolloverAt, () => void qc.invalidateQueries({ queryKey: ['documents'] }, { cancelRefetch: false })), [nextRolloverAt, qc])
 }
 
 function useInvalidate() {

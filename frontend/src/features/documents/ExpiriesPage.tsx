@@ -94,7 +94,7 @@ export function ExpiriesPage() {
           <div className="flex justify-center p-8" role="status" aria-label="Cargando vencimientos">
             <Spinner />
           </div>
-        ) : q.isError ? (
+        ) : !q.data ? (
           <Empty>
             <div role="alert" className="space-y-3">
               <p>{errorText(q.error)}</p>
@@ -103,29 +103,40 @@ export function ExpiriesPage() {
               </Button>
             </div>
           </Empty>
-        ) : q.data.items.length === 0 ? (
-          <Empty>No hay unidades para mostrar.</Empty>
-        ) : filtered.length === 0 ? (
-          <Empty>
-            <div className="space-y-3">
-              <p>Ninguna fila coincide con los filtros.</p>
-              {filtering && (
-                <Button variant="outline" size="sm" onClick={clear}>
-                  Limpiar filtros
-                </Button>
-              )}
-            </div>
-          </Empty>
         ) : (
           <>
+            {/* A failed refresh keeps the rows on screen: stale data beats an empty page */}
+            {q.isError && (
+              <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
+                <span>No se pudo actualizar.</span>
+                <button type="button" className="font-medium text-brand hover:underline disabled:opacity-50" disabled={q.isFetching} onClick={() => void q.refetch()}>
+                  Reintentar
+                </button>
+              </div>
+            )}
             <p className="text-xs text-muted" aria-live="polite">
               {filtered.length === q.data.items.length ? `${filtered.length} filas` : `${filtered.length} de ${q.data.items.length} filas`}
             </p>
-            <ul className="space-y-2">
-              {filtered.map((item) => (
-                <Row key={`${item.deviceId}-${item.type}`} item={item} canEdit={q.data.canEdit} onAdd={setAdding} />
-              ))}
-            </ul>
+            {q.data.items.length === 0 ? (
+              <Empty>No hay unidades para mostrar.</Empty>
+            ) : filtered.length === 0 ? (
+              <Empty>
+                <div className="space-y-3">
+                  <p>Ninguna fila coincide con los filtros.</p>
+                  {filtering && (
+                    <Button variant="outline" size="sm" onClick={clear}>
+                      Limpiar filtros
+                    </Button>
+                  )}
+                </div>
+              </Empty>
+            ) : (
+              <ul className="space-y-2">
+                {filtered.map((item) => (
+                  <Row key={`${item.deviceId}-${item.type}`} item={item} canEdit={q.data.canEdit} onAdd={setAdding} />
+                ))}
+              </ul>
+            )}
           </>
         )}
       </div>
