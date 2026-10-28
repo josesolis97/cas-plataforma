@@ -27,7 +27,9 @@ import { SensorGrid } from '@/features/unit/SensorGrid'
 import { colorClasses } from '@/features/unit/sensorColors'
 import { sensorIcon } from '@/features/unit/sensorIcons'
 import { useAddress } from '@/features/unit/useAddress'
+import { hasTemperatureSensor, routeTemperature, summarizeTemperature, temperatureLabel, tempText } from '@/features/unit/temperature'
 import { SpeedChart } from './SpeedChart'
+import { TempChart } from './TempChart'
 import { summarize } from './summary'
 import { PLAYBACK_SPEEDS, usePlayback } from './usePlayback'
 
@@ -175,6 +177,12 @@ function Results({
   const summary = useMemo(() => summarize(positions), [positions])
   const changes = useMemo(() => sensorChanges(positions, attributes), [positions, attributes])
   const sensors = visibleSensorViews(attributes, cursor)
+  // Temperatura: solo si la unidad tiene sensor (configurado o con lecturas en el recorrido)
+  const unitLike = useMemo(() => ({ attributes }), [attributes])
+  const hasTemp = useMemo(() => hasTemperatureSensor(unitLike, positions), [unitLike, positions])
+  const temps = useMemo(() => (hasTemp ? positions.map((p) => routeTemperature(unitLike, p)) : []), [hasTemp, unitLike, positions])
+  const tempSummary = useMemo(() => summarizeTemperature(temps.map((temp) => ({ temp }))), [temps])
+  const [chart, setChart] = useState<'speed' | 'temp'>('speed')
   // La dirección del punto actual se pide solo en pausa (durante la reproducción serían cientos de pedidos)
   const { address, loading: addressLoading } = useAddress(cursor, { enabled: !playback.playing })
 
@@ -189,6 +197,16 @@ function Results({
         />
         <Stat label="Vel. máxima" value={formatSpeed(summary.maxSpeedKmh)} />
         <Stat label="Vel. promedio" value={formatSpeed(summary.avgMovingSpeedKmh)} />
+        {hasTemp && (
+          <>
+            <Stat
+              label="Temp. mín · máx"
+              value={tempSummary ? `${tempText(tempSummary.min)} · ${tempText(tempSummary.max)}` : '—'}
+              hint={tempSummary ? '°C' : 'Sin lecturas'}
+            />
+            <Stat label="Temp. promedio" value={tempSummary ? `${tempText(tempSummary.avg)} °C` : '—'} />
+          </>
+        )}
       </div>
 
       <div className="space-y-3 rounded-2xl border border-line bg-elevated p-3">
@@ -220,7 +238,34 @@ function Results({
             </button>
           ))}
         </div>
-        <SpeedChart positions={positions} index={playback.index} onSeek={playback.seek} />
+        {hasTemp && (
+          <div className="flex gap-1" role="group" aria-label="Perfil">
+            {(
+              [
+                ['speed', 'Velocidad'],
+                ['temp', 'Temperatura'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={chart === id}
+                onClick={() => setChart(id)}
+                className={cn(
+                  'flex-1 rounded-md py-1 text-xs font-medium',
+                  chart === id ? 'bg-brand/15 text-brand' : 'bg-hover text-muted hover:text-fg',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        {hasTemp && chart === 'temp' ? (
+          <TempChart temps={temps} index={playback.index} onSeek={playback.seek} />
+        ) : (
+          <SpeedChart positions={positions} index={playback.index} onSeek={playback.seek} />
+        )}
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
           <dt className="text-muted">Hora</dt>
           <dd className="data text-right">{formatDateTime(cursor.time)}</dd>
@@ -228,6 +273,12 @@ function Results({
           <dd className="data text-right">
             {formatSpeed(cursor.speedKmh)} · {formatCourse(cursor.course)}
           </dd>
+          {hasTemp && (
+            <>
+              <dt className="text-muted">Temperatura</dt>
+              <dd className="data text-right">{temperatureLabel(temps[playback.index] ?? null)}</dd>
+            </>
+          )}
           {cursor.ignition !== null && (
             <>
               <dt className="text-muted">Encendido</dt>
