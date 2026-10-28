@@ -1,10 +1,10 @@
 import { Circle, Link2, Pencil, Pentagon, Plus, Route, Search, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { Geofence, GeofenceShape } from '@/api'
+import { Shell } from '@/components/Modal'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { cn } from '@/lib/utils'
 import { GEOFENCE_DEFAULT_COLOR } from '@/components/map/geofences'
 import { GeofenceAlerts } from './GeofenceAlerts'
 
@@ -19,15 +19,23 @@ interface Props {
   loading: boolean
   error: boolean
   onSelect: (geofence: Geofence) => void
-  /** Usuario de solo lectura: sin crear, editar ni asignar */
+  /** Usuario de solo lectura: ve crear, editar y asignar, pero al usarlos recibe un aviso en vez del editor */
   readonly: boolean
   onCreate: () => void
   onEdit: (geofence: Geofence) => void
   onAssign: (geofence: Geofence) => void
 }
 
+export const NO_PERMISSION_TEXT = 'No tenés permisos, pedile al administrador'
+
 export function GeofenceList({ geofences, loading, error, onSelect, readonly, onCreate, onEdit, onAssign }: Props) {
   const [query, setQuery] = useState('')
+  const [denied, setDenied] = useState(false)
+  // Read-only users see the actions but never reach the editor or the assignment
+  const guard =
+    <A extends unknown[]>(action: (...args: A) => void) =>
+    (...args: A) =>
+      readonly ? setDenied(true) : action(...args)
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()
     return (geofences ?? [])
@@ -56,11 +64,9 @@ export function GeofenceList({ geofences, loading, error, onSelect, readonly, on
             </button>
           )}
         </div>
-        {!readonly && (
-          <Button size="icon" onClick={onCreate} title="Nueva geocerca">
-            <Plus />
-          </Button>
-        )}
+        <Button size="icon" onClick={guard(onCreate)} title="Crear geocerca">
+          <Plus />
+        </Button>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto border-t border-line">
@@ -86,7 +92,7 @@ export function GeofenceList({ geofences, loading, error, onSelect, readonly, on
                 >
                   <button
                     onClick={() => onSelect(g)}
-                    className={cn('flex w-full items-center gap-3 px-2.5 py-2 text-left', !readonly && 'pr-20')}
+                    className="flex w-full items-center gap-3 px-2.5 py-2 pr-20 text-left"
                   >
                     <span
                       className="flex size-9 shrink-0 items-center justify-center rounded-xl"
@@ -104,17 +110,15 @@ export function GeofenceList({ geofences, loading, error, onSelect, readonly, on
                       <p className="truncate text-xs text-muted">{g.description ?? label}</p>
                     </div>
                   </button>
-                  {!readonly && (
-                    // Siempre visibles en pantallas táctiles; con mouse, al pasar por encima
-                    <div className="absolute right-2 top-1/2 flex -translate-y-1/2 gap-1 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100">
-                      <Button variant="ghost" size="icon-sm" onClick={() => onAssign(g)} title="Asignar unidades">
-                        <Link2 />
-                      </Button>
-                      <Button variant="ghost" size="icon-sm" onClick={() => onEdit(g)} title="Editar">
-                        <Pencil />
-                      </Button>
-                    </div>
-                  )}
+                  {/* Siempre visibles en pantallas táctiles; con mouse, al pasar por encima */}
+                  <div className="absolute right-2 top-1/2 flex -translate-y-1/2 gap-1 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100">
+                    <Button variant="ghost" size="icon-sm" onClick={guard(() => onAssign(g))} title="Asignar unidades">
+                      <Link2 />
+                    </Button>
+                    <Button variant="ghost" size="icon-sm" onClick={guard(() => onEdit(g))} title="Editar">
+                      <Pencil />
+                    </Button>
+                  </div>
                 </li>
               )
             })}
@@ -122,6 +126,16 @@ export function GeofenceList({ geofences, loading, error, onSelect, readonly, on
         )}
       </div>
       <GeofenceAlerts readonly={readonly} />
+      {denied && (
+        <Shell title="Sin permisos" busy={false} onClose={() => setDenied(false)}>
+          <p role="alert" className="text-sm">
+            {NO_PERMISSION_TEXT}
+          </p>
+          <Button className="w-full" onClick={() => setDenied(false)}>
+            Entendido
+          </Button>
+        </Shell>
+      )}
       <div className="data border-t border-line px-3 py-2 text-[11px] text-faint">
         {visible.length} / {geofences?.length ?? 0} geocercas
       </div>

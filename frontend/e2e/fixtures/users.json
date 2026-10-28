@@ -14,5 +14,13 @@
   "administrator": false,
   "readonly": false,
   "attributes": {}
+ },
+ "readonly": {
+  "id": 3,
+  "name": "Cliente de solo lectura",
+  "email": "cliente@example.com",
+  "administrator": false,
+  "readonly": true,
+  "attributes": {}
  }
 }

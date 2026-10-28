@@ -11,7 +11,7 @@ const fixture = <T>(name: string): T =>
 /** Fixed clock: relative times ("hace 2 min") and the header clock stay identical between runs */
 export const NOW = '2026-10-15T15:00:00-03:00'
 
-export type Role = 'admin' | 'user' | 'anonymous'
+export type Role = 'admin' | 'user' | 'readonly' | 'anonymous'
 
 // 1x1 transparent PNG, for raster tiles and icons
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
@@ -30,6 +30,8 @@ const apiHandler: Handler = (url, method, role) => {
     if (role === 'anonymous') return undefined
     return fixture<Record<string, unknown>>('users')[role]
   }
+  // Wait control (cas-wait): quiet by default, nothing controlled. Specs that need data override these routes.
+  if (p === '/wait-api/geofences') return method === 'GET' ? { ...fixture<Record<string, unknown>>('waitGeofences'), canEdit: role !== 'readonly' } : {}
   if (method !== 'GET') return {}
   if (p === '/api/server') return fixture('server')
   if (p === '/api/devices') return fixture('devices')
@@ -55,7 +57,7 @@ const apiHandler: Handler = (url, method, role) => {
   return undefined
 }
 
-const BACKEND = /^\/(api|odometer-api|share-api|docs-api|nominatim)\//
+const BACKEND = /^\/(api|odometer-api|share-api|docs-api|wait-api|nominatim)\//
 const isBackend = (p: string) => BACKEND.test(p) || p.startsWith('/audit/')
 
 /** Hosts the app talks to for the map and fonts: answered with empty-but-valid payloads */
