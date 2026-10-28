@@ -2,6 +2,7 @@
 import { clientsClaim } from 'workbox-core'
 import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching'
 import { NavigationRoute, registerRoute } from 'workbox-routing'
+import { NAV_DENYLIST } from './swNavigation'
 
 declare let self: ServiceWorkerGlobalScope
 
@@ -11,7 +12,7 @@ self.skipWaiting()
 clientsClaim()
 cleanupOutdatedCaches()
 precacheAndRoute(self.__WB_MANIFEST)
-registerRoute(new NavigationRoute(createHandlerBoundToURL('index.html'), { denylist: [/^\/api/, /^\/audit/, /^\/share-api/, /^\/odometer-api/, /^\/swagger/] }))
+registerRoute(new NavigationRoute(createHandlerBoundToURL('index.html'), { denylist: NAV_DENYLIST }))
 
 // --- Notificaciones push ---
 // Las manda Traccar por Firebase (notificador "firebase") a los tokens guardados en el usuario.
