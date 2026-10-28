@@ -512,3 +512,81 @@ test("the disabled detector reports why, never touches Traccar and never fails",
   assert.equal(s.reason, "WAIT_TRACCAR_TOKEN is not set");
   assert.equal(s.running, false);
 });
+
+// --- effects outbox ---
+
+import { MAX_OUTBOX_ATTEMPTS, MAX_OUTBOX_AGE_MS } from "../src/detector";
+
+test("outbox: a delivered effect leaves the outbox and is handed over exactly once", async () => {
+  const r = seed();
+  publish(r.reader, pos(7, 0, INSIDE));
+  await r.cycle(0);
+  await r.cycle(31 * MIN);
+  await r.cycle(32 * MIN);
+  assert.equal(r.effects.length, 1);
+  assert.equal(r.store.outboxPending(10).length, 0);
+});
+
+test("outbox: a failing handler keeps the row, which is retried on later cycles until it succeeds", async () => {
+  let fail = true;
+  const delivered: number[] = [];
+  const r = seed(rig({ onEffects: async (e) => { if (fail) throw new Error("push down"); delivered.push(...e.map((x) => x.wait.id as number)); } }));
+  publish(r.reader, pos(7, 0, INSIDE));
+  await r.cycle(0);
+  await r.cycle(31 * MIN);
+  assert.equal(r.store.outboxPending(10).length, 1);
+  assert.ok(r.logs.some((l) => l.level === "warn" && l.event === "wait.outbox.failed"));
+  await r.cycle(32 * MIN);
+  assert.equal(r.store.outboxPending(10).length, 1);
+  fail = false;
+  await r.cycle(33 * MIN);
+  assert.equal(delivered.length, 1);
+  assert.equal(r.store.outboxPending(10).length, 0);
+  await r.cycle(34 * MIN);
+  assert.equal(delivered.length, 1);
+});
+
+test("outbox: a crash between persist and dispatch is redelivered by the next process", async () => {
+  const store = new WaitStore(":memory:");
+  const reader = fakeReader();
+  // First process: the handler never gets to finish (simulated by a throw), the exceeded state is already persisted.
+  const first = rig({ onEffects: () => { throw new Error("killed"); } }, store, reader);
+  seed(first);
+  publish(reader, pos(7, 0, INSIDE));
+  await first.cycle(0);
+  await first.cycle(31 * MIN);
+  assert.equal(store.openWaits()[0]!.exceededNotifiedAt, at(31 * MIN));
+  assert.equal(store.outboxPending(10).length, 1);
+  // Second process on the same database: the tick has nothing new to say, yet the effect is delivered.
+  const second = rig({}, store, reader);
+  await second.cycle(32 * MIN);
+  assert.equal(second.effects.length, 1);
+  assert.equal(second.effects[0]!.wait.exceededAt, at(30 * MIN));
+  assert.equal(store.outboxPending(10).length, 0);
+});
+
+test("outbox: rows are dropped with an error log after too many attempts or too much age", async () => {
+  const r = seed(rig({ onEffects: () => { throw new Error("down"); } }));
+  publish(r.reader, pos(7, 0, INSIDE));
+  await r.cycle(0);
+  for (let i = 0; i < MAX_OUTBOX_ATTEMPTS + 2; i++) await r.cycle((31 + i) * MIN);
+  assert.equal(r.store.outboxPending(10).length, 0);
+  assert.ok(r.logs.some((l) => l.level === "error" && l.event === "wait.outbox.dropped"));
+
+  const old = seed(rig({ onEffects: () => { throw new Error("down"); } }));
+  publish(old.reader, pos(7, 0, INSIDE));
+  await old.cycle(0);
+  await old.cycle(31 * MIN);
+  assert.equal(old.store.outboxPending(10).length, 1);
+  await old.cycle(31 * MIN + MAX_OUTBOX_AGE_MS + MIN);
+  assert.equal(old.store.outboxPending(10).length, 0);
+  assert.ok(old.logs.some((l) => l.event === "wait.outbox.dropped"));
+});
+
+test("outbox: without a handler nothing is queued", async () => {
+  const r = seed(rig({ onEffects: undefined }));
+  publish(r.reader, pos(7, 0, INSIDE));
+  await r.cycle(0);
+  await r.cycle(31 * MIN);
+  assert.equal(r.store.outboxPending(10).length, 0);
+});

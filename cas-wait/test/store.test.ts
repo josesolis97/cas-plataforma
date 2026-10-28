@@ -215,3 +215,55 @@ test("ping works while open and throws once closed; snapshotTo writes a copy tha
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+const exceeded = (w: Wait, push = true) => ({ type: "exceeded" as const, wait: w, push });
+
+test("migration 2 adds the outbox on top of migration 1", () => {
+  const db = new DatabaseSync(":memory:");
+  migrate(db);
+  assert.ok(names(db, "table").includes("outbox"));
+  assert.ok(MIGRATIONS.length >= 2);
+});
+
+test("effects are queued in the same transaction as the wait; the id of a new wait is patched in", () => {
+  const s = mk();
+  const w = wait();
+  s.applyBatch({ devices: [], waits: [w], effects: [exceeded(w)] }, NOW);
+  const [row] = s.outboxPending(10);
+  assert.equal(row!.effect.wait.id, s.openWaits()[0]!.id);
+  assert.equal(row!.effect.push, true);
+  assert.equal(row!.attempts, 0);
+  assert.equal(row!.createdAt, NOW.getTime());
+});
+
+test("a failed batch queues nothing", () => {
+  const s = mk();
+  s.applyBatch({ devices: [], waits: [wait()] }, NOW);
+  const dup = wait();
+  assert.throws(() => s.applyBatch({ devices: [], waits: [dup], effects: [exceeded(dup)] }, NOW));
+  assert.deepEqual(s.outboxPending(10), []);
+});
+
+test("outbox: attempts are counted, done removes the row, rows survive a reopen and come back in order", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cas-wait-outbox-"));
+  try {
+    const path = join(dir, "wait.db");
+    const a = new WaitStore(path);
+    const w1 = wait();
+    const w2 = wait({ geofenceId: 2 });
+    a.applyBatch({ devices: [], waits: [w1, w2], effects: [exceeded(w1), exceeded(w2, false)] }, NOW);
+    const [first] = a.outboxPending(10);
+    a.outboxAttempt(first!.id);
+    a.close();
+    const b = new WaitStore(path);
+    const rows = b.outboxPending(10);
+    assert.deepEqual(rows.map((r) => [r.attempts, r.effect.push]), [[1, true], [0, false]]);
+    b.outboxDone(rows[0]!.id);
+    assert.equal(b.outboxPending(10).length, 1);
+    b.outboxDrop(b.outboxPending(10)[0]!.id);
+    assert.equal(b.outboxPending(10).length, 0);
+    b.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

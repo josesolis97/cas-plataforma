@@ -25,6 +25,10 @@ const TRANSIENT_BASE_MS = 30_000;
 const TRANSIENT_MAX_MS = 5 * 60_000;
 const AUTH_BACKOFF_MS = 15 * 60_000;
 const PROTOCOL_BACKOFF_MS = 5 * 60_000;
+/** An undelivered effect is retried this many times, or for this long, before it is dropped with an error log. */
+export const MAX_OUTBOX_ATTEMPTS = 10;
+export const MAX_OUTBOX_AGE_MS = 24 * 3_600_000;
+const OUTBOX_BATCH = 100;
 
 export type FailureKind = "transient" | "auth" | "protocol" | "unexpected";
 
@@ -73,8 +77,11 @@ export interface DetectorDeps {
   sleep?: (ms: number) => Promise<void>;
   /** Shutdown signal; once aborted no new cycle starts. */
   signal?: AbortSignal;
-  /** Receives the exceeded effects of a cycle after they are persisted (the push dispatcher plugs in here). */
-  onEffects?: (effects: Effect[]) => void;
+  /**
+   * Delivers an exceeded effect (the push dispatcher plugs in here). Effects are queued in the database together with
+   * the wait change and removed only after this resolves; failures are retried on later cycles. At-least-once.
+   */
+  onEffects?: (effects: Effect[]) => void | Promise<void>;
   replayCap?: number;
 }
 
@@ -164,19 +171,30 @@ export function createDetector(deps: DetectorDeps): Detector {
     attributes: p.attributes,
   });
 
-  /** Persists the waits that changed (by reference or content) and returns the stored versions. */
-  function persist(changed: Wait[], devices: { state: DeviceState; positionId: number }[], at: number): Wait[] {
-    if (changed.length === 0 && devices.length === 0) return [];
-    return store.applyBatch({ devices, waits: changed }, new Date(at));
+  /** Persists the waits that changed (and queues their effects in the same transaction). */
+  function persist(changed: Wait[], devices: { state: DeviceState; positionId: number }[], at: number, effects: Effect[] = []): void {
+    if (changed.length === 0 && devices.length === 0 && effects.length === 0) return;
+    store.applyBatch({ devices, waits: changed, effects: deps.onEffects ? effects : [] }, new Date(at));
   }
 
-  /** Effects raised inside a batch may refer to a wait that had no id yet. */
-  function withIds(effects: Effect[], saved: Wait[]): Effect[] {
-    return effects.map((e) => {
-      if (e.wait.id !== null) return e;
-      const s = saved.find((w) => w.deviceId === e.wait.deviceId && w.geofenceId === e.wait.geofenceId && w.startedAt === e.wait.startedAt);
-      return s ? { ...e, wait: { ...e.wait, id: s.id } } : e;
-    });
+  /** Hands queued effects to the handler, oldest first. A failure keeps the row for a later cycle; never throws. */
+  async function drainOutbox(): Promise<void> {
+    if (!deps.onEffects) return;
+    for (const row of store.outboxPending(OUTBOX_BATCH)) {
+      if (aborted()) return;
+      if (row.attempts >= MAX_OUTBOX_ATTEMPTS || now() - row.createdAt > MAX_OUTBOX_AGE_MS) {
+        store.outboxDrop(row.id);
+        log("error", "wait.outbox.dropped", { waitId: row.effect.wait.id, attempts: row.attempts, ageMs: now() - row.createdAt });
+        continue;
+      }
+      store.outboxAttempt(row.id);
+      try {
+        await deps.onEffects([row.effect]);
+        store.outboxDone(row.id);
+      } catch (error) {
+        log("warn", "wait.outbox.failed", { waitId: row.effect.wait.id, attempts: row.attempts + 1, error });
+      }
+    }
   }
 
   async function cycle(): Promise<void> {
@@ -261,7 +279,6 @@ export function createDetector(deps: DetectorDeps): Detector {
     const replayIds = new Set(replayable.slice(0, replayCap).map((p) => p.deviceId));
     if (replayable.length > replayCap) log("warn", "wait.replay.capped", { wanted: replayable.length, cap: replayCap });
 
-    const effects: Effect[] = [];
     let replays = 0;
     for (const plan of plans) {
       throwIfAborted();
@@ -290,16 +307,14 @@ export function createDetector(deps: DetectorDeps): Detector {
       const result = processFixes(plan.state, before, fixes, ctx);
       const byId = new Map(before.map((w) => [w.id, w]));
       const changed = result.waits.filter((w) => w.id === null || JSON.stringify(byId.get(w.id)) !== JSON.stringify(w));
-      const saved = persist(changed, [{ state: result.device, positionId: plan.positionId }], nowMs);
-      effects.push(...withIds(result.effects, saved));
+      persist(changed, [{ state: result.device, positionId: plan.positionId }], nowMs, result.effects);
     }
 
     // 2) clock-driven exceeded check, 3) fleet reconciliation: both over the persisted state.
     const open = store.openWaits().filter((w) => !stale.has(w.deviceId) && !frozenGeofences.has(w.geofenceId));
     const ticked = tick(open, nowMs, loop, store.lastCycleAt());
     const tickChanged = ticked.waits.filter((w, i) => w !== open[i]);
-    persist(tickChanged, [], nowMs);
-    effects.push(...ticked.effects);
+    persist(tickChanged, [], nowMs, ticked.effects);
 
     const stillOpen = store.openWaits();
     const reconciled = reconcile(
@@ -312,18 +327,10 @@ export function createDetector(deps: DetectorDeps): Detector {
       nowMs,
     );
     const reconChanged = reconciled.waits.filter((w, i) => w !== stillOpen[i]);
-    persist(reconChanged, [], nowMs);
-    effects.push(...reconciled.effects);
+    persist(reconChanged, [], nowMs, reconciled.effects);
 
     store.setLastCycleAt(now());
     if (reconChanged.length) log("info", "wait.closed", { count: reconChanged.length });
-    if (effects.length && deps.onEffects) {
-      try {
-        deps.onEffects(effects);
-      } catch (error) {
-        log("error", "wait.effects.failed", { error });
-      }
-    }
   }
 
   function runOnce(): Promise<void> {
@@ -346,6 +353,8 @@ export function createDetector(deps: DetectorDeps): Detector {
         delay = backoffMs(kind, consecutiveFailures);
         log(kind === "transient" ? "warn" : "error", "wait.cycle.failed", { kind, consecutiveFailures, retryInMs: delay, error });
       } finally {
+        // Pending effects are retried every run, also while Traccar is failing.
+        await drainOutbox().catch((error) => log("error", "wait.outbox.error", { error }));
         current = null;
         arm(delay);
       }

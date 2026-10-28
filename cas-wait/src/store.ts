@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import type { DeviceState, EndReason, Wait } from "./machine";
+import type { DeviceState, Effect, EndReason, Wait } from "./machine";
 import { migrate } from "./migrations";
 import type { SensorConfig } from "./sensor";
 
@@ -32,6 +32,16 @@ export interface Batch {
   devices: StoredDevice[];
   /** New waits have `id: null`; the rest are updated by id. */
   waits: Wait[];
+  /** Queued in the outbox inside the same transaction, so a crash can never lose them. */
+  effects?: Effect[];
+}
+
+export interface OutboxRow {
+  id: number;
+  effect: Effect;
+  attempts: number;
+  /** Epoch ms. */
+  createdAt: number;
 }
 
 interface WaitRow {
@@ -268,8 +278,41 @@ export class WaitStore {
         if (d.state.fixTime === null) continue; // never seen: nothing to remember
         cursor.run(d.state.deviceId, d.positionId, iso(d.state.fixTime), d.state.sensor ? JSON.stringify(d.state.sensor) : null, JSON.stringify(d.state.inside));
       }
+      const queue = this.db.prepare("INSERT INTO outbox (payload, attempts, created_at) VALUES (?, 0, ?)");
+      for (const e of batch.effects ?? []) {
+        // An effect raised in the batch that created its wait has no id yet.
+        const owner =
+          e.wait.id !== null ? e.wait : saved.find((w) => w.deviceId === e.wait.deviceId && w.geofenceId === e.wait.geofenceId && w.startedAt === e.wait.startedAt);
+        const effect: Effect = { ...e, wait: { ...e.wait, id: owner?.id ?? e.wait.id } };
+        queue.run(JSON.stringify(effect), stamp);
+      }
       return saved;
     });
+  }
+
+  // --- effects outbox ---
+
+  outboxPending(limit: number): OutboxRow[] {
+    const rows = this.db.prepare("SELECT id, payload, attempts, created_at FROM outbox ORDER BY id LIMIT ?").all(limit) as {
+      id: number;
+      payload: string;
+      attempts: number;
+      created_at: string;
+    }[];
+    return rows.map((r) => ({ id: r.id, effect: JSON.parse(r.payload) as Effect, attempts: r.attempts, createdAt: Date.parse(r.created_at) }));
+  }
+
+  /** Counted BEFORE the delivery is tried, so a process that dies mid-delivery still burns an attempt. */
+  outboxAttempt(id: number): void {
+    this.db.prepare("UPDATE outbox SET attempts = attempts + 1 WHERE id = ?").run(id);
+  }
+
+  outboxDone(id: number): void {
+    this.db.prepare("DELETE FROM outbox WHERE id = ?").run(id);
+  }
+
+  outboxDrop(id: number): void {
+    this.outboxDone(id);
   }
 
   // --- detector bookkeeping ---
