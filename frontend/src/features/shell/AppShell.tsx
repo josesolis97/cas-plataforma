@@ -56,7 +56,7 @@ export function AppShell() {
 
   return (
     <div className="flex h-full flex-col bg-bg">
-      <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-line bg-surface-solid/95 px-2 backdrop-blur sm:gap-5 sm:px-4">
+      <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 max-sm:has-[[data-expiry-indicator]]:gap-1 border-b border-line bg-surface-solid/95 px-2 backdrop-blur sm:gap-5 sm:px-4">
         {/* El logo vuelve al inicio, como en cualquier sitio */}
         <Link
           to="/"
@@ -84,7 +84,8 @@ export function AppShell() {
           {(more.length > 0 || spill.length > 0) && <MoreMenu items={more} phoneItems={spill} />}
         </nav>
 
-        <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-4">
+        {/* En teléfono el indicador de vencimientos (si hay alertas) ocupa lugar: se aprietan los espacios para que el encabezado entre en 360px */}
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 max-sm:has-[[data-expiry-indicator]]:gap-0 sm:gap-4">
           <InstallButton className="max-sm:hidden" />
           <ExpiryIndicator />
           <NotificationsMenu />

@@ -14,14 +14,15 @@ export const useDeviceDocuments = (deviceId: number) =>
 
 /**
  * Fleet-wide list. The shell indicator and the Vencimientos page read this one cache entry.
- * It is long-lived, so it also refreshes on focus (only once stale) and every 30 min, but stops polling while it fails.
+ * It is long-lived, so it also refreshes on focus (only once stale) and every 30 min, but neither while it is failing:
+ * an error stays on screen until the user retries.
  */
 export const useExpiries = () =>
   useQuery({
     queryKey: ['documents', 'expiries'],
     queryFn: fetchExpiries,
     staleTime: 5 * 60_000,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: (q) => q.state.status !== 'error',
     refetchInterval: (q) => (q.state.status === 'error' ? false : 30 * 60_000),
     retry: false,
   })

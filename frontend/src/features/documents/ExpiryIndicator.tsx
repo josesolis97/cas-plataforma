@@ -16,7 +16,8 @@ export function ExpiryIndicator() {
       to={ALERTS_HREF}
       aria-label={label}
       title={label}
-      className="relative flex size-10 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-fg sm:size-8"
+      data-expiry-indicator
+      className="relative flex size-9 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-fg sm:size-8"
     >
       <FileClock className="size-4" />
       <span
