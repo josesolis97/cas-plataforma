@@ -2,7 +2,7 @@
 
 Site wait-time detection for the CAS platform. Read-only against Traccar: nothing in this service ever writes to it.
 
-The pure domain lives in `src/{wkt,geo,sensor,machine,localdate}.ts`. The runtime is the detector loop (`detector.ts`, `traccar.ts`, `store.ts`), the HTTP skeleton (`server.ts`, `session.ts`) and `main.ts`. The geofence config routes live in `geofenceRoutes.ts`, the sensor routes in `sensorRoutes.ts` and the live view in `liveRoutes.ts`; the other feature routes (report, push) arrive in later PRs.
+The pure domain lives in `src/{wkt,geo,sensor,machine,localdate}.ts`. The runtime is the detector loop (`detector.ts`, `traccar.ts`, `store.ts`), the HTTP skeleton (`server.ts`, `session.ts`) and `main.ts`. The geofence config routes live in `geofenceRoutes.ts`, the sensor routes in `sensorRoutes.ts` and the live view in `liveRoutes.ts`; the report in `reportRoutes.ts` and the 12-month purge in `retention.ts`; the push routes arrive in a later PR.
 
 ## Runtime
 
@@ -37,6 +37,10 @@ Every `WAIT_POLL_MS`, one cycle at a time: `devices?all=true`, `geofences?all=tr
 ### Known miss
 
 A unit that enters AND leaves a controlled geofence between two polls with no containment change visible in the latest position is not detected: replay is only triggered by a containment change or an open sensor-mode wait.
+
+### Retention
+
+`retention.ts` deletes CLOSED waits whose exit (`ended_at`) is older than 12 calendar months before today in `WAIT_TZ` (local midnight, `retentionCutoff`) together with their pending outbox rows, once at start and then every 24 h. Open waits are never purged. It logs `wait.retention.done` with the counts and the cutoff; a failure is logged and never stops the service.
 
 ### Backups
 
@@ -76,6 +80,7 @@ Rollback: remove the `wait` service and the `/wait-api/` location in `frontend/n
 | `PUT /wait-api/devices/:id/sensor` | administrator without `readonly`, device visible (fresh) | Body `{attributeKey, mode:"equals"\|"rising", value:boolean\|number\|string}`. Key: `[A-Za-z_][A-Za-z0-9_]*`, max 64, never an `Object.prototype` member. String value: non-empty, max 64; numbers finite. Errors: `invalid_body`, `invalid_attribute_key`/`invalid_mode`/`invalid_value` (with `field`); nothing is saved on error. Changing the key forgets the device's stored previous value. A change applies to later fixes only; it never alters an open wait's `sensor_at`. |
 | `DELETE /wait-api/devices/:id/sensor` | administrator without `readonly`, device visible | 204, idempotent. Also forgets the stored previous value. |
 | `GET /wait-api/waits/live` | any session | `{asOf, detector:{enabled}, counts:{waiting, exceeded}, items}`. Items: every open wait of a unit the caller sees, then (`status:"closed"`) the waits that ended by `exit` within the last 10 minutes (the merge window; the unit may still come back). Each item: `id, status, deviceId, deviceName, geofenceId, geofenceName, startedAt, sensorAt, endedAt, waitMinutes, thresholdMin, exceeded, phase (waiting\|operation), noSignal, lowConfidence`. Visibility follows the DEVICE; when the caller cannot see the geofence its name is `Geocerca de otro cliente` and `geofenceId` is `null`. `counts` cover OPEN waits only, computed after that filtering (`exceeded` = the open ones already marked exceeded). `noSignal` = open and the device's last position of any kind is more than 2 h old. `detector.enabled` is false while the service token is not configured (the reason is not exposed). |
+| `GET /wait-api/waits` | any session | The report. Query: `from`, `to` (required, `YYYY-MM-DD`, Buenos Aires days of the ENTRY time, at most 92 days inclusive), `deviceId`, `geofenceId` (repeatable or comma-separated), `exceeded=1`, `sinOperacion=1`. Filters combine with AND. Answer `{truncated, items}`, newest entry first, at most 5000 items (`truncated:true` when more matched). Each item: `id, status, deviceId, deviceName, geofenceId, geofenceName, startedAt, sensorAt, endedAt, waitMinutes, operationMinutes, thresholdMin (the wait's snapshot), exceeded, sinOperacion, lowConfidence, endReason`. Visibility follows the DEVICE and is applied before the cap; an invisible geofence keeps the row with the name `Geocerca de otro cliente` and `geofenceId: null`; filtering by an id the caller cannot see returns nothing. Errors: `400 invalid_date`, `invalid_range` (from after to), `range_too_large`, `invalid_id`, `invalid_filter`. |
 
 Sensor routes answer `403 admin_only` to non-admins before looking at the device, so an id cannot be probed. For writes the order is: `readonly` 403 first, then `admin_only` 403 (a readonly non-admin gets `readonly`). The attributes list leaves out numbers whose absolute value exceeds 1e15 (IMEI-like ids) and flags strings cut at 64 characters with `truncated:true`: the same limits PUT enforces. `true`, `"true"` and `"True"` trigger identically (the sensor compares text, case-insensitively and numerically).
 

@@ -248,6 +248,40 @@ export class WaitStore {
     return rows.map(toWait);
   }
 
+  /**
+   * The report query: waits that ENTERED in `[fromIso, toIso)`, newest entry first, restricted to the given devices (and
+   * geofences when `geofenceIds` is not null) BEFORE the limit, so rows the caller cannot see never use up the cap.
+   * An empty id list matches nothing.
+   */
+  reportWaits(q: { fromIso: string; toIso: string; deviceIds: number[]; geofenceIds: number[] | null; exceededOnly: boolean; sinOperacionOnly: boolean; limit: number }): Wait[] {
+    if (q.deviceIds.length === 0 || q.geofenceIds?.length === 0) return [];
+    const marks = (ids: number[]) => ids.map(() => "?").join(",");
+    const where = ["started_at >= ?", "started_at < ?", `device_id IN (${marks(q.deviceIds)})`];
+    const args: (string | number)[] = [q.fromIso, q.toIso, ...q.deviceIds];
+    if (q.geofenceIds) {
+      where.push(`geofence_id IN (${marks(q.geofenceIds)})`);
+      args.push(...q.geofenceIds);
+    }
+    if (q.exceededOnly) where.push("exceeded_at IS NOT NULL");
+    if (q.sinOperacionOnly) where.push("sin_operacion = 1");
+    const rows = this.db.prepare(`SELECT * FROM waits WHERE ${where.join(" AND ")} ORDER BY started_at DESC, id DESC LIMIT ?`).all(...args, q.limit) as unknown as WaitRow[];
+    return rows.map(toWait);
+  }
+
+  /**
+   * Retention: deletes the CLOSED waits that ended before `cutoffMs` together with their pending outbox rows, in one
+   * transaction. Open waits are never touched. Returns what was removed.
+   */
+  purgeClosedBefore(cutoffMs: number): { waits: number; outbox: number } {
+    const cutoff = new Date(cutoffMs).toISOString();
+    return this.tx(() => {
+      const old = "SELECT id FROM waits WHERE status = 'closed' AND ended_at < ?";
+      const outbox = this.db.prepare(`DELETE FROM outbox WHERE json_extract(payload, '$.wait.id') IN (${old})`).run(cutoff).changes;
+      const waits = this.db.prepare("DELETE FROM waits WHERE status = 'closed' AND ended_at < ?").run(cutoff).changes;
+      return { waits: Number(waits), outbox: Number(outbox) };
+    });
+  }
+
   /** The device's open waits plus the latest closed wait of each geofence (the merge candidates). */
   waitsForDevice(deviceId: number): Wait[] {
     const rows = this.db
