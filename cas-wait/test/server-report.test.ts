@@ -254,3 +254,36 @@ test("the threshold column is the snapshot stored on the wait", async () => {
     assert.deepEqual((await report(h, DAY)).json.items.map((i: any) => i.thresholdMin), [15, 45]);
   });
 });
+
+test("the upper day boundary is exact to the millisecond: 02:59:59.999Z is still the 27th, 03:00:00.000Z is the 28th", async () => {
+  await withReport(async (h) => {
+    seed(h, [
+      wait({ startedAt: at("2026-10-28T02:59:59.999Z"), endedAt: at("2026-10-28T04:00:00Z") }),
+      wait({ startedAt: at("2026-10-28T03:00:00.000Z"), endedAt: at("2026-10-28T04:00:00Z") }),
+      wait({ startedAt: at("2026-10-27T02:59:59.999Z"), endedAt: at("2026-10-27T04:00:00Z") }), // the 26th
+    ]);
+    const on = async (d: string) => (await report(h, `from=${d}&to=${d}`)).json.items.map((i: any) => i.startedAt);
+    assert.deepEqual(await on("2026-10-27"), ["2026-10-28T02:59:59.999Z"]);
+    assert.deepEqual(await on("2026-10-28"), ["2026-10-28T03:00:00.000Z"]);
+    assert.deepEqual(await on("2026-10-26"), ["2026-10-27T02:59:59.999Z"]);
+  });
+});
+
+test("an empty or blank id filter is refused instead of meaning 'all'", async () => {
+  await withReport(async (h) => {
+    seed(h, [wait()]);
+    for (const q of ["deviceId=", "deviceId=1,", "geofenceId=", "deviceId=,"]) {
+      const res = await report(h, `${DAY}&${q}`);
+      assert.deepEqual([q, res.status, res.json.error], [q, 400, "invalid_id"]);
+    }
+    assert.equal((await report(h, `${DAY}&deviceId=1`)).json.items.length, 1);
+  });
+});
+
+test("duplicated ids do not duplicate rows", async () => {
+  await withReport(async (h) => {
+    seed(h, [wait()]);
+    const items = (await report(h, `${DAY}&deviceId=1&deviceId=1,1&geofenceId=10,10`)).json.items;
+    assert.equal(items.length, 1);
+  });
+});

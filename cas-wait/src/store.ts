@@ -269,15 +269,18 @@ export class WaitStore {
   }
 
   /**
-   * Retention: deletes the CLOSED waits that ended before `cutoffMs` together with their pending outbox rows, in one
-   * transaction. Open waits are never touched. Returns what was removed.
+   * Retention, one batch: deletes up to `limit` CLOSED waits that ended before `cutoffMs` (oldest first) together with
+   * their pending outbox rows, in one short transaction. Open waits are never touched. Callers loop until `waits` is 0.
    */
-  purgeClosedBefore(cutoffMs: number): { waits: number; outbox: number } {
+  purgeBatch(cutoffMs: number, limit: number): { waits: number; outbox: number } {
     const cutoff = new Date(cutoffMs).toISOString();
     return this.tx(() => {
-      const old = "SELECT id FROM waits WHERE status = 'closed' AND ended_at < ?";
-      const outbox = this.db.prepare(`DELETE FROM outbox WHERE json_extract(payload, '$.wait.id') IN (${old})`).run(cutoff).changes;
-      const waits = this.db.prepare("DELETE FROM waits WHERE status = 'closed' AND ended_at < ?").run(cutoff).changes;
+      // INDEXED BY: without table statistics SQLite prefers waits_status_device and sorts every closed wait
+      const ids = (this.db.prepare("SELECT id FROM waits INDEXED BY waits_closed_ended WHERE status = 'closed' AND ended_at < ? ORDER BY ended_at LIMIT ?").all(cutoff, limit) as { id: number }[]).map((r) => r.id);
+      if (ids.length === 0) return { waits: 0, outbox: 0 };
+      const marks = ids.map(() => "?").join(",");
+      const outbox = this.db.prepare(`DELETE FROM outbox WHERE json_extract(payload, '$.wait.id') IN (${marks})`).run(...ids).changes;
+      const waits = this.db.prepare(`DELETE FROM waits WHERE id IN (${marks})`).run(...ids).changes;
       return { waits: Number(waits), outbox: Number(outbox) };
     });
   }
