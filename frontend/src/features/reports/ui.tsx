@@ -12,11 +12,12 @@ const TABS = [
   { to: '/reports', label: 'Geocercas' },
   { to: '/reports/km', label: 'Kilometraje' },
   { to: '/reports/route', label: 'Recorrido' },
+  { to: '/reports/waits', label: 'Tiempos de espera' },
 ]
 
 export function ReportTabs() {
   return (
-    <nav className="glass flex w-fit gap-1 rounded-xl p-1">
+    <nav className="glass flex w-fit max-w-full gap-1 overflow-x-auto rounded-xl p-1">
       {TABS.map((t) => (
         <NavLink
           key={t.to}
@@ -24,7 +25,7 @@ export function ReportTabs() {
           end
           className={({ isActive }) =>
             cn(
-              'rounded-lg px-3 py-1.5 text-xs font-medium transition-all',
+              'shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-all',
               isActive ? 'bg-brand/15 text-brand' : 'text-muted hover:text-fg',
             )
           }

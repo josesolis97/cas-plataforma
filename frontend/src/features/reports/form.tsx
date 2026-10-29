@@ -2,6 +2,7 @@ import { Search } from 'lucide-react'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import type { dayjs } from '@/lib/format'
 import { presetRange, type PeriodPreset } from './period'
 import { Field } from './ui'
 
@@ -10,10 +11,13 @@ export function PeriodPresets({
   presets,
   format,
   onPick,
+  now,
 }: {
   presets: readonly PeriodPreset[]
   format: string
   onPick: (range: { from: string; to: string }) => void
+  /** "Now" for the presets; defaults to this device's clock */
+  now?: ReturnType<typeof dayjs>
 }) {
   return (
     <div className="flex flex-wrap gap-1.5">
@@ -22,7 +26,7 @@ export function PeriodPresets({
           type="button"
           key={p.label}
           className="rounded-full border border-line bg-elevated px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:border-brand/40 hover:text-brand"
-          onClick={() => onPick(presetRange(p, format))}
+          onClick={() => onPick(presetRange(p, format, now))}
         >
           {p.label}
         </button>
