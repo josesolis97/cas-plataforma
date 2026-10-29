@@ -8,6 +8,7 @@ import {
   isOver,
   parseGeofence,
   progress,
+  progressText,
   serverNow,
   waitAlertLabel,
   waitMs,
@@ -163,5 +164,17 @@ describe('waitAlertLabel', () => {
   it('speaks in singular and plural', () => {
     expect(waitAlertLabel(1)).toBe('1 espera superó el tiempo máximo')
     expect(waitAlertLabel(3)).toBe('3 esperas superaron el tiempo máximo')
+  })
+})
+
+describe('progressText', () => {
+  it('says how much of the limit has been used', () => {
+    expect(progressText(item(), ASOF)).toBe('20 min de 30 min')
+  })
+  it('announces the overage once past the limit', () => {
+    expect(progressText(item(), ASOF + 15 * MIN)).toBe('35 min de 30 min, 5 min por encima del límite')
+  })
+  it('announces an exceeded wait that is still within the limit on this clock', () => {
+    expect(progressText(item({ exceeded: true }), ASOF)).toBe('20 min de 30 min, límite superado')
   })
 })

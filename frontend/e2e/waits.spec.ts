@@ -88,7 +88,7 @@ async function fakeLive(page: Page, initial: Spec[], opts: { detector?: boolean;
 }
 
 const rows = (page: Page) => page.getByRole('list').getByRole('listitem').filter({ has: page.getByRole('link') })
-const row = (page: Page, name: string) => page.getByRole('listitem', { name: new RegExp(`^${name}`) })
+const row = (page: Page, name: string) => rows(page).filter({ has: page.getByRole('link', { name }) })
 const indicator = (page: Page) => page.getByRole('link', { name: /superó el tiempo máximo|superaron el tiempo máximo/ })
 
 test.describe('Esperando page', () => {
@@ -103,8 +103,12 @@ test.describe('Esperando page', () => {
     await fakeLive(page, FLEET())
     await page.goto('/esperando')
     await expect(rows(page)).toHaveCount(4)
-    const names = await rows(page).evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))
-    expect(names).toEqual(['Camión Mercedes Planta Norte', 'Furgón Renault Planta Norte', `Camioneta Toyota ${HIDDEN}`, 'Utilitario Fiat Depósito Sur'])
+    const texts = await rows(page).allInnerTexts()
+    const order = [['Camión Mercedes', 'Planta Norte'], ['Furgón Renault', 'Planta Norte'], ['Camioneta Toyota', HIDDEN], ['Utilitario Fiat', 'Depósito Sur']]
+    order.forEach(([unit, geofence], i) => {
+      expect(texts[i]).toContain(unit)
+      expect(texts[i]).toContain(geofence)
+    })
 
     const over = row(page, 'Camión Mercedes')
     await expect(over).toHaveAttribute('data-wait-tone', 'over')
@@ -120,6 +124,7 @@ test.describe('Esperando page', () => {
     await expect(waiting).toContainText('20 min de espera')
     await expect(waiting).toContainText('Hora de entrada aproximada')
     await expect(waiting.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '20')
+    await expect(waiting.getByRole('progressbar')).toHaveAttribute('aria-valuetext', '20 min de 30 min')
 
     const operating = row(page, 'Camioneta Toyota')
     await expect(operating).toHaveAttribute('data-wait-tone', 'operation')
@@ -131,7 +136,7 @@ test.describe('Esperando page', () => {
     await expect(closed).toHaveAttribute('data-wait-status', 'closed')
     await expect(closed).toContainText('Salió hace 3 min')
     await expect(closed).toContainText('Salió')
-    await expect(page.getByText('3 unidades esperando · 1 pasada del límite')).toBeVisible()
+    await expect(page.getByRole('status')).toHaveText('3 unidades esperando · 1 pasada del límite')
   })
 
   test('the indicator counts open waits over the limit and takes you to the filtered list', async ({ page }) => {
@@ -187,6 +192,7 @@ test.describe('Esperando page', () => {
     await page.clock.fastForward(3 * MIN)
     await expect(r).toContainText('31 min de espera')
     await expect(r).toHaveAttribute('data-wait-tone', 'over')
+    await expect(r.getByRole('progressbar')).toHaveAttribute('aria-valuetext', '31 min de 30 min, 1 min por encima del límite')
   })
 
   test('shows a spinner while loading', async ({ page }) => {
@@ -241,7 +247,7 @@ test.describe('detector disabled', () => {
     test('explains why there is nothing to show', async ({ page }) => {
       await fakeLive(page, [], { detector: false })
       await page.goto('/esperando')
-      await expect(page.getByRole('note')).toHaveText('La detección está desactivada: falta configurar el token del servicio.')
+      await expect(page.getByRole('note')).toHaveText('La detección está desactivada. Revisá la configuración del servicio cas-wait.')
       await expect(page.getByText('No hay unidades esperando ahora.')).toBeVisible()
     })
   })
@@ -252,7 +258,7 @@ test.describe('detector disabled', () => {
       await page.goto('/esperando')
       await expect(page.getByText('No hay unidades esperando ahora.')).toBeVisible()
       await expect(page.getByRole('note')).toHaveCount(0)
-      await expect(page.getByText(/token del servicio/)).toHaveCount(0)
+      await expect(page.getByText(/cas-wait/)).toHaveCount(0)
     })
   })
 })

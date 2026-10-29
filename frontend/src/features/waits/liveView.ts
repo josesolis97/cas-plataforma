@@ -35,6 +35,15 @@ export function progress(w: LiveWait, now: number): number {
   return Math.min(1, waitMs(w, now) / (w.thresholdMin * MIN))
 }
 
+/** Spoken form of the progress bar: the wait against the limit, and the overage when there is one */
+export function progressText(w: LiveWait, now: number): string {
+  const ms = waitMs(w, now)
+  const limit = w.thresholdMin * MIN
+  const base = `${formatWait(ms)} de ${formatWait(limit)}`
+  if (ms > limit) return `${base}, ${formatWait(ms - limit)} por encima del límite`
+  return w.exceeded ? `${base}, límite superado` : base
+}
+
 /** "45 min", "1 h", "1 h 5 min" */
 export function formatWait(ms: number): string {
   const total = Math.max(0, Math.floor(ms / MIN))

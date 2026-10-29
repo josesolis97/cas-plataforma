@@ -10,7 +10,7 @@ import { dayjs } from '@/lib/format'
 import { errorText } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import { useLiveWaits } from './hooks'
-import { exitedText, filterLive, formatWait, geofenceOptions, isOver, parseGeofence, progress, serverNow, waitMs } from './liveView'
+import { exitedText, filterLive, formatWait, geofenceOptions, isOver, parseGeofence, progress, progressText, serverNow, waitMs } from './liveView'
 import type { LiveWait } from './service'
 
 /** How often the minutes advance on screen between polls */
@@ -43,6 +43,12 @@ export function WaitsPage() {
   const filtered = q.data ? filterLive(items, { over, geofence }, now) : []
   const options = geofenceOptions(items)
   const filtering = over || geofence !== ''
+  // One live region, always mounted: it announces only when the counts change (a region that appears with the data would not)
+  const summary = q.data
+    ? `${q.data.counts.waiting === 1 ? '1 unidad esperando' : `${q.data.counts.waiting} unidades esperando`}${
+        q.data.counts.exceeded > 0 ? ` · ${q.data.counts.exceeded} pasada${q.data.counts.exceeded === 1 ? '' : 's'} del límite` : ''
+      }`
+    : ''
   const clear = () => setParams({}, { replace: true })
 
   return (
@@ -53,10 +59,14 @@ export function WaitsPage() {
           <p className="text-xs text-muted">Unidades que esperan en una geocerca controlada, de la que más espera a la que menos.</p>
         </div>
 
+        <p className="sr-only" role="status" aria-live="polite">
+          {summary}
+        </p>
+
         {q.data && !q.data.detector.enabled && isAdmin && (
           <div role="note" className="flex items-start gap-2 rounded-xl border border-line bg-elevated px-3 py-2 text-xs text-muted">
             <Info className="mt-px size-4 shrink-0" />
-            <span>La detección está desactivada: falta configurar el token del servicio.</span>
+            <span>La detección está desactivada. Revisá la configuración del servicio cas-wait.</span>
           </div>
         )}
 
@@ -108,10 +118,7 @@ export function WaitsPage() {
                 </button>
               </div>
             )}
-            <p className="text-xs text-muted" aria-live="polite">
-              {q.data.counts.waiting === 1 ? '1 unidad esperando' : `${q.data.counts.waiting} unidades esperando`}
-              {q.data.counts.exceeded > 0 && ` · ${q.data.counts.exceeded} pasada${q.data.counts.exceeded === 1 ? '' : 's'} del límite`}
-            </p>
+            <p className="text-xs text-muted">{summary}</p>
             {items.length === 0 ? (
               <Empty>No hay unidades esperando ahora.</Empty>
             ) : filtered.length === 0 ? (
@@ -163,7 +170,6 @@ function Row({ wait: w, now }: { wait: LiveWait; now: number }) {
   return (
     <li
       className={cn('glass space-y-2 rounded-2xl p-3 sm:p-4', closed && 'opacity-70')}
-      aria-label={`${w.deviceName} ${w.geofenceName}`}
       data-wait-status={w.status}
       data-wait-tone={tone}
     >
@@ -200,6 +206,7 @@ function Row({ wait: w, now }: { wait: LiveWait; now: number }) {
           aria-valuemin={0}
           aria-valuemax={w.thresholdMin}
           aria-valuenow={Math.min(w.thresholdMin, Math.floor(ms / 60_000))}
+          aria-valuetext={progressText(w, now)}
           className="h-1.5 overflow-hidden rounded-full bg-line"
         >
           <div className="h-full rounded-full" style={{ width: `${Math.round(bar * 100)}%`, backgroundColor: color }} />
