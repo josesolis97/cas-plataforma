@@ -1,4 +1,4 @@
-import { ClipboardList, FileClock, History, Link2, MoreHorizontal, Radio, ShieldCheck, Users, WifiOff } from 'lucide-react'
+import { ClipboardList, FileClock, History, Hourglass, Link2, MoreHorizontal, Radio, ShieldCheck, Users, WifiOff } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { isUnreachable } from '@/api'
@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { trackVisit } from '@/features/audit/track'
 import { RETRY_UNREACHABLE_MS, useSession } from '@/features/auth/hooks'
 import { ExpiryIndicator } from '@/features/documents/ExpiryIndicator'
+import { WaitIndicator } from '@/features/waits/WaitIndicator'
 import { useLiveConnection, useNow } from '@/features/live/useLiveConnection'
 import { NotificationsMenu } from '@/features/notifications/NotificationsMenu'
 import { useAlertSound } from '@/features/notifications/alertSound'
@@ -36,6 +37,7 @@ const NAV_ICONS: Record<NavPath, React.ReactNode> = {
   '/fleet': <Users />,
   '/shared': <Link2 />,
   '/expiries': <FileClock />,
+  '/esperando': <Hourglass />,
   '/audit': <ShieldCheck />,
 }
 const NAV = NAV_ITEMS.map((i) => ({ ...i, icon: NAV_ICONS[i.to] }))
@@ -56,7 +58,7 @@ export function AppShell() {
 
   return (
     <div className="flex h-full flex-col bg-bg">
-      <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 max-sm:has-[[data-expiry-indicator]]:gap-1 border-b border-line bg-surface-solid/95 px-2 backdrop-blur sm:gap-5 sm:px-4">
+      <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 max-sm:has-[[data-expiry-indicator],[data-wait-indicator]]:gap-1 border-b border-line bg-surface-solid/95 px-2 backdrop-blur sm:gap-5 sm:px-4">
         {/* El logo vuelve al inicio, como en cualquier sitio */}
         <Link
           to="/"
@@ -84,10 +86,11 @@ export function AppShell() {
           {(more.length > 0 || spill.length > 0) && <MoreMenu items={more} phoneItems={spill} />}
         </nav>
 
-        {/* En teléfono el indicador de vencimientos (si hay alertas) ocupa lugar: se aprietan los espacios para que el encabezado entre en 360px */}
-        <div className="ml-auto flex shrink-0 items-center gap-1.5 max-sm:has-[[data-expiry-indicator]]:gap-0 sm:gap-4">
+        {/* En teléfono los indicadores de vencimientos y esperas (si hay alertas) ocupa lugar: se aprietan los espacios para que el encabezado entre en 360px */}
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 max-sm:has-[[data-expiry-indicator],[data-wait-indicator]]:gap-0 sm:gap-4">
           <InstallButton className="max-sm:hidden" />
           <ExpiryIndicator />
+          <WaitIndicator />
           <NotificationsMenu />
           <SocketStatus />
           <Clock />
@@ -221,7 +224,8 @@ function SocketStatus() {
   const meta = SOCKET_META[socket]
   return (
     <span
-      className="flex items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-medium"
+      // En teléfono, con los dos indicadores (vencimientos y esperas) a la vista, el encabezado no entra en 360px: el punto se oculta (el aviso de corte de conexión sigue sobre el mapa)
+      className="flex items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-medium max-sm:[div:has([data-expiry-indicator]):has([data-wait-indicator])>&]:hidden"
       style={{
         color: meta.color,
         borderColor: `color-mix(in srgb, ${meta.color} 30%, transparent)`,
