@@ -40,12 +40,39 @@ test("session: 401/404 or a malformed body is null, other failures are upstream 
   await assert.rejects(fake(() => { throw new TypeError("down"); }).user.session("c"), UpstreamError);
 });
 
-test("canSeeDevice: GET /api/devices?id= with the user's cookie", async () => {
-  const { user, calls } = fake((u) => json(u.searchParams.get("id") === "7" ? [{ id: 7 }] : []));
+test("canSeeDevice: membership in the caller's own GET /api/devices?all=true list, never the ?id= form", async () => {
+  const { user, calls } = fake((u) => json(u.pathname === "/api/devices" ? [{ id: 7 }] : []));
   assert.equal(await user.canSeeDevice("c", 7), true);
   assert.equal(await user.canSeeDevice("c", 8), false);
-  assert.equal(calls[0]!.url, "http://traccar.test/api/devices?id=7");
-  assert.ok(calls.every((c) => c.method === "GET" && c.cookie === "c"));
+  assert.ok(calls.every((c) => c.url === "http://traccar.test/api/devices?all=true" && c.method === "GET" && c.cookie === "c"));
+  assert.ok(calls.every((c) => !c.url.includes("id=")));
+});
+
+// Models Traccar 6.16: without `all` (and with ?id=) the permission filter applies even to admins; all=true gives admins everything.
+function traccarModel(administrator: boolean) {
+  return (u: URL) => {
+    if (u.pathname === "/api/session") return json({ id: 1, name: "U", administrator });
+    if (u.pathname !== "/api/devices") return json([], 404);
+    const linked = [{ id: 1, name: "Linked" }];
+    return json(administrator && u.searchParams.get("all") === "true" ? [...linked, { id: 2, name: "Unlinked" }] : linked);
+  };
+}
+
+test("an administrator sees a device that is not linked to them (all=true lists it; the ?id= form would not)", async () => {
+  const { user } = fake(traccarModel(true));
+  await user.session("c");
+  assert.equal(await user.canSeeDevice("c", 2), true);
+  assert.equal(await user.canSeeDevice("c", 2, { fresh: true }), true);
+  assert.deepEqual((await user.visibleDevices("c")).map((d) => d.id), [1, 2]);
+});
+
+test("a non-administrator still does not see a device that is not linked to them", async () => {
+  const { user } = fake(traccarModel(false));
+  await user.session("c");
+  assert.equal(await user.canSeeDevice("c", 2), false);
+  assert.equal(await user.canSeeDevice("c", 2, { fresh: true }), false);
+  assert.equal(await user.canSeeDevice("c", 1), true);
+  assert.deepEqual((await user.visibleDevices("c")).map((d) => d.id), [1]);
 });
 
 test("canSeeDevice: 403/404 mean no access, an unexpected id in the answer does not grant it", async () => {
@@ -60,11 +87,11 @@ test("visibleDevices: ids and names", async () => {
   assert.deepEqual(await user.visibleDevices("c"), [{ id: 1, name: "A" }, { id: 2, name: "B" }, { id: 3, name: "" }]);
 });
 
-test("visibleDevices: one GET /api/devices", async () => {
+test("visibleDevices: one GET /api/devices?all=true", async () => {
   const { user, calls } = fake(() => json([{ id: 1 }, { id: 2 }, { name: "bad" }]));
   assert.deepEqual((await user.visibleDevices("c")).map((d) => d.id), [1, 2]);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0]!.url, "http://traccar.test/api/devices");
+  assert.equal(calls[0]!.url, "http://traccar.test/api/devices?all=true");
 });
 
 const sessionBody = { id: 3, name: "Ana", readonly: false };
@@ -78,7 +105,7 @@ test("cache: the session and the device list are reused within the TTL, per cook
   await user.visibleDevices("a");
   assert.equal(await user.canSeeDevice("a", 1), true);
   assert.equal(await user.canSeeDevice("a", 2), false);
-  assert.deepEqual(calls.map((c) => c.url), ["http://traccar.test/api/session", "http://traccar.test/api/devices"]);
+  assert.deepEqual(calls.map((c) => c.url), ["http://traccar.test/api/session", "http://traccar.test/api/devices?all=true"]);
   await user.session("b");
   assert.equal(calls.length, 3);
   t += 9_999;
@@ -154,7 +181,7 @@ test("fresh canSeeDevice ignores the cached device list", async () => {
   visible = [];
   assert.equal(await user.canSeeDevice("c", 1), true);
   assert.equal(await user.canSeeDevice("c", 1, { fresh: true }), false);
-  assert.equal(calls.at(-1)!.url, "http://traccar.test/api/devices?id=1");
+  assert.equal(calls.at(-1)!.url, "http://traccar.test/api/devices?all=true");
 });
 
 test("visibleDevices: a 401/403 from Traccar means an empty list, 5xx fails closed", async () => {

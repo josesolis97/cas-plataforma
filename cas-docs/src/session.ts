@@ -22,9 +22,9 @@ export interface Fresh {
 export interface UserTraccar {
   /** Resolves the caller by forwarding their cookie to GET /api/session; null when there is no valid session. */
   session(cookie: string | undefined, opts?: Fresh): Promise<UserSession | null>;
-  /** Whether the user can see the device, asked with the USER's cookie (GET /api/devices?id=). */
+  /** Whether the user can see the device, asked with the USER's cookie (GET /api/devices?all=true). */
   canSeeDevice(cookie: string, deviceId: number, opts?: Fresh): Promise<boolean>;
-  /** Every device the user can see (GET /api/devices), sorted by id. */
+  /** Every device the user can see (GET /api/devices?all=true), sorted by id. */
   visibleDevices(cookie: string): Promise<{ id: number; name: string }[]>;
 }
 
@@ -112,6 +112,18 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
       .sort((a, b) => a.id - b.id);
   }
 
+  // Without `all`, Traccar lists only the devices LINKED to the user, even for administrators; with `all=true` an administrator
+  // gets every device and anyone else gets the same permission-filtered list, so `all=true` is safe for every role and is what
+  // lets an administrator see unlinked units. The `?id=` form always applies the permission filter and ignores `all`: never
+  // used for visibility. A fresh read replaces the cached list.
+  async function deviceList(cookie: string, opts?: Fresh): Promise<{ id: number; name: string }[]> {
+    const hit = cached(cookie);
+    if (hit?.devices && !opts?.fresh) return hit.devices;
+    const list = (await devices("/api/devices?all=true", cookie)) ?? [];
+    if (hit) hit.devices = list;
+    return list;
+  }
+
   return {
     async session(cookie, opts) {
       if (!cookie) return null;
@@ -137,17 +149,11 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
     },
 
     async canSeeDevice(cookie, deviceId, opts) {
-      const hit = opts?.fresh ? null : cached(cookie);
-      if (hit?.devices) return hit.devices.some((d) => d.id === deviceId);
-      return ((await devices(`/api/devices?id=${deviceId}`, cookie)) ?? []).some((d) => d.id === deviceId);
+      return (await deviceList(cookie, opts)).some((d) => d.id === deviceId);
     },
 
     async visibleDevices(cookie) {
-      const hit = cached(cookie);
-      if (hit?.devices) return hit.devices;
-      const list = (await devices("/api/devices", cookie)) ?? [];
-      if (hit) hit.devices = list;
-      return list;
+      return deviceList(cookie);
     },
   };
 }
