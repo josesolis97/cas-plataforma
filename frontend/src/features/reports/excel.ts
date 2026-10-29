@@ -37,8 +37,8 @@ export const xlsxDate = (ymd: string): Cell => ({
 /** Km with two decimals, still a number so it can be summed */
 export const xlsxKm = (km: number): Cell => ({ value: km, type: Number, format: '#,##0.00' })
 
-/** Duración como tiempo de Excel ([h]:mm:ss): se puede sumar y filtrar */
-export const xlsxDuration = (ms: number): Cell => ({ value: ms / 86_400_000, type: Number, format: '[h]:mm:ss' })
+/** Duración como tiempo de Excel ([h]:mm:ss, o el formato dado): se puede sumar y filtrar */
+export const xlsxDuration = (ms: number, format = '[h]:mm:ss'): Cell => ({ value: ms / 86_400_000, type: Number, format })
 
 export async function downloadXlsx(fileName: string, sheets: XlsxSheet[]) {
   const { default: writeXlsxFile } = await import('write-excel-file/browser')

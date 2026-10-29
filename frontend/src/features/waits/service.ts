@@ -76,6 +76,51 @@ export interface LiveWaits {
   items: LiveWait[]
 }
 
+export type WaitEndReason = 'exit' | 'closed_by_config' | 'device_removed'
+
+/** One row of the "Tiempos de espera" report: the ten columns plus the end reason and the approximate flag */
+export interface WaitReportRow {
+  id: number
+  status: 'open' | 'closed'
+  deviceId: number
+  deviceName: string
+  /** null when the caller cannot see the geofence */
+  geofenceId: number | null
+  /** "Geocerca de otro cliente" when the caller cannot see it */
+  geofenceName: string
+  startedAt: string
+  sensorAt: string | null
+  /** null while the wait is open */
+  endedAt: string | null
+  waitMinutes: number
+  /** null when the unit has no sensor or it never fired */
+  operationMinutes: number | null
+  /** The limit the wait had when it opened */
+  thresholdMin: number
+  exceeded: boolean
+  sinOperacion: boolean
+  lowConfidence: boolean
+  endReason: WaitEndReason | null
+}
+
+export interface WaitReport {
+  /** More waits matched than the cap: items are the newest ones */
+  truncated: boolean
+  items: WaitReportRow[]
+}
+
+export interface WaitReportQuery {
+  /** Buenos Aires calendar days, YYYY-MM-DD, on the ENTRY time */
+  from: string
+  to: string
+  /** null: every unit the caller sees */
+  deviceIds: number[] | null
+  /** null: every geofence */
+  geofenceId: number | null
+  exceeded: boolean
+  sinOperacion: boolean
+}
+
 /** Error answered by the service as `{ error: code }`; `reason` keeps that code so the UI can pick a message */
 export class WaitsError extends ApiError {
   readonly reason: string
@@ -113,6 +158,15 @@ const UNIT_MESSAGES: Record<string, string> = {
 
 /** The live list only reads: the generic "geofence" wording would be wrong */
 const LIVE_MESSAGES: Record<string, string> = {
+  traccar_unavailable: 'No se pudo verificar tu acceso. Probá de nuevo en unos minutos.',
+}
+
+/** The report validates its range and filters */
+const REPORT_MESSAGES: Record<string, string> = {
+  invalid_date: 'Las fechas no son válidas.',
+  invalid_range: 'La fecha "hasta" debe ser posterior o igual a "desde".',
+  range_too_large: 'El rango máximo es de 92 días.',
+  invalid_filter: GENERIC_INVALID,
   traccar_unavailable: 'No se pudo verificar tu acceso. Probá de nuevo en unos minutos.',
 }
 
@@ -200,5 +254,17 @@ export async function fetchLiveWaits(): Promise<LiveWaits> {
     typeof body.detector?.enabled === 'boolean'
   // A 200 that is not the expected shape (a proxy page, a version mismatch) is not an answer
   if (!ok) throw unavailable()
+  return body
+}
+
+export async function fetchWaitReport(q: WaitReportQuery): Promise<WaitReport> {
+  const params = new URLSearchParams({ from: q.from, to: q.to })
+  for (const id of q.deviceIds ?? []) params.append('deviceId', String(id))
+  if (q.geofenceId !== null) params.set('geofenceId', String(q.geofenceId))
+  if (q.exceeded) params.set('exceeded', '1')
+  if (q.sinOperacion) params.set('sinOperacion', '1')
+  const body = await json<WaitReport | null>(await call(`waits?${params}`, { messages: REPORT_MESSAGES }))
+  // A 200 that is not the expected shape (a proxy page, a version mismatch) is not an answer
+  if (!body || typeof body.truncated !== 'boolean' || !Array.isArray(body.items)) throw unavailable()
   return body
 }

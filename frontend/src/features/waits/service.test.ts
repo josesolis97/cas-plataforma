@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api'
-import { clearSensor, fetchAttributes, fetchLiveWaits, fetchGeofenceConfigs, fetchSensor, saveGeofenceConfig, saveSensor, WaitsError } from './service'
+import { clearSensor, fetchAttributes, fetchLiveWaits, fetchWaitReport, fetchGeofenceConfigs, fetchSensor, saveGeofenceConfig, saveSensor, WaitsError } from './service'
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -165,5 +165,54 @@ describe('live waits', () => {
   it('a 401 is an unauthorized ApiError', async () => {
     stub(json(401, { error: 'unauthorized' }))
     expect(await fail(fetchLiveWaits())).toMatchObject({ status: 401, code: 'unauthorized' })
+  })
+})
+
+describe('fetchWaitReport', () => {
+  const body = { truncated: false, items: [] }
+
+  it('asks GET /wait-api/waits with the range, repeated ids and the flags only when set', async () => {
+    const fn = stub(json(200, body))
+    await fetchWaitReport({ from: '2026-10-01', to: '2026-10-27', deviceIds: [1, 2], geofenceId: 10, exceeded: true, sinOperacion: false })
+    const url = new URL(fn.mock.calls[0]![0], 'http://x')
+    expect(url.pathname).toBe('/wait-api/waits')
+    expect(url.searchParams.get('from')).toBe('2026-10-01')
+    expect(url.searchParams.get('to')).toBe('2026-10-27')
+    expect(url.searchParams.getAll('deviceId')).toEqual(['1', '2'])
+    expect(url.searchParams.get('geofenceId')).toBe('10')
+    expect(url.searchParams.get('exceeded')).toBe('1')
+    expect(url.searchParams.has('sinOperacion')).toBe(false)
+  })
+
+  it('sends no unit or geofence filter for "all"', async () => {
+    const fn = stub(json(200, body))
+    await fetchWaitReport({ from: '2026-10-01', to: '2026-10-27', deviceIds: null, geofenceId: null, exceeded: false, sinOperacion: true })
+    const url = new URL(fn.mock.calls[0]![0], 'http://x')
+    expect(url.searchParams.has('deviceId')).toBe(false)
+    expect(url.searchParams.has('geofenceId')).toBe(false)
+    expect(url.searchParams.get('sinOperacion')).toBe('1')
+  })
+
+  it('returns the rows and the truncated flag', async () => {
+    stub(json(200, { truncated: true, items: [{ id: 1 }] }))
+    const r = await fetchWaitReport({ from: 'a', to: 'b', deviceIds: null, geofenceId: null, exceeded: false, sinOperacion: false })
+    expect(r.truncated).toBe(true)
+    expect(r.items).toHaveLength(1)
+  })
+
+  it('a 200 that is not the report shape is "unavailable"', async () => {
+    stub(json(200, { items: 'x' }))
+    expect((await fail(fetchWaitReport({ from: 'a', to: 'b', deviceIds: null, geofenceId: null, exceeded: false, sinOperacion: false }))).reason).toBe('unavailable')
+  })
+
+  it.each([
+    ['invalid_date', /fechas/i],
+    ['invalid_range', /posterior/],
+    ['range_too_large', /92 días/],
+  ])('%s has a Spanish message', async (code, re) => {
+    stub(json(400, { error: code }))
+    const e = await fail(fetchWaitReport({ from: 'a', to: 'b', deviceIds: null, geofenceId: null, exceeded: false, sinOperacion: false }))
+    expect(e.reason).toBe(code)
+    expect(e.message).toMatch(re)
   })
 })
