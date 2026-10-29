@@ -14,6 +14,7 @@ import { GeofenceReportPage } from '@/features/reports/GeofenceReportPage'
 // import { InputsReportPage } from '@/features/reports/InputsReportPage' // hidden temporarily, see the route below
 import { KmReportPage } from '@/features/reports/KmReportPage'
 import { RouteReportPage } from '@/features/reports/RouteReportPage'
+import { WaitReportPage } from '@/features/waits/WaitReportPage'
 import { SharedLinksPage } from '@/features/share/SharedLinksPage'
 import { SharePage } from '@/features/share/SharePage'
 import { AppShell } from '@/features/shell/AppShell'
@@ -51,6 +52,7 @@ export default function App() {
             <Route path="reports/inputs" element={<Navigate to="/reports" replace />} />
             <Route path="reports/km" element={<KmReportPage />} />
             <Route path="reports/route" element={<RouteReportPage />} />
+            <Route path="reports/waits" element={<WaitReportPage />} />
             <Route path="fleet" element={<FleetPage />} />
             <Route path="shared" element={<SharedLinksPage />} />
             <Route path="expiries" element={<ExpiriesPage />} />

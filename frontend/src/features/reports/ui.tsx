@@ -12,19 +12,22 @@ const TABS = [
   { to: '/reports', label: 'Geocercas' },
   { to: '/reports/km', label: 'Kilometraje' },
   { to: '/reports/route', label: 'Recorrido' },
+  { to: '/reports/waits', label: 'Tiempos de espera' },
 ]
 
 export function ReportTabs() {
   return (
-    <nav className="glass flex w-fit gap-1 rounded-xl p-1">
+    <nav aria-label="Reportes" className="glass flex w-fit max-w-full gap-1 overflow-x-auto rounded-xl p-1">
       {TABS.map((t) => (
         <NavLink
           key={t.to}
           to={t.to}
           end
+          // The nav scrolls sideways on phones and the browser does not always bring a keyboard-focused tab fully into view
+          onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })}
           className={({ isActive }) =>
             cn(
-              'rounded-lg px-3 py-1.5 text-xs font-medium transition-all',
+              'shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-all',
               isActive ? 'bg-brand/15 text-brand' : 'text-muted hover:text-fg',
             )
           }
@@ -143,7 +146,7 @@ export function ExportButtons({
       {onPdf && (
         <Button variant="outline" size="sm" onClick={run('pdf', onPdf)} disabled={busy !== null}>
           {busy === 'pdf' ? <Spinner className="size-4" /> : <FileText />}
-          PDF
+          {busy === 'pdf' ? 'Generando PDF…' : 'PDF'}
         </Button>
       )}
     </div>

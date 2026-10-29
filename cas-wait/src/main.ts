@@ -4,6 +4,8 @@ import { loadConfig, publicConfig } from "./config";
 import { log } from "./log";
 import { geofenceRoutes } from "./geofenceRoutes";
 import { liveRoutes } from "./liveRoutes";
+import { reportRoutes } from "./reportRoutes";
+import { startRetentionJob, runRetention } from "./retention";
 import { sensorRoutes } from "./sensorRoutes";
 import { createApp } from "./server";
 import { createUserTraccar } from "./session";
@@ -49,13 +51,14 @@ const app = createApp({
   store,
   user,
   detector,
-  routes: [...geofenceRoutes(store, user), ...sensorRoutes(store, user), ...liveRoutes(store, user, detector)],
+  routes: [...geofenceRoutes(store, user), ...sensorRoutes(store, user), ...liveRoutes(store, user, detector), ...reportRoutes(store, user, config.tz)],
   publicUrl: config.publicUrl,
   tz: config.tz,
 });
 app.on("error", (error) => fatal("wait.server.failed", error));
 
 let stopSnapshots = (): void => {};
+let stopRetention = (): void => {};
 
 app.listen(config.port, () => {
   log("info", "listening", publicConfig(config));
@@ -65,12 +68,19 @@ app.listen(config.port, () => {
     setTimer: (fn, ms) => setInterval(fn, ms).unref(),
     clearTimer: (handle) => clearInterval(handle as NodeJS.Timeout),
   });
+  // Runs once now (idempotent) and then daily
+  stopRetention = startRetentionJob({
+    run: () => void runRetention({ store, now: new Date(), tz: config.tz, log }),
+    setTimer: (fn, ms) => setInterval(fn, ms).unref(),
+    clearTimer: (handle) => clearInterval(handle as NodeJS.Timeout),
+  });
 });
 
 shutdown = createShutdown({
   // Stop the loop first and cancel in-flight Traccar calls, so nothing writes to the database while it closes.
   abort: () => {
     stopSnapshots();
+    stopRetention();
     detector.stop();
     stopping.abort();
   },

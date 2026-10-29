@@ -248,6 +248,43 @@ export class WaitStore {
     return rows.map(toWait);
   }
 
+  /**
+   * The report query: waits that ENTERED in `[fromIso, toIso)`, newest entry first, restricted to the given devices (and
+   * geofences when `geofenceIds` is not null) BEFORE the limit, so rows the caller cannot see never use up the cap.
+   * An empty id list matches nothing.
+   */
+  reportWaits(q: { fromIso: string; toIso: string; deviceIds: number[]; geofenceIds: number[] | null; exceededOnly: boolean; sinOperacionOnly: boolean; limit: number }): Wait[] {
+    if (q.deviceIds.length === 0 || q.geofenceIds?.length === 0) return [];
+    const marks = (ids: number[]) => ids.map(() => "?").join(",");
+    const where = ["started_at >= ?", "started_at < ?", `device_id IN (${marks(q.deviceIds)})`];
+    const args: (string | number)[] = [q.fromIso, q.toIso, ...q.deviceIds];
+    if (q.geofenceIds) {
+      where.push(`geofence_id IN (${marks(q.geofenceIds)})`);
+      args.push(...q.geofenceIds);
+    }
+    if (q.exceededOnly) where.push("exceeded_at IS NOT NULL");
+    if (q.sinOperacionOnly) where.push("sin_operacion = 1");
+    const rows = this.db.prepare(`SELECT * FROM waits WHERE ${where.join(" AND ")} ORDER BY started_at DESC, id DESC LIMIT ?`).all(...args, q.limit) as unknown as WaitRow[];
+    return rows.map(toWait);
+  }
+
+  /**
+   * Retention, one batch: deletes up to `limit` CLOSED waits that ended before `cutoffMs` (oldest first) together with
+   * their pending outbox rows, in one short transaction. Open waits are never touched. Callers loop until `waits` is 0.
+   */
+  purgeBatch(cutoffMs: number, limit: number): { waits: number; outbox: number } {
+    const cutoff = new Date(cutoffMs).toISOString();
+    return this.tx(() => {
+      // INDEXED BY: without table statistics SQLite prefers waits_status_device and sorts every closed wait
+      const ids = (this.db.prepare("SELECT id FROM waits INDEXED BY waits_closed_ended WHERE status = 'closed' AND ended_at < ? ORDER BY ended_at LIMIT ?").all(cutoff, limit) as { id: number }[]).map((r) => r.id);
+      if (ids.length === 0) return { waits: 0, outbox: 0 };
+      const marks = ids.map(() => "?").join(",");
+      const outbox = this.db.prepare(`DELETE FROM outbox WHERE json_extract(payload, '$.wait.id') IN (${marks})`).run(...ids).changes;
+      const waits = this.db.prepare(`DELETE FROM waits WHERE id IN (${marks})`).run(...ids).changes;
+      return { waits: Number(waits), outbox: Number(outbox) };
+    });
+  }
+
   /** The device's open waits plus the latest closed wait of each geofence (the merge candidates). */
   waitsForDevice(deviceId: number): Wait[] {
     const rows = this.db

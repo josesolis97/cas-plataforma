@@ -89,6 +89,10 @@ export const MIGRATIONS: string[] = [
   DROP TABLE geofence_config;
   ALTER TABLE geofence_config_new RENAME TO geofence_config;
   `,
+  // Retention scans closed waits by end time; the partial index keeps that cheap as history grows.
+  `
+  CREATE INDEX waits_closed_ended ON waits(ended_at) WHERE status = 'closed';
+  `,
 ];
 
 function userVersion(db: DatabaseSync): number {

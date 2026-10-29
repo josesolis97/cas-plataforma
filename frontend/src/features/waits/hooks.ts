@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { clearSensor, fetchAttributes, fetchGeofenceConfigs, fetchLiveWaits, fetchSensor, saveGeofenceConfig, saveSensor, type GeofenceWaitInput, type SensorInput } from './service'
+import { clearSensor, fetchAttributes, fetchGeofenceConfigs, fetchLiveWaits, fetchSensor, fetchWaitReport, saveGeofenceConfig, saveSensor, type GeofenceWaitInput, type SensorInput, type WaitReportQuery } from './service'
 
 /** Wait configs of the geofences the user can see. The editor reads it; a missing service shows its message once. */
 export const useGeofenceWaitConfigs = () =>
@@ -60,5 +60,15 @@ export const useLiveWaits = () =>
     staleTime: LIVE_POLL_MS / 2,
     refetchOnWindowFocus: true,
     refetchInterval: (q) => (q.state.status === 'error' ? LIVE_RETRY_MS : LIVE_POLL_MS),
+    retry: false,
+  })
+
+/** The "Tiempos de espera" report. Open waits keep growing, so a repeated query is asked again after a short while. */
+export const useWaitReport = (query: WaitReportQuery | null) =>
+  useQuery({
+    queryKey: ['waits', 'report', query],
+    queryFn: () => fetchWaitReport(query!),
+    enabled: query !== null,
+    staleTime: 30_000,
     retry: false,
   })
