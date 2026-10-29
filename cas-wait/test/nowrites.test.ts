@@ -27,7 +27,7 @@ const MODULE_USE = new RegExp(`(?:from\\s*|require\\s*\\(\\s*|import\\s*\\(\\s*|
  * modules only DECLARE inbound routes (`method: "PUT"` is the route's own verb); they stay barred from HTTP clients and fetch.
  */
 /** Modules that only DECLARE inbound routes; add a file here deliberately. */
-const ROUTE_FILES = ["geofenceRoutes.ts"];
+const ROUTE_FILES = ["geofenceRoutes.ts", "sensorRoutes.ts"];
 
 export function violations(file: string, src: string): string[] {
   const out: string[] = [];
@@ -51,6 +51,8 @@ test("static: route modules may declare inbound verbs but still cannot fetch or 
   assert.deepEqual(violations("geofenceRoutes.ts", `{ method: "PUT", pattern: /x/ }`), []);
   assert.deepEqual(violations("session.ts", `{ method: "PUT", pattern: /x/ }`), ["session.ts: method PUT"]);
   assert.deepEqual(violations("otherRoutes.ts", `{ method: "PUT", pattern: /x/ }`), ["otherRoutes.ts: method PUT"]);
+  assert.deepEqual(violations("sensorRoutes.ts", `{ method: "DELETE", pattern: /x/ }`), []);
+  assert.equal(violations("sensorRoutes.ts", `fetch(u)`).length, 1);
   assert.equal(violations("geofenceRoutes.ts", `fetch(u)`).length, 1);
   assert.equal(violations("geofenceRoutes.ts", `import https from "node:https";`).length, 1);
 });

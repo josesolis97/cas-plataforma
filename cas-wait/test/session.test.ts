@@ -270,3 +270,27 @@ test("geofenceArea fails closed on upstream errors and treats 403 as not visible
   assert.equal(await fake(() => json({}, 403)).user.geofenceArea("c", 1), null);
   await assert.rejects(fake(() => json({}, 500)).user.geofenceArea("c", 1), UpstreamError);
 });
+
+test("latestAttributes: GET /api/positions?deviceId= with the caller's cookie, newest matching position", async () => {
+  const { user, calls } = fake(() =>
+    json([
+      { id: 1, deviceId: 5, fixTime: "2026-10-28T10:00:00.000+00:00", attributes: { old: 1 } },
+      { id: 2, deviceId: 5, fixTime: "2026-10-28T11:00:00.000+00:00", attributes: { puertaCarga: true, power: 12.5 } },
+      { id: 3, deviceId: 6, fixTime: "2026-10-28T12:00:00.000+00:00", attributes: { other: 1 } },
+    ]),
+  );
+  assert.deepEqual(await user.latestAttributes("c", 5), { puertaCarga: true, power: 12.5 });
+  assert.equal(calls[0]!.url, "http://traccar.test/api/positions?deviceId=5");
+  assert.equal(calls[0]!.method, "GET");
+  assert.equal(calls[0]!.cookie, "c");
+});
+
+test("latestAttributes: no position or no attributes object is null; 403/404 are null; upstream failures throw", async () => {
+  assert.equal(await fake(() => json([])).user.latestAttributes("c", 5), null);
+  assert.equal(await fake(() => json([{ id: 1, deviceId: 5, fixTime: "2026-10-28T10:00:00Z" }])).user.latestAttributes("c", 5), null);
+  assert.equal(await fake(() => json([{ id: 1, deviceId: 5, fixTime: "2026-10-28T10:00:00Z", attributes: [1] }])).user.latestAttributes("c", 5), null);
+  assert.equal(await fake(() => json({}, 403)).user.latestAttributes("c", 5), null);
+  assert.equal(await fake(() => json({}, 404)).user.latestAttributes("c", 5), null);
+  await assert.rejects(fake(() => json({}, 500)).user.latestAttributes("c", 5), UpstreamError);
+  await assert.rejects(fake(() => json({ nope: 1 })).user.latestAttributes("c", 5), UpstreamError);
+});

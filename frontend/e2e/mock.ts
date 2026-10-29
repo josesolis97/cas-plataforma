@@ -32,6 +32,9 @@ const apiHandler: Handler = (url, method, role) => {
   }
   // Wait control (cas-wait): quiet by default, nothing controlled. Specs that need data override these routes.
   if (p === '/wait-api/geofences') return method === 'GET' ? { ...fixture<Record<string, unknown>>('waitGeofences'), canEdit: role !== 'readonly' } : {}
+  // Unit sensor (cas-wait): admins only, quiet by default (no sensor configured). Specs that save one override these routes.
+  if (/^\/wait-api\/devices\/\d+\/sensor$/.test(p)) return method === 'GET' ? { sensor: null } : {}
+  if (/^\/wait-api\/devices\/\d+\/attributes$/.test(p)) return fixture('waitAttributes')
   if (method !== 'GET') return {}
   if (p === '/api/server') return fixture('server')
   if (p === '/api/devices') return fixture('devices')

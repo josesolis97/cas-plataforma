@@ -89,16 +89,19 @@ async function fakeExpiries(page: Page, initial: Item[], opts: Options = {}) {
   let nextId = 100
   let failure = opts.fail
   let nextRolloverAt = '2026-10-16T03:00:00.000Z'
+  let tomorrow: { items: Item[]; rollover: string } | null = null
   const requests = {
     reads: 0,
     posts: [] as Record<string, unknown>[],
     heal: () => void (failure = undefined),
     /** Makes the next reads fail, as a service that goes down after the page loaded */
     break: (f: { status: number; body?: unknown }) => void (failure = f),
-    /** What the service answers once the day has changed */
+    /**
+     * What the service answers once the day has changed. Like the real service it switches at the instant of the old rollover,
+     * judged by the page's (fake) clock, not at the moment the test calls this: the 30 min poll may read at any time before.
+     */
     nextDay: (next: Item[], rollover: string) => {
-      items = [...next]
-      nextRolloverAt = rollover
+      tomorrow = { items: [...next], rollover }
     },
   }
   const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
@@ -109,6 +112,11 @@ async function fakeExpiries(page: Page, initial: Item[], opts: Options = {}) {
     if (req.method() === 'GET' && path === '/docs-api/expiries') {
       requests.reads++
       if (opts.hold) await opts.hold
+      if (tomorrow && (await page.evaluate(() => Date.now())) >= Date.parse(nextRolloverAt)) {
+        items = tomorrow.items
+        nextRolloverAt = tomorrow.rollover
+        tomorrow = null
+      }
       if (failure) return failure.body === undefined ? route.fulfill({ status: failure.status, body: '' }) : json(route, failure.status, failure.body)
       const list = sorted(items)
       return json(route, 200, {
@@ -418,14 +426,17 @@ test.describe('time and failures', () => {
     expect(requests.reads).toBe(1)
     // On the new day a VTV that was vigente has expired: five alerts instead of four
     requests.nextDay(FLEET().map((i) => (i.id === 5 ? doc(5, 3, 'VTV', -1) : i)), '2026-10-17T03:00:00.000Z')
-    // Before the rollover nothing is asked again
-    await page.clock.fastForward(8 * HOUR)
-    expect(requests.reads).toBe(1)
-    await page.clock.fastForward(HOUR + 5000)
+    // 23:50: the 30 min poll has read (the service still answers with the old day), so the next poll is due after midnight
+    await page.clock.fastForward(8 * HOUR + 50 * 60_000)
+    await expect.poll(() => requests.reads).toBeGreaterThan(1)
+    await expect(indicator(page)).toHaveAccessibleName('4 documentos por vencer o vencidos')
+    await expect(row(page, 'Utilitario Fiat', 'VTV').locator('[data-status="vigente"]')).toBeVisible()
+    const before = requests.reads
+    // 00:05, only 15 min after that poll: it is the midnight rollover, not the poll, that asks for the new day
+    await page.clock.fastForward(15 * 60_000)
     await expect(indicator(page)).toHaveAccessibleName('5 documentos por vencer o vencidos')
     await expect(row(page, 'Utilitario Fiat', 'VTV').locator('[data-status="vencido"]')).toBeVisible()
-    // The 30 min poll may also have run during the jump; what matters is that the new day was fetched
-    expect(requests.reads).toBeGreaterThan(1)
+    expect(requests.reads).toBeGreaterThan(before)
   })
 
   test('a failed refresh keeps the rows, shows a banner and recovers on Reintentar', async ({ page }) => {

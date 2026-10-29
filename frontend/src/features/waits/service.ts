@@ -22,6 +22,28 @@ export interface GeofenceWaitInput {
   thresholdMin?: number
 }
 
+export type SensorMode = 'equals' | 'rising'
+export type SensorValue = boolean | number | string
+
+/**
+ * Optional operation sensor of a unit. `rising` is stored under that name by the service but means "edge to the target value":
+ * it fires when a known previous value differs and the current one equals `value`.
+ */
+export interface SensorInput {
+  attributeKey: string
+  mode: SensorMode
+  value: SensorValue
+}
+
+/** An attribute the unit reports now, with a sample value, so the admin picks a real key */
+export interface ReportedAttribute {
+  key: string
+  value: SensorValue
+  type: 'boolean' | 'number' | 'string'
+  /** A string cut at 64 characters: the sample is not the real value */
+  truncated?: true
+}
+
 /** Error answered by the service as `{ error: code }`; `reason` keeps that code so the UI can pick a message */
 export class WaitsError extends ApiError {
   readonly reason: string
@@ -45,11 +67,21 @@ const MESSAGES: Record<string, string> = {
   not_found: 'La geocerca ya no existe o no tenés acceso a ella.',
   forbidden_origin: 'La solicitud fue rechazada. Recargá la página e intentá de nuevo.',
   traccar_unavailable: 'No se pudo verificar tu acceso a la geocerca. Probá de nuevo en unos minutos.',
+  admin_only: 'Solo un administrador puede configurar el sensor.',
+  invalid_attribute_key: 'La clave del atributo no es válida: usá letras, números y guion bajo (hasta 64).',
+  invalid_mode: 'La condición no es válida.',
+  invalid_value: 'El valor no es válido: texto de hasta 64 caracteres, un número o verdadero/falso.',
+}
+
+/** Where the target is a unit, the generic "geofence" wording would be wrong */
+const UNIT_MESSAGES: Record<string, string> = {
+  not_found: 'La unidad ya no existe o no tenés acceso a ella.',
+  traccar_unavailable: 'No se pudo verificar tu acceso a la unidad. Probá de nuevo en unos minutos.',
 }
 
 const unavailable = () => new WaitsError(502, 'unavailable', DOWN, 'unavailable')
 
-async function call(path: string, init: { method?: string; body?: string } = {}): Promise<Response> {
+async function call(path: string, init: { method?: string; body?: string; messages?: Record<string, string> } = {}): Promise<Response> {
   let res: Response
   try {
     res = await fetch(`/wait-api/${path}`, {
@@ -62,6 +94,7 @@ async function call(path: string, init: { method?: string; body?: string } = {})
     throw new WaitsError(0, 'network', 'No se pudo conectar con el control de tiempo de espera', 'network')
   }
   if (res.status === 401) throw new ApiError(401, 'unauthorized', 'Sesión no válida')
+  if (res.status === 204) return res
   if (res.ok) {
     // nginx may answer 200 with the SPA's index.html when the service is not deployed: that is not an answer
     if (!res.headers.get('content-type')?.includes('application/json')) throw unavailable()
@@ -69,7 +102,7 @@ async function call(path: string, init: { method?: string; body?: string } = {})
   }
   const parsed = (await res.json().catch(() => ({}))) as { error?: unknown }
   const reason = typeof parsed.error === 'string' ? parsed.error : ''
-  const message = MESSAGES[reason]
+  const message = init.messages?.[reason] ?? MESSAGES[reason]
   if (message) throw new WaitsError(res.status, reason, message)
   if (res.status === 502 || res.status === 503 || res.status === 504 || res.status === 404) throw unavailable()
   if (res.status === 429) throw new WaitsError(429, 'rate_limited', 'Demasiados intentos, probá en un minuto')
@@ -93,4 +126,28 @@ export async function fetchGeofenceConfigs(): Promise<GeofenceWaitConfigs> {
 
 export async function saveGeofenceConfig(geofenceId: number, input: GeofenceWaitInput): Promise<GeofenceWaitConfig> {
   return json<GeofenceWaitConfig>(await call(`geofences/${geofenceId}`, { method: 'PUT', body: JSON.stringify(input) }))
+}
+
+const device = (id: number, tail: string) => `devices/${id}/${tail}`
+const unit = { messages: UNIT_MESSAGES }
+
+/** null when the unit has no sensor */
+export async function fetchSensor(deviceId: number): Promise<SensorInput | null> {
+  const body = await json<{ sensor?: SensorInput | null } | null>(await call(device(deviceId, 'sensor'), unit))
+  if (!body || body.sensor === undefined) throw unavailable()
+  return body.sensor
+}
+
+export async function saveSensor(deviceId: number, input: SensorInput): Promise<void> {
+  await call(device(deviceId, 'sensor'), { ...unit, method: 'PUT', body: JSON.stringify(input) })
+}
+
+export async function clearSensor(deviceId: number): Promise<void> {
+  await call(device(deviceId, 'sensor'), { ...unit, method: 'DELETE' })
+}
+
+export async function fetchAttributes(deviceId: number): Promise<ReportedAttribute[]> {
+  const body = await json<{ attributes?: ReportedAttribute[] } | null>(await call(device(deviceId, 'attributes'), unit))
+  if (!body || !Array.isArray(body.attributes)) throw unavailable()
+  return body.attributes
 }

@@ -58,3 +58,16 @@ test("rising treats numeric-equivalent text as the same value", () => {
   assert.equal(evaluateSensor(one, "0", "1").fired, true);
   assert.equal(evaluateSensor(one, "1", "1.0").fired, false);
 });
+
+test("the value round trip is lossy on purpose: \"true\", true and \"True\" trigger identically, as target and as reading", () => {
+  const targets = [String(true), "true", "True"]; // what a stored true, "true" and "True" look like
+  const readings = [true, "true", "True"];
+  for (const triggerValue of targets) {
+    for (const reading of readings) {
+      const cfg: SensorConfig = { attributeKey: "k", triggerKind: "equals", triggerValue };
+      assert.equal(evaluateSensor(cfg, null, readAttribute({ k: reading }, "k")).fired, true, `${triggerValue} vs ${String(reading)}`);
+      const rising: SensorConfig = { ...cfg, triggerKind: "rising" };
+      assert.equal(evaluateSensor(rising, "false", readAttribute({ k: reading }, "k")).fired, true);
+    }
+  }
+});
