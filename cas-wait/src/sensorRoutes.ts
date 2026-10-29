@@ -63,12 +63,14 @@ export function sensorRoutes(store: WaitStore, user: Pick<UserTraccar, "latestAt
   /** What the device reports now, so the admin picks a real key. Primitives only: those are what a sensor can compare. */
   async function attributes(c: RouteContext): Promise<void> {
     const reported = (await user.latestAttributes(c.cookie, c.targetId as number)) ?? {};
-    const items: { key: string; value: Value; type: "boolean" | "number" | "string" }[] = [];
+    const items: { key: string; value: Value; type: "boolean" | "number" | "string"; truncated?: true }[] = [];
     for (const key of Object.keys(reported).filter(validKey).sort()) {
       const v = reported[key];
       if (typeof v === "boolean") items.push({ key, value: v, type: "boolean" });
-      else if (typeof v === "number" && Number.isFinite(v)) items.push({ key, value: v, type: "number" });
-      else if (typeof v === "string") items.push({ key, value: v.slice(0, MAX_VALUE_LENGTH), type: "string" });
+      // Only what PUT would accept as a value: larger numbers (IMEI-like ids) cannot be a trigger, so they are not offered
+      else if (typeof v === "number" && validValue(v)) items.push({ key, value: v, type: "number" });
+      // A cut sample is not the real value: it is flagged so the picker cannot offer it as an `equals` target
+      else if (typeof v === "string") items.push({ key, value: v.slice(0, MAX_VALUE_LENGTH), type: "string", ...(v.length > MAX_VALUE_LENGTH ? { truncated: true as const } : {}) });
       if (items.length >= MAX_ATTRIBUTES) break;
     }
     c.send(200, { attributes: items });

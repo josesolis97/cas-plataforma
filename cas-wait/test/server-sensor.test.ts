@@ -219,7 +219,7 @@ test("GET attributes: nothing invented. No position -> empty; nested, null, odd 
     assert.deepEqual((await h.call("GET", `${P}/devices/2/attributes`, { cookie: COOKIES.a })).json, { attributes: [] });
     h.user.attributes[1] = { ok: "x".repeat(100), nested: { a: 1 }, list: [1], nothing: null, "bad key": 1, "9x": 1, __proto__x: 1, n: Infinity };
     const res = await h.call("GET", `${P}/devices/1/attributes`, { cookie: COOKIES.a });
-    assert.deepEqual(res.json, { attributes: [{ key: "__proto__x", value: 1, type: "number" }, { key: "ok", value: "x".repeat(64), type: "string" }] });
+    assert.deepEqual(res.json, { attributes: [{ key: "__proto__x", value: 1, type: "number" }, { key: "ok", value: "x".repeat(64), type: "string", truncated: true }] });
   });
 });
 
@@ -235,5 +235,27 @@ test("Traccar down is 503 traccar_unavailable on the attributes read", async () 
     h.user.down = true;
     const res = await h.call("GET", `${P}/devices/1/attributes`, { cookie: COOKIES.a });
     assert.deepEqual([res.status, res.json], [503, { error: "traccar_unavailable" }]);
+  });
+});
+
+test("GET attributes: numbers beyond the 1e15 a sensor can store (long numeric ids) are left out; the boundary stays", async () => {
+  await withRoutes(async (h) => {
+    h.user.attributes[1] = { bigId: 8600000010012345, big: 1e15 + 2, edge: 1e15, negEdge: -1e15, negBig: -2e15, small: 3 };
+    const res = await h.call("GET", `${P}/devices/1/attributes`, { cookie: COOKIES.a });
+    assert.deepEqual(res.json.attributes.map((a: any) => a.key), ["edge", "negEdge", "small"]);
+    // everything listed can be saved as a value
+    for (const a of res.json.attributes) assert.equal((await put(h, 1, { attributeKey: a.key, mode: "equals", value: a.value })).status, 200);
+  });
+});
+
+test("GET attributes: a string cut at 64 characters is marked truncated, an exact 64 is not", async () => {
+  await withRoutes(async (h) => {
+    h.user.attributes[1] = { exact: "e".repeat(64), long: "l".repeat(65), short: "s" };
+    const res = await h.call("GET", `${P}/devices/1/attributes`, { cookie: COOKIES.a });
+    assert.deepEqual(res.json.attributes, [
+      { key: "exact", value: "e".repeat(64), type: "string" },
+      { key: "long", value: "l".repeat(64), type: "string", truncated: true },
+      { key: "short", value: "s", type: "string" },
+    ]);
   });
 });
