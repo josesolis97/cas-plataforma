@@ -232,6 +232,22 @@ export class WaitStore {
     return rows.map(toWait);
   }
 
+  /**
+   * What the live view shows: every open wait plus the waits closed by an exit at or after `closedSince` (epoch ms).
+   * Open ones first (oldest entry first), then the closed ones (most recent exit first).
+   */
+  liveWaits(closedSince: number): Wait[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM waits WHERE status = 'open' OR (status = 'closed' AND end_reason = 'exit' AND ended_at >= ?)
+         ORDER BY (status = 'open') DESC,
+                  CASE WHEN status = 'open' THEN started_at END ASC,
+                  CASE WHEN status = 'closed' THEN ended_at END DESC, id ASC`,
+      )
+      .all(iso(closedSince)) as unknown as WaitRow[];
+    return rows.map(toWait);
+  }
+
   /** The device's open waits plus the latest closed wait of each geofence (the merge candidates). */
   waitsForDevice(deviceId: number): Wait[] {
     const rows = this.db

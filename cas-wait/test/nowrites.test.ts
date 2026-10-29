@@ -27,7 +27,7 @@ const MODULE_USE = new RegExp(`(?:from\\s*|require\\s*\\(\\s*|import\\s*\\(\\s*|
  * modules only DECLARE inbound routes (`method: "PUT"` is the route's own verb); they stay barred from HTTP clients and fetch.
  */
 /** Modules that only DECLARE inbound routes; add a file here deliberately. */
-const ROUTE_FILES = ["geofenceRoutes.ts", "sensorRoutes.ts"];
+const ROUTE_FILES = ["geofenceRoutes.ts", "sensorRoutes.ts", "liveRoutes.ts"];
 
 export function violations(file: string, src: string): string[] {
   const out: string[] = [];
