@@ -44,6 +44,38 @@ export interface ReportedAttribute {
   truncated?: true
 }
 
+/** A wait on the live list: open, or closed by an exit within the last 10 minutes (the unit may still come back) */
+export interface LiveWait {
+  id: number
+  status: 'open' | 'closed'
+  deviceId: number
+  deviceName: string
+  /** null when the caller cannot see the geofence */
+  geofenceId: number | null
+  /** "Geocerca de otro cliente" when the caller cannot see it */
+  geofenceName: string
+  startedAt: string
+  sensorAt: string | null
+  endedAt: string | null
+  /** Waiting minutes as of `asOf` (up to the sensor, or the exit) */
+  waitMinutes: number
+  thresholdMin: number
+  exceeded: boolean
+  phase: 'waiting' | 'operation'
+  /** The device's last position of any kind is over 2 h old */
+  noSignal: boolean
+  lowConfidence: boolean
+}
+
+export interface LiveWaits {
+  /** Server time of the answer */
+  asOf: string
+  detector: { enabled: boolean }
+  /** Open waits only, after the visibility filter */
+  counts: { waiting: number; exceeded: number }
+  items: LiveWait[]
+}
+
 /** Error answered by the service as `{ error: code }`; `reason` keeps that code so the UI can pick a message */
 export class WaitsError extends ApiError {
   readonly reason: string
@@ -77,6 +109,11 @@ const MESSAGES: Record<string, string> = {
 const UNIT_MESSAGES: Record<string, string> = {
   not_found: 'La unidad ya no existe o no tenés acceso a ella.',
   traccar_unavailable: 'No se pudo verificar tu acceso a la unidad. Probá de nuevo en unos minutos.',
+}
+
+/** The live list only reads: the generic "geofence" wording would be wrong */
+const LIVE_MESSAGES: Record<string, string> = {
+  traccar_unavailable: 'No se pudo verificar tu acceso. Probá de nuevo en unos minutos.',
 }
 
 const unavailable = () => new WaitsError(502, 'unavailable', DOWN, 'unavailable')
@@ -150,4 +187,18 @@ export async function fetchAttributes(deviceId: number): Promise<ReportedAttribu
   const body = await json<{ attributes?: ReportedAttribute[] } | null>(await call(device(deviceId, 'attributes'), unit))
   if (!body || !Array.isArray(body.attributes)) throw unavailable()
   return body.attributes
+}
+
+export async function fetchLiveWaits(): Promise<LiveWaits> {
+  const body = await json<LiveWaits | null>(await call('waits/live', { messages: LIVE_MESSAGES }))
+  const ok =
+    body &&
+    typeof body.asOf === 'string' &&
+    Array.isArray(body.items) &&
+    typeof body.counts?.exceeded === 'number' &&
+    typeof body.counts?.waiting === 'number' &&
+    typeof body.detector?.enabled === 'boolean'
+  // A 200 that is not the expected shape (a proxy page, a version mismatch) is not an answer
+  if (!ok) throw unavailable()
+  return body
 }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api'
-import { clearSensor, fetchAttributes, fetchGeofenceConfigs, fetchSensor, saveGeofenceConfig, saveSensor, WaitsError } from './service'
+import { clearSensor, fetchAttributes, fetchLiveWaits, fetchGeofenceConfigs, fetchSensor, saveGeofenceConfig, saveSensor, WaitsError } from './service'
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -132,5 +132,38 @@ describe('unit sensor', () => {
     const e = await fail(saveSensor(1, { attributeKey: 'k', mode: 'equals', value: 1 }))
     expect(e.reason).toBe(code)
     expect(e.message).toMatch(text)
+  })
+})
+
+describe('live waits', () => {
+  const live = { asOf: '2026-10-28T15:00:00.000Z', detector: { enabled: true }, counts: { waiting: 1, exceeded: 0 }, items: [] }
+
+  it('reads the live list with the session cookie', async () => {
+    const fn = stub(json(200, live))
+    expect(await fetchLiveWaits()).toEqual(live)
+    expect(fn.mock.calls[0]![0]).toBe('/wait-api/waits/live')
+    expect(fn.mock.calls[0]![1]).toMatchObject({ credentials: 'same-origin' })
+  })
+
+  it.each([[{}], [{ ...live, counts: undefined }], [{ ...live, detector: undefined }], [{ ...live, items: 'x' }], [null]])('a 200 with the wrong shape is unavailable: %j', async (body) => {
+    stub(json(200, body))
+    expect((await fail(fetchLiveWaits())).reason).toBe('unavailable')
+  })
+
+  it('an HTML 200 (service not deployed) is unavailable', async () => {
+    stub(new Response('<html></html>', { status: 200, headers: { 'content-type': 'text/html' } }))
+    expect((await fail(fetchLiveWaits())).reason).toBe('unavailable')
+  })
+
+  it('a 503 from the service keeps its reason and a calm message', async () => {
+    stub(json(503, { error: 'traccar_unavailable' }))
+    const e = await fail(fetchLiveWaits())
+    expect(e.reason).toBe('traccar_unavailable')
+    expect(e.message).not.toMatch(/geocerca/)
+  })
+
+  it('a 401 is an unauthorized ApiError', async () => {
+    stub(json(401, { error: 'unauthorized' }))
+    expect(await fail(fetchLiveWaits())).toMatchObject({ status: 401, code: 'unauthorized' })
   })
 })
