@@ -4,6 +4,8 @@ import type { ReportedAttribute, SensorInput, SensorMode, SensorValue } from './
 
 export const MAX_KEY = 64
 export const MAX_VALUE = 64
+/** Largest absolute number the service accepts as a value */
+export const MAX_NUMBER = 1e15
 const KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 export const MODE_LABEL: Record<SensorMode, string> = { rising: 'Cuando cambia a', equals: 'Cuando es igual a' }
@@ -57,7 +59,7 @@ export function toInput(form: SensorForm, attrs: ReportedAttribute[]): FormResul
     value = text === 'true'
   } else if (type === 'number' || (type === null && Number.isFinite(Number(text)))) {
     const n = Number(text)
-    if (!Number.isFinite(n)) return { ok: false, field: 'value', message: 'El valor debe ser un número.' }
+    if (!Number.isFinite(n) || Math.abs(n) > MAX_NUMBER) return { ok: false, field: 'value', message: 'El valor debe ser un número de hasta 15 cifras.' }
     value = n
   } else {
     if (text.length > MAX_VALUE) return { ok: false, field: 'value', message: `El valor admite hasta ${MAX_VALUE} caracteres.` }
@@ -67,10 +69,13 @@ export function toInput(form: SensorForm, attrs: ReportedAttribute[]): FormResul
 }
 
 /** "true" / "12.6" / "abc" for the picker, with a cut for long strings */
-export const sample = (v: SensorValue) => {
+export const sample = (v: SensorValue, truncated = false) => {
   const t = textOf(v)
-  return t.length > 24 ? `${t.slice(0, 24)}…` : t
+  return t.length > 24 ? `${t.slice(0, 24)}…` : truncated ? `${t}…` : t
 }
+
+/** A cut sample is not the real value, so such an attribute cannot be offered for an `equals` target */
+export const pickable = (attr: ReportedAttribute, mode: SensorMode) => !(attr.truncated && mode === 'equals')
 
 /**
  * Whether the unit itself keeps positions without GPS fix (Traccar attribute `filter.invalid` = false). Traccar reads it per

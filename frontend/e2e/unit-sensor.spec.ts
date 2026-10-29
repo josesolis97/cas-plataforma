@@ -53,8 +53,10 @@ test.describe('admin', () => {
     await sensorService(page)
     await open(page)
     await expect(page.getByText('La espera termina cuando este sensor se activa. Sin sensor, se mide el tiempo total en la geocerca.')).toBeVisible()
-    await expect(page.getByText(/Traccar descarta esa posición salvo que el dispositivo tenga el atributo filter\.invalid = false/)).toBeVisible()
-    await expect(page.getByTestId('filter-invalid-warning')).toContainText('se pueden perder aperturas')
+    await expect(page.getByText('Si la unidad no tiene señal GPS al abrir, Traccar descarta esa posición y la apertura puede no registrarse.')).toBeVisible()
+    const hint = page.getByTestId('filter-invalid-hint')
+    await expect(hint).toHaveText('No encontramos filter.invalid = false en esta unidad. Si está definido en el grupo o en el servidor, podés ignorar este aviso.')
+    await expect(hint).toHaveAttribute('role', 'status')
     await expect(page.getByRole('option', { name: 'in1 (ahora: true)' })).toBeAttached()
     await expect(page.getByRole('option', { name: 'power (ahora: 12.6)' })).toBeAttached()
     await expect(page.getByLabel('Condición')).toHaveValue('rising')
@@ -68,7 +70,18 @@ test.describe('admin', () => {
     )
     await open(page)
     await expect(page.getByLabel('Condición')).toBeVisible()
-    await expect(page.getByTestId('filter-invalid-warning')).toHaveCount(0)
+    await expect(page.getByTestId('filter-invalid-hint')).toHaveCount(0)
+  })
+
+  test('an attribute whose sample was cut cannot be an "equals" target', async ({ page }) => {
+    await sensorService(page)
+    await open(page)
+    const cut = page.getByRole('option', { name: /^descripcion \(ahora: d+…\)$/ })
+    await expect(cut).toBeEnabled()
+    await page.getByLabel('Condición').selectOption('equals')
+    await expect(cut).toBeDisabled()
+    await page.getByLabel('Condición').selectOption('rising')
+    await expect(cut).toBeEnabled()
   })
 
   test('in1 is true: picking it preselects false, and saving sends in1 / rising / false', async ({ page }) => {

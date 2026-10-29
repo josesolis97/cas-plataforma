@@ -6,14 +6,14 @@ import { Input, Label, Select } from '@/components/ui/input'
 import { useSession } from '@/features/auth/hooks'
 import { errorText } from '@/lib/errors'
 import { useClearSensor, useReportedAttributes, useSaveSensor, useUnitSensor } from './hooks'
-import { DEFAULT_MODE, formOf, keepsInvalidFixes, MODE_HINT, MODE_LABEL, pickAttribute, sample, toInput, typeOf, type SensorForm } from './sensorForm'
+import { DEFAULT_MODE, formOf, keepsInvalidFixes, MODE_HINT, MODE_LABEL, pickable, pickAttribute, sample, toInput, typeOf, type SensorForm } from './sensorForm'
 import type { ReportedAttribute, SensorInput, SensorMode } from './service'
 
 export const SENSOR_TITLE = 'Sensor de operación'
 export const SENSOR_INTRO = 'La espera termina cuando este sensor se activa. Sin sensor, se mide el tiempo total en la geocerca.'
-export const SENSOR_GPS_NOTE =
-  'Si la unidad no tiene señal GPS al abrir, Traccar descarta esa posición salvo que el dispositivo tenga el atributo filter.invalid = false. Configuralo en Traccar para no perder aperturas bajo techo.'
-export const SENSOR_FILTER_WARNING = 'Esta unidad no tiene filter.invalid = false: se pueden perder aperturas sin señal GPS.'
+export const SENSOR_GPS_NOTE = 'Si la unidad no tiene señal GPS al abrir, Traccar descarta esa posición y la apertura puede no registrarse.'
+export const SENSOR_FILTER_HINT =
+  'No encontramos filter.invalid = false en esta unidad. Si está definido en el grupo o en el servidor, podés ignorar este aviso.'
 const OTHER = '__other__'
 
 /** Per-unit operation sensor. Administrators only: everybody else gets nothing, not even a disabled form. */
@@ -114,8 +114,8 @@ function SensorForm({ unit, saved, attrs, attrsLoading, attrsError, canWrite }: 
               Elegí un atributo
             </option>
             {attrs.map((a) => (
-              <option key={a.key} value={a.key}>
-                {a.key} (ahora: {sample(a.value)})
+              <option key={a.key} value={a.key} disabled={!pickable(a, form.mode)} title={pickable(a, form.mode) ? undefined : 'El valor es demasiado largo para usarlo con "Cuando es igual a"'}>
+                {a.key} (ahora: {sample(a.value, a.truncated)})
               </option>
             ))}
             <option value={OTHER}>Otro…</option>
@@ -163,8 +163,8 @@ function SensorForm({ unit, saved, attrs, attrsLoading, attrsError, canWrite }: 
 
       <p className="text-xs text-muted">{SENSOR_GPS_NOTE}</p>
       {!keepsInvalidFixes(unit.attributes) && (
-        <p data-testid="filter-invalid-warning" className="inline-block rounded-md border border-amber-400/40 bg-amber-400/10 px-2 py-1 text-xs text-amber-300">
-          {SENSOR_FILTER_WARNING}
+        <p role="status" data-testid="filter-invalid-hint" className="text-xs text-muted">
+          {SENSOR_FILTER_HINT}
         </p>
       )}
       <p className="text-xs text-muted">Los cambios se aplican a las posiciones nuevas; las esperas abiertas no se modifican.</p>

@@ -40,6 +40,8 @@ export interface ReportedAttribute {
   key: string
   value: SensorValue
   type: 'boolean' | 'number' | 'string'
+  /** A string cut at 64 characters: the sample is not the real value */
+  truncated?: true
 }
 
 /** Error answered by the service as `{ error: code }`; `reason` keeps that code so the UI can pick a message */

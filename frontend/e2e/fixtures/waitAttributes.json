@@ -1,5 +1,6 @@
 {
  "attributes": [
+  { "key": "descripcion", "value": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "type": "string", "truncated": true },
   { "key": "enganchado", "value": false, "type": "boolean" },
   { "key": "in1", "value": true, "type": "boolean" },
   { "key": "io252", "value": 0, "type": "number" },

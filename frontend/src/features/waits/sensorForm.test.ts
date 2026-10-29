@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ReportedAttribute } from './service'
-import { defaultValueFor, EMPTY_FORM, formOf, keepsInvalidFixes, pickAttribute, sample, toInput } from './sensorForm'
+import { defaultValueFor, EMPTY_FORM, formOf, keepsInvalidFixes, pickable, pickAttribute, sample, toInput } from './sensorForm'
 
 const attrs: ReportedAttribute[] = [
   { key: 'in1', value: true, type: 'boolean' },
@@ -57,6 +57,8 @@ describe('toInput', () => {
     [{ key: 'in1', mode: 'rising', value: 'maybe' }, 'value'],
     [{ key: 'power', mode: 'equals', value: 'abc' }, 'value'],
     [{ key: 'estado', mode: 'equals', value: 'x'.repeat(65) }, 'value'],
+    [{ key: 'power', mode: 'equals', value: '1000000000000001' }, 'value'],
+    [{ key: 'power', mode: 'equals', value: '-1000000000000001' }, 'value'],
   ] as const)('refuses %j on the %s field', (form, field) => {
     const r = toInput({ ...form }, attrs)
     expect(r).toMatchObject({ ok: false, field })
@@ -83,5 +85,20 @@ describe('keepsInvalidFixes', () => {
     expect(keepsInvalidFixes({ 'filter.invalid': 0 })).toBe(false)
     expect(keepsInvalidFixes({})).toBe(false)
     expect(keepsInvalidFixes(undefined)).toBe(false)
+  })
+})
+
+describe('pickable', () => {
+  it('a truncated sample cannot be an equals target but is fine for the other mode', () => {
+    const cut: ReportedAttribute = { key: 'x', value: 'a'.repeat(64), type: 'string', truncated: true }
+    expect(pickable(cut, 'equals')).toBe(false)
+    expect(pickable(cut, 'rising')).toBe(true)
+    expect(pickable(attrs[2]!, 'equals')).toBe(true)
+  })
+  it('sample marks a cut value', () => {
+    expect(sample('abc', true)).toBe('abc…')
+  })
+  it('accepts the 1e15 boundary', () => {
+    expect(toInput({ key: 'power', mode: 'equals', value: '1000000000000000' }, attrs).ok).toBe(true)
   })
 })
