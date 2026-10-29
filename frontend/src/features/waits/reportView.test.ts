@@ -4,11 +4,13 @@ import {
   REPORT_HEAD,
   TRUNCATED_NOTICE,
   baWallClock,
+  PDF_CONFIRM_ROWS,
   endReasonText,
   formatBaDateTime,
   formatHm,
   reportDisplayRows,
   reportPdfRows,
+  pdfConfirmMessage,
   reportRangeError,
   reportXlsxRows,
 } from './reportView'
@@ -141,6 +143,18 @@ describe('reportDisplayRows (the screen)', () => {
 
 describe('truncated notice', () => {
   it('is the agreed wording', () => {
-    expect(TRUNCATED_NOTICE).toBe('Resultado truncado: se muestran las primeras 5000 esperas. Acotá el período o los filtros.')
+    expect(TRUNCATED_NOTICE).toBe('Resultado truncado: se muestran las 5000 esperas más recientes. Acotá el período o los filtros.')
+  })
+})
+
+describe('pdfConfirmMessage', () => {
+  it('asks nothing up to 2000 rows', () => {
+    expect(PDF_CONFIRM_ROWS).toBe(2000)
+    expect(pdfConfirmMessage(2000)).toBeNull()
+    expect(pdfConfirmMessage(10)).toBeNull()
+  })
+  it('warns above 2000 rows that the PDF takes a while and suggests the Excel', () => {
+    expect(pdfConfirmMessage(2001)).toBe('El PDF de 2.001 esperas puede tardar un rato. El Excel es más rápido. ¿Generar el PDF igual?')
+    expect(pdfConfirmMessage(5000)).toMatch(/5\.000 esperas/)
   })
 })

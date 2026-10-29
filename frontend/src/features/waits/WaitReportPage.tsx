@@ -18,7 +18,7 @@ import type { PeriodPreset } from '../reports/period'
 import { Empty, ExportButtons, Field, ReportTabs, Stat, Td, Th } from '../reports/ui'
 import { downloadWaitPdf, downloadWaitXlsx } from './exports'
 import { useWaitReport } from './hooks'
-import { REPORT_HEAD, TRUNCATED_NOTICE, WAIT_REPORT_MAX_DAYS, baToday, reportDisplayRows, reportRangeError } from './reportView'
+import { REPORT_HEAD, TRUNCATED_NOTICE, pdfConfirmMessage, WAIT_REPORT_MAX_DAYS, baToday, reportDisplayRows, reportRangeError } from './reportView'
 import type { WaitReport, WaitReportQuery } from './service'
 
 const DAY_FORMAT = 'YYYY-MM-DD'
@@ -199,8 +199,11 @@ function Results({ data, search }: { data: WaitReport; search: Search }) {
           <h3 className="eyebrow min-w-0 flex-1 truncate">Esperas · {search.unitLabel}</h3>
           <ExportButtons
             onXlsx={() => downloadWaitXlsx(fileName('xlsx'), data.items, data.truncated)}
-            onPdf={() =>
-              downloadWaitPdf({
+            onPdf={async () => {
+              // The export keeps every row; the user only gets a chance to prefer the faster Excel
+              const hint = pdfConfirmMessage(data.items.length)
+              if (hint && !window.confirm(hint)) return
+              await downloadWaitPdf({
                 rows: data.items,
                 fileName: fileName('pdf'),
                 header: {
@@ -213,7 +216,7 @@ function Results({ data, search }: { data: WaitReport; search: Search }) {
                   truncated: data.truncated,
                 },
               })
-            }
+            }}
           />
         </div>
         <div className="overflow-x-auto">

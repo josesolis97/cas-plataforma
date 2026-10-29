@@ -8,7 +8,13 @@ import type { WaitEndReason, WaitReportRow } from './service'
 export const WAIT_REPORT_MAX_ROWS = 5000
 export const WAIT_REPORT_MAX_DAYS = 92
 
-export const TRUNCATED_NOTICE = `Resultado truncado: se muestran las primeras ${WAIT_REPORT_MAX_ROWS} esperas. Acotá el período o los filtros.`
+export const TRUNCATED_NOTICE = `Resultado truncado: se muestran las ${WAIT_REPORT_MAX_ROWS} esperas más recientes. Acotá el período o los filtros.`
+
+/** Above this many rows the PDF is slow to build in the browser, so the user is asked first */
+export const PDF_CONFIRM_ROWS = 2000
+
+export const pdfConfirmMessage = (count: number): string | null =>
+  count > PDF_CONFIRM_ROWS ? `El PDF de ${count.toLocaleString('es-AR')} esperas puede tardar un rato. El Excel es más rápido. ¿Generar el PDF igual?` : null
 
 /** Exactly the ten columns of the spec. Flags such as "aproximada" or the end reason are only shown on screen. */
 export const REPORT_HEAD = [

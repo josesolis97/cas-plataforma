@@ -174,14 +174,14 @@ test.describe('wait report', () => {
   test('sends the unit, geofence and flag filters', async ({ page }) => {
     const requests = await answer(page, [row(1)])
     await page.goto('/reports/waits')
-    await page.locator('#w-geofence').click()
+    await page.getByLabel('Geocerca', { exact: true }).click()
     await page.getByRole('option', { name: 'Zona de reparto sur', exact: true }).click()
-    await page.locator('#w-units').click()
+    await page.getByLabel('Unidades', { exact: true }).click()
     await page.getByRole('option', { name: 'Furgón Renault Master - 01 AB101CD', exact: true }).click()
     await page.getByRole('switch', { name: 'Solo superadas' }).click()
     await page.getByRole('switch', { name: 'Solo sin operación' }).click()
-    await page.locator('#w-from').fill('2026-09-01')
-    await page.locator('#w-to').fill('2026-10-14')
+    await page.getByLabel('Desde', { exact: true }).fill('2026-09-01')
+    await page.getByLabel('Hasta', { exact: true }).fill('2026-10-14')
     await page.getByRole('button', { name: 'Generar' }).click()
     await expect(table(page).locator('tbody tr')).toHaveCount(1)
     const q = requests[0]!.searchParams
@@ -196,8 +196,8 @@ test.describe('wait report', () => {
   test('refuses a range wider than 92 days before asking', async ({ page }) => {
     const requests = await answer(page, [])
     await page.goto('/reports/waits')
-    await page.locator('#w-from').fill('2026-01-01')
-    await page.locator('#w-to').fill('2026-04-03')
+    await page.getByLabel('Desde', { exact: true }).fill('2026-01-01')
+    await page.getByLabel('Hasta', { exact: true }).fill('2026-04-03')
     await expect(page.getByText('El rango máximo es de 92 días.')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Generar' })).toBeDisabled()
     expect(requests).toHaveLength(0)
@@ -248,7 +248,7 @@ test.describe('wait report', () => {
   test('a truncated result says so in the view and in the Excel and PDF', async ({ page }) => {
     await answer(page, Array.from({ length: 30 }, (_, i) => row(i + 1)), true)
     await generate(page)
-    const notice = 'Resultado truncado: se muestran las primeras 5000 esperas. Acotá el período o los filtros.'
+    const notice = 'Resultado truncado: se muestran las 5000 esperas más recientes. Acotá el período o los filtros.'
     await expect(page.getByText(notice)).toBeVisible()
     const xlsx = await download(page, 'Excel')
     const files = unzip(xlsx.bytes)
@@ -257,5 +257,72 @@ test.describe('wait report', () => {
     const pdf = await download(page, 'PDF')
     expect(pdf.name).toMatch(/^tiempos-espera_.*\.pdf$/)
     expect(pdf.bytes.subarray(0, 5).toString()).toBe('%PDF-')
+  })
+  test('shows "Generando PDF…" while the PDF is built, then goes back to PDF', async ({ page }) => {
+    // Hold the PDF library back so the generating state can be observed
+    await page.route('**/assets/jspdf.es.min-*.js', async (route) => {
+      await new Promise((r) => setTimeout(r, 1500))
+      await route.continue()
+    })
+    await answer(page, Array.from({ length: 30 }, (_, i) => row(i + 1)))
+    await generate(page)
+    const downloading = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'PDF' }).click()
+    const busy = page.getByRole('button', { name: 'Generando PDF…' })
+    await expect(busy).toBeVisible()
+    await expect(busy).toBeDisabled()
+    expect((await downloading).suggestedFilename()).toMatch(/\.pdf$/)
+    await expect(page.getByRole('button', { name: 'PDF', exact: true })).toBeEnabled()
+  })
+
+  test('above 2000 rows the PDF asks first and suggests the Excel; declining builds nothing, accepting exports every row', async ({ page }) => {
+    await answer(page, Array.from({ length: 2001 }, (_, i) => row(i + 1)))
+    await generate(page)
+    let downloads = 0
+    page.on('download', () => downloads++)
+
+    let message = ''
+    page.once('dialog', (d) => {
+      message = d.message()
+      void d.dismiss()
+    })
+    await page.getByRole('button', { name: 'PDF' }).click()
+    expect(message).toContain('2.001 esperas')
+    expect(message).toContain('El Excel es más rápido')
+    await page.waitForTimeout(500)
+    expect(downloads).toBe(0)
+    await expect(page.getByRole('button', { name: 'PDF', exact: true })).toBeEnabled()
+
+    page.once('dialog', (d) => void d.accept())
+    const file = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'PDF' }).click()
+    expect((await file).suggestedFilename()).toMatch(/\.pdf$/)
+  })
+
+  test('up to 2000 rows the PDF is built without asking', async ({ page }) => {
+    await answer(page, Array.from({ length: 30 }, (_, i) => row(i + 1)))
+    await generate(page)
+    let asked = false
+    page.on('dialog', (d) => {
+      asked = true
+      void d.dismiss()
+    })
+    const file = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'PDF' }).click()
+    await file
+    expect(asked).toBe(false)
+  })
+
+  test('on a 360px phone the fourth report tab is reachable by keyboard and visible once focused', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 })
+    await answer(page, [])
+    await page.goto('/reports/waits')
+    const nav = page.getByRole('navigation', { name: 'Reportes' })
+    const first = nav.getByRole('link', { name: 'Geocercas' })
+    const fourth = nav.getByRole('link', { name: 'Tiempos de espera' })
+    await first.focus()
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Tab')
+    await expect(fourth).toBeFocused()
+    await expect(fourth).toBeInViewport({ ratio: 0.99 })
   })
 })

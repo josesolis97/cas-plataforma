@@ -17,12 +17,14 @@ const TABS = [
 
 export function ReportTabs() {
   return (
-    <nav className="glass flex w-fit max-w-full gap-1 overflow-x-auto rounded-xl p-1">
+    <nav aria-label="Reportes" className="glass flex w-fit max-w-full gap-1 overflow-x-auto rounded-xl p-1">
       {TABS.map((t) => (
         <NavLink
           key={t.to}
           to={t.to}
           end
+          // The nav scrolls sideways on phones and the browser does not always bring a keyboard-focused tab fully into view
+          onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })}
           className={({ isActive }) =>
             cn(
               'shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-all',
@@ -144,7 +146,7 @@ export function ExportButtons({
       {onPdf && (
         <Button variant="outline" size="sm" onClick={run('pdf', onPdf)} disabled={busy !== null}>
           {busy === 'pdf' ? <Spinner className="size-4" /> : <FileText />}
-          PDF
+          {busy === 'pdf' ? 'Generando PDF…' : 'PDF'}
         </Button>
       )}
     </div>

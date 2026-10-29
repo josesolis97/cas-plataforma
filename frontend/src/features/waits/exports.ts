@@ -49,7 +49,20 @@ const MARGIN = 12
 const BRAND: [number, number, number] = [224, 24, 40]
 const HEAD_FILL: [number, number, number] = [230, 237, 246]
 
+/** Lets the browser paint (the "Generando PDF…" state) before the synchronous jsPDF work blocks the page */
+export const nextPaint = () =>
+  new Promise<void>((resolve) => {
+    const done = () => setTimeout(resolve, 0)
+    // A hidden tab never fires a frame; the timer is the fallback
+    const fallback = setTimeout(done, 100)
+    requestAnimationFrame(() => {
+      clearTimeout(fallback)
+      done()
+    })
+  })
+
 export async function downloadWaitPdf(input: { rows: WaitReportRow[]; header: Omit<PdfHeader, 'generated'>; fileName: string }) {
+  await nextPaint()
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' })
   doc.setFontSize(16)
