@@ -6,6 +6,7 @@ import { RequireAdmin } from '@/features/audit/RequireAdmin'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { RequireAuth } from '@/features/auth/RequireAuth'
 import { ExpiriesPage } from '@/features/documents/ExpiriesPage'
+import { WaitsPage } from '@/features/waits/WaitsPage'
 import { FleetPage } from '@/features/fleet/FleetPage'
 import { HistoryPage } from '@/features/history/HistoryPage'
 import { LivePage } from '@/features/live/LivePage'
@@ -53,6 +54,7 @@ export default function App() {
             <Route path="fleet" element={<FleetPage />} />
             <Route path="shared" element={<SharedLinksPage />} />
             <Route path="expiries" element={<ExpiriesPage />} />
+            <Route path="esperando" element={<WaitsPage />} />
             <Route
               path="audit"
               element={

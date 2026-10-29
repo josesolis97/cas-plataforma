@@ -25,11 +25,11 @@ export interface Fresh {
 export interface UserTraccar {
   /** Resolves the caller by forwarding their cookie to GET /api/session; null when there is no valid session. */
   session(cookie: string | undefined, opts?: Fresh): Promise<UserSession | null>;
-  /** Whether the user can see the device, asked with the USER's cookie (GET /api/devices?id=). */
+  /** Whether the user can see the device, asked with the USER's cookie (GET /api/devices?all=true). */
   canSeeDevice(cookie: string, deviceId: number, opts?: Fresh): Promise<boolean>;
-  /** Every device the user can see (GET /api/devices), sorted by id. */
+  /** Every device the user can see (GET /api/devices?all=true), sorted by id. */
   visibleDevices(cookie: string): Promise<{ id: number; name: string }[]>;
-  /** Every geofence the user can see (GET /api/geofences), sorted by id. */
+  /** Every geofence the user can see (GET /api/geofences?all=true), sorted by id. */
   visibleGeofences(cookie: string): Promise<{ id: number; name: string }[]>;
   /** Whether the user can see the geofence. Traccar has no by-id filter, so this reads the user's list. */
   canSeeGeofence(cookie: string, geofenceId: number, opts?: Fresh): Promise<boolean>;
@@ -149,11 +149,22 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
       .sort((a, b) => a.id - b.id);
   }
 
+  // Without `all`, Traccar lists only the entities LINKED to the user, even for administrators; with `all=true` an administrator
+  // gets everything and anyone else gets the same permission-filtered list. So `all=true` is always safe and is what makes an
+  // administrator see unlinked units. The `?id=` form always applies the permission filter and ignores `all`: never used here.
+  async function devices(cookie: string, opts?: Fresh): Promise<Named[]> {
+    const hit = cached(cookie);
+    if (hit?.devices && !opts?.fresh) return hit.devices;
+    const list = (await named("/api/devices?all=true", cookie)) ?? [];
+    if (hit) hit.devices = list;
+    return list;
+  }
+
   // A fresh read replaces the cached list, so the visibility check and the shape check of one write cost one call.
   async function geofences(cookie: string, opts?: Fresh): Promise<Named[]> {
     const hit = cached(cookie);
     if (hit?.geofences && !opts?.fresh) return hit.geofences;
-    const list = (await named("/api/geofences", cookie)) ?? [];
+    const list = (await named("/api/geofences?all=true", cookie)) ?? [];
     if (hit) hit.geofences = list;
     return list;
   }
@@ -183,17 +194,11 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
     },
 
     async canSeeDevice(cookie, deviceId, opts) {
-      const hit = opts?.fresh ? null : cached(cookie);
-      if (hit?.devices) return hit.devices.some((d) => d.id === deviceId);
-      return ((await named(`/api/devices?id=${deviceId}`, cookie)) ?? []).some((d) => d.id === deviceId);
+      return (await devices(cookie, opts)).some((d) => d.id === deviceId);
     },
 
     async visibleDevices(cookie) {
-      const hit = cached(cookie);
-      if (hit?.devices) return plain(hit.devices);
-      const list = (await named("/api/devices", cookie)) ?? [];
-      if (hit) hit.devices = list;
-      return plain(list);
+      return plain(await devices(cookie))
     },
 
     async visibleGeofences(cookie) {

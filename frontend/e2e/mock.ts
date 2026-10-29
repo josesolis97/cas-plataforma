@@ -30,6 +30,8 @@ const apiHandler: Handler = (url, method, role) => {
     if (role === 'anonymous') return undefined
     return fixture<Record<string, unknown>>('users')[role]
   }
+  // Live waits (cas-wait): quiet by default (nothing waiting, so the shell indicator stays hidden). Specs that need waits override this route.
+  if (p === '/wait-api/waits/live') return fixture('waitLive')
   // Wait control (cas-wait): quiet by default, nothing controlled. Specs that need data override these routes.
   if (p === '/wait-api/geofences') return method === 'GET' ? { ...fixture<Record<string, unknown>>('waitGeofences'), canEdit: role !== 'readonly' } : {}
   // Unit sensor (cas-wait): admins only, quiet by default (no sensor configured). Specs that save one override these routes.

@@ -59,10 +59,11 @@ async function open(page: Page, width: number) {
   await expect(page.locator('header')).toBeVisible()
   await page.waitForLoadState('networkidle')
   // The socket pill changes its content when it connects; measure only once it is settled
-  await expect(page.locator('header [title="En vivo"]').last()).toBeVisible()
+  // (On a phone with both alert indicators the pill is hidden by design; then the nav item is the last visible one)
+  await expect(page.locator('header [title="En vivo"]:visible').last()).toBeVisible()
 }
 
-/** Nav entries that must be visible: icons only, 3 pinned + Más on phone; Flota inline from sm. Más holds Compartidos and Vencimientos for everyone. */
+/** Nav entries that must be visible: icons only, 3 pinned + Más on phone; Flota inline from sm. Más holds Compartidos, Vencimientos and Esperando for everyone. */
 function expectedNav(width: number) {
   const pinned = ['En vivo', 'Historial', 'Reportes']
   if (width < 640) return [...pinned, 'Más secciones']
@@ -130,6 +131,35 @@ for (const role of ['admin', 'user'] as const) {
       })
     }
 
+    for (const width of WIDTHS) {
+      test(`the expiry and wait indicators fit together with the other header buttons at ${width}px`, async ({ page }) => {
+        await page.route('**/docs-api/expiries', (route) =>
+          route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify({ asOf: '2026-10-15', nextRolloverAt: '2026-10-16T03:00:00.000Z', canEdit: true, alertCount: 123, items: [] }),
+          }),
+        )
+        await page.route('**/wait-api/waits/live', (route) =>
+          route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify({ asOf: '2026-10-15T18:00:00.000Z', detector: { enabled: true }, counts: { waiting: 130, exceeded: 123 }, items: [] }),
+          }),
+        )
+        await open(page, width)
+        await page.evaluate(() => window.dispatchEvent(new Event('beforeinstallprompt', { cancelable: true })))
+        await expect(page.getByRole('link', { name: '123 documentos por vencer o vencidos' })).toBeVisible()
+        await expect(page.getByRole('link', { name: '123 esperas superaron el tiempo máximo' })).toBeVisible()
+        const b = await headerBoxes(page)
+        expect(b.right.map((r) => r.name)).toEqual(expect.arrayContaining(['123 documentos por vencer o vencidos', '123 esperas superaron el tiempo máximo']))
+        expect(b.nav.map((n) => n.name)).toEqual(expectedNav(width))
+        expect(b.scrollWidth).toBeLessThanOrEqual(width)
+        for (const box of [...b.header, ...b.right]) expect(box.x + box.w, `${box.name} past the viewport`).toBeLessThanOrEqual(width)
+        expectNoOverlap(b.header)
+        expectNoOverlap(b.nav)
+        expectNoOverlap(b.right)
+      })
+    }
+
     test('keeps the header intact at 360px with the install button available', async ({ page }) => {
       await open(page, 360)
       await page.evaluate(() => window.dispatchEvent(new Event('beforeinstallprompt', { cancelable: true })))
@@ -150,6 +180,7 @@ for (const role of ['admin', 'user'] as const) {
       await expect(page.getByRole('link', { name: 'Flota' })).toBeVisible()
       await expect(page.getByRole('link', { name: 'Compartidos' })).toBeVisible()
       await expect(page.getByRole('link', { name: 'Vencimientos' })).toBeVisible()
+      await expect(page.getByRole('link', { name: 'Esperando' })).toBeVisible()
       if (role === 'admin') await expect(page.getByRole('link', { name: 'Auditoría' })).toBeVisible()
       else await expect(page.getByRole('link', { name: 'Auditoría' })).toHaveCount(0)
       await page.getByRole('link', { name: 'Flota' }).click()

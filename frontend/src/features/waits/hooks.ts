@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { clearSensor, fetchAttributes, fetchGeofenceConfigs, fetchSensor, saveGeofenceConfig, saveSensor, type GeofenceWaitInput, type SensorInput } from './service'
+import { clearSensor, fetchAttributes, fetchGeofenceConfigs, fetchLiveWaits, fetchSensor, saveGeofenceConfig, saveSensor, type GeofenceWaitInput, type SensorInput } from './service'
 
 /** Wait configs of the geofences the user can see. The editor reads it; a missing service shows its message once. */
 export const useGeofenceWaitConfigs = () =>
@@ -43,3 +43,22 @@ export function useClearSensor(deviceId: number) {
     onSettled: () => void qc.invalidateQueries({ queryKey: ['waits', 'sensor', deviceId] }),
   })
 }
+
+/** The detector looks every 30 s, so asking more often shows nothing new */
+export const LIVE_POLL_MS = 30_000
+/** While the last answer failed, ask again this often so the page and the indicator recover without a click */
+export const LIVE_RETRY_MS = 60_000
+
+/**
+ * Live waits. The shell indicator and the Esperando page read this one cache entry.
+ * A failed refresh keeps the last data (react-query), so callers decide what to show with and without it.
+ */
+export const useLiveWaits = () =>
+  useQuery({
+    queryKey: ['waits', 'live'],
+    queryFn: fetchLiveWaits,
+    staleTime: LIVE_POLL_MS / 2,
+    refetchOnWindowFocus: true,
+    refetchInterval: (q) => (q.state.status === 'error' ? LIVE_RETRY_MS : LIVE_POLL_MS),
+    retry: false,
+  })
