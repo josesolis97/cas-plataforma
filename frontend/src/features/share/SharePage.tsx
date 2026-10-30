@@ -17,6 +17,8 @@ import { useUnitRows } from '@/features/live/useUnitRows'
 import { toCategory } from '@/lib/categories'
 import { formatAgo, formatDateTime } from '@/lib/format'
 import { STATE_META } from '@/lib/status'
+import { SharedUnitDetails } from './SharedUnitDetails'
+import { shareCamera, shownUnitId } from './selection'
 import { useLive } from '@/stores/live'
 
 type Phase =
@@ -143,6 +145,15 @@ function SharedMap() {
   const initial = useLiveConnection()
   const rows = useUnitRows()
   const socket = useLive((s) => s.socket)
+  const [pickedId, setPickedId] = useState<number | null>(null)
+  // Una unidad elegida que deja de estar compartida no debe reabrirse sola si vuelve
+  if (pickedId !== null && !rows.some((r) => r.unit.id === pickedId)) setPickedId(null)
+  const selectedId = shownUnitId(
+    rows.map((r) => r.unit.id),
+    pickedId,
+  )
+  const selectedRow = rows.find((r) => r.unit.id === selectedId)
+  const single = rows.length === 1
 
   const features = useMemo<UnitFeature[]>(
     () =>
@@ -164,6 +175,7 @@ function SharedMap() {
       ),
     [rows],
   )
+  const camera = shareCamera(features, selectedId)
 
   if (initial.isPending || server.isPending) return <FullScreenSpinner />
   if (initial.isError) {
@@ -194,26 +206,46 @@ function SharedMap() {
       </header>
       <div className="relative min-h-0 flex-1">
         <MapCanvas className="absolute inset-0" center={server.data?.center ?? { lat: -34.6, lng: -58.4 }} zoom={server.data?.zoom ?? 12}>
-          <UnitsLayer units={features} selectedId={null} onSelect={() => {}} />
-          <CameraController features={features} selected={null} hasPanel={false} follow={false} />
+          <UnitsLayer units={features} selectedId={selectedId} onSelect={setPickedId} />
+          <CameraController features={features} selected={camera.selected} hasPanel={selectedRow !== undefined} follow={camera.follow} />
         </MapCanvas>
-        <ul className="glass absolute inset-x-2 bottom-2 z-20 max-h-[40%] space-y-2 overflow-y-auto rounded-2xl p-3 md:inset-x-auto md:right-3 md:top-3 md:bottom-auto md:w-80">
-          {rows.length === 0 && <li className="text-sm text-muted">No hay unidades para mostrar.</li>}
-          {rows.map(({ unit, position, state }) => (
-            <li key={unit.id} className="flex items-center gap-3">
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-medium">{unit.name}</div>
-                <div
-                  className="data text-[11px] text-faint"
-                  title={formatDateTime(position?.time ?? unit.lastUpdate)}
+        {selectedRow ? (
+          <div
+            data-testid="share-panel"
+            className="absolute z-20 flex flex-col max-md:inset-x-2 max-md:bottom-2 max-md:max-h-[62%] md:bottom-3 md:right-3 md:top-3 md:w-[400px]"
+          >
+            <SharedUnitDetails
+              unit={selectedRow.unit}
+              position={selectedRow.position}
+              state={selectedRow.state}
+              onClose={single ? undefined : () => setPickedId(null)}
+            />
+          </div>
+        ) : (
+          <ul className="glass absolute inset-x-2 bottom-2 z-20 max-h-[40%] space-y-2 overflow-y-auto rounded-2xl p-3 md:inset-x-auto md:right-3 md:top-3 md:bottom-auto md:w-80">
+            {rows.length === 0 && <li className="text-sm text-muted">No hay unidades para mostrar.</li>}
+            {rows.map(({ unit, position, state }) => (
+              <li key={unit.id}>
+                <button
+                  type="button"
+                  onClick={() => setPickedId(unit.id)}
+                  className="flex w-full items-center gap-3 text-left"
                 >
-                  {position ? `Actualizado ${formatAgo(position.time)}` : 'Sin posición todavía'}
-                </div>
-              </div>
-              <StateBadge state={state} />
-            </li>
-          ))}
-        </ul>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium">{unit.name}</div>
+                    <div
+                      className="data text-[11px] text-faint"
+                      title={formatDateTime(position?.time ?? unit.lastUpdate)}
+                    >
+                      {position ? `Actualizado ${formatAgo(position.time)}` : 'Sin posición todavía'}
+                    </div>
+                  </div>
+                  <StateBadge state={state} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </div>
   )
