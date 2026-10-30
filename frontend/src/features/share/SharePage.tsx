@@ -18,7 +18,7 @@ import { toCategory } from '@/lib/categories'
 import { formatAgo, formatDateTime } from '@/lib/format'
 import { STATE_META } from '@/lib/status'
 import { SharedUnitDetails } from './SharedUnitDetails'
-import { shareCamera, shownUnitId } from './selection'
+import { shareCamera, shownUnitId, type ShareSelection } from './selection'
 import { useLive } from '@/stores/live'
 
 type Phase =
@@ -145,15 +145,14 @@ function SharedMap() {
   const initial = useLiveConnection()
   const rows = useUnitRows()
   const socket = useLive((s) => s.socket)
-  const [pickedId, setPickedId] = useState<number | null>(null)
+  const [pickedId, setPickedId] = useState<ShareSelection>('auto')
   // Una unidad elegida que deja de estar compartida no debe reabrirse sola si vuelve
-  if (pickedId !== null && !rows.some((r) => r.unit.id === pickedId)) setPickedId(null)
+  if (typeof pickedId === 'number' && !rows.some((r) => r.unit.id === pickedId)) setPickedId('auto')
   const selectedId = shownUnitId(
     rows.map((r) => r.unit.id),
     pickedId,
   )
   const selectedRow = rows.find((r) => r.unit.id === selectedId)
-  const single = rows.length === 1
 
   const features = useMemo<UnitFeature[]>(
     () =>
@@ -218,7 +217,7 @@ function SharedMap() {
               unit={selectedRow.unit}
               position={selectedRow.position}
               state={selectedRow.state}
-              onClose={single ? undefined : () => setPickedId(null)}
+              onClose={() => setPickedId('none')}
             />
           </div>
         ) : (

@@ -11,7 +11,7 @@ interface Props {
   unit: Unit
   position: Position | undefined
   state: UnitState
-  /** Vuelve a la lista; ausente cuando el link comparte una sola unidad */
+  /** Cierra el panel y deja ver el mapa con la lista */
   onClose?: () => void
 }
 
@@ -31,7 +31,7 @@ export function SharedUnitDetails({ unit, position, state, onClose }: Props) {
           </div>
         </div>
         {onClose && (
-          <Button variant="ghost" size="icon-sm" onClick={onClose} title="Volver a la lista">
+          <Button variant="ghost" size="icon-sm" onClick={onClose} title="Cerrar">
             <X />
           </Button>
         )}

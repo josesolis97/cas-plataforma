@@ -59,9 +59,9 @@ describe('SharedUnitDetails', () => {
     expect(html).not.toContain('battery')
   })
 
-  it('offers a way back to the list only when asked', () => {
-    expect(render()).not.toContain('Volver a la lista')
-    expect(render({ onClose: () => {} })).toContain('Volver a la lista')
+  it('offers a close button only when asked', () => {
+    expect(render()).not.toContain('title="Cerrar"')
+    expect(render({ onClose: () => {} })).toContain('title="Cerrar"')
   })
 
   it('explains a unit without position', () => {

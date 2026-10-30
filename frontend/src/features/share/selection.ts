@@ -1,10 +1,13 @@
+/** Elección del visitante: 'auto' hasta que elige o cierra, 'none' tras cerrar el panel, o la unidad elegida */
+export type ShareSelection = number | 'auto' | 'none'
+
 /**
- * Unidad abierta en el link compartido: la única que tenga el link o, si son varias,
- * la elegida (null si no hay elegida o ya no está entre las compartidas).
+ * Unidad abierta en el link compartido: la elegida si sigue compartida; si no, la única que tenga
+ * el link salvo que el visitante haya cerrado el panel (null si no hay ninguna abierta).
  */
-export function shownUnitId(unitIds: readonly number[], selectedId: number | null): number | null {
-  if (unitIds.length === 1) return unitIds[0]
-  return selectedId !== null && unitIds.includes(selectedId) ? selectedId : null
+export function shownUnitId(unitIds: readonly number[], selection: ShareSelection): number | null {
+  if (typeof selection === 'number' && unitIds.includes(selection)) return selection
+  return selection !== 'none' && unitIds.length === 1 ? unitIds[0] : null
 }
 
 /**
