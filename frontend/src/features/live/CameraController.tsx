@@ -1,5 +1,5 @@
-import { LngLatBounds } from 'maplibre-gl'
 import { useEffect, useRef } from 'react'
+import { boundsOf } from '@/components/map/bounds'
 import { useMapContext } from '@/components/map/context'
 import type { UnitFeature } from '@/components/map/UnitsLayer'
 import { overlayInsets, sameInsets } from './layout'
@@ -65,8 +65,8 @@ export function CameraController({ features, selected, hasPanel, follow }: Props
       })
       return
     }
-    const bounds = new LngLatBounds()
-    for (const f of features) bounds.extend([f.lng, f.lat])
+    const bounds = boundsOf(features.map((f) => [f.lng, f.lat]))
+    if (!bounds) return
     const pad = insets(mapCtx.map.getContainer(), false)
     mapCtx.map.fitBounds(bounds, {
       padding: { top: 60 + pad.top, bottom: 60 + pad.bottom, left: 60 + pad.left, right: 60 + pad.right },

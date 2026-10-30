@@ -117,10 +117,12 @@ export function GeofencesLayer({ geofences, visible, focus, hiddenId = null }: P
   const map = mapCtx?.map
   useEffect(() => {
     if (!map || !focus) return
+    const bounds = geofenceBounds(focus.geofence)
+    if (!bounds) return
     // En escritorio el panel lateral flotante tapa ~360 px a la izquierda
     const mobile = window.matchMedia('(max-width: 767px)').matches
     const padding = mobile ? 60 : { top: 80, bottom: 80, right: 80, left: 440 }
-    map.fitBounds(geofenceBounds(focus.geofence), { padding, maxZoom: 17, duration: 800 })
+    map.fitBounds(bounds, { padding, maxZoom: 17, duration: 800 })
   }, [map, focus])
 
   return null

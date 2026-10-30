@@ -1,6 +1,7 @@
-import { LngLatBounds, type GeoJSONSource } from 'maplibre-gl'
+import type { GeoJSONSource } from 'maplibre-gl'
 import { useEffect, useMemo, useRef } from 'react'
 import type { Position } from '@/api'
+import { boundsOf } from './bounds'
 import { ARROW_IMAGE } from './images'
 import { removeLayers, useMapContext } from './context'
 import { accentColor, FONT_BOLD } from './styles'
@@ -179,9 +180,8 @@ export function RouteLayer({ positions, cursor }: Props) {
     map.getSource<GeoJSONSource>(SOURCES.line)?.setData(data.line)
     map.getSource<GeoJSONSource>(SOURCES.segments)?.setData(data.segments)
     map.getSource<GeoJSONSource>(SOURCES.ends)?.setData(data.ends)
-    if (positions.length > 0) {
-      const bounds = new LngLatBounds()
-      for (const p of positions) bounds.extend([p.lng, p.lat])
+    const bounds = boundsOf(positions.map((p) => [p.lng, p.lat]))
+    if (bounds) {
       const mobile = window.matchMedia('(max-width: 767px)').matches
       const container = map.getContainer()
       // Deja libre el espacio del panel flotante del historial
