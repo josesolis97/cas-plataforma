@@ -16,8 +16,8 @@ import {
   tripKmValue,
   tripsTotal,
 } from './kmRows'
-import { formatNum, tripKm } from './partial'
-import type { DailyReport, DailyRow, Trip } from './service'
+import { formatNum, meterDisplay, tripKm } from './partial'
+import type { DailyReport, DailyRow, Meter, Trip } from './service'
 
 const row = (deviceId: number, date: string, km: number, source = 'summary'): DailyRow => ({ deviceId, date, km, source })
 const RANGE = { from: '2026-10-07', to: '2026-10-09' }
@@ -222,5 +222,32 @@ describe('xlsxDate', () => {
   it('is UTC midnight of the day, whatever the local zone', () => {
     const c = xlsxDate('2026-10-07') as { value: Date }
     expect(c.value.toISOString()).toBe('2026-10-07T00:00:00.000Z')
+  })
+})
+
+describe('meterDisplay offline', () => {
+  const meter = (liveError: Meter['liveError']): Meter => ({
+    deviceId: 1,
+    baselineKm: 100,
+    baselineSource: 'device',
+    baselineAt: '2026-10-07T10:00:00.000Z',
+    canReset: true,
+    currentKm: null,
+    currentSource: null,
+    positionAt: null,
+    partialKm: null,
+    sourceMismatch: false,
+    clamped: false,
+    todayKm: null,
+    liveError,
+  })
+
+  it.each(['traccar_unavailable', 'technical_token_missing', 'technical_token_no_access'] as const)('%s is offline', (e) => {
+    expect(meterDisplay(meter(e)).offline).toBe(true)
+  })
+
+  it('a healthy or no-position meter is not offline', () => {
+    expect(meterDisplay(meter(null)).offline).toBe(false)
+    expect(meterDisplay(meter('no_position')).offline).toBe(false)
   })
 })
