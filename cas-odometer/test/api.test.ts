@@ -218,6 +218,21 @@ test("GET meter: a source change has no partial, an odometer going backwards is 
   });
 });
 
+test("GET meter: a device-source baseline on an ignoreOdometer device (now gps) is flagged, not reset", async () => {
+  await withApi(async (h) => {
+    h.position.current = { km: 0, source: "gps", positionId: 8, positionAt: null };
+    const m = (await call(h, "/meter/1", { cookie: "ana" })).body;
+    assert.equal(m.baselineSource, "device");
+    assert.equal(m.currentSource, "gps");
+    assert.equal(m.sourceMismatch, true);
+    assert.equal(m.partialKm, null);
+    assert.equal(h.store.meter(1)!.baselineSource, "device");
+    assert.equal(h.store.meter(1)!.baselineAt, "2026-03-10T14:00:00.000Z");
+    const list = await call(h, "/trips?deviceIds=1&from=2026-03-01&to=2026-03-31", { cookie: "ana" });
+    assert.equal(list.body.trips.length, 0);
+  });
+});
+
 test("GET meter: current position and today are cached per device for 30 s", async () => {
   await withApi(async (h) => {
     h.clock.step = 0;

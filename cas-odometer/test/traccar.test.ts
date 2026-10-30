@@ -15,6 +15,9 @@ const reader = (handler: (url: URL) => Response) => {
   return { urls, t: createTraccarReader({ fetch: fake, traccarUrl: "http://traccar.test", token: "tok" }) };
 };
 
+const withDevice = (positions: unknown) => (url: URL): Response =>
+  url.pathname === "/api/devices" ? json([{ id: Number(url.searchParams.get("id")), attributes: {} }]) : json(positions);
+
 const FROM = new Date("2026-03-10T03:00:00Z");
 const TO = new Date("2026-03-11T03:00:00Z");
 
@@ -50,7 +53,7 @@ test("summary with no devices makes no request", async () => {
 });
 
 test("latestPosition maps odometer first (device) then totalDistance (gps), meters to km", async () => {
-  let r = reader(() => json([{ id: 9, attributes: { odometer: 150_000, totalDistance: 1 } }]));
+  let r = reader(withDevice([{ id: 9, attributes: { odometer: 150_000, totalDistance: 1 } }]));
   assert.deepEqual(await r.t.latestPosition(1), { km: 150, source: "device", positionId: 9, positionAt: null });
   assert.equal(r.urls[0]!.searchParams.get("deviceId"), "1");
   r = reader(() => json([{ id: 10, attributes: { totalDistance: 2_500 } }]));
@@ -230,9 +233,9 @@ test("summary sleeps between chunks (not before the first) and stops when the ca
 });
 
 test("latestPosition exposes the fix time of the position", async () => {
-  const r = reader(() => json([{ id: 9, fixTime: "2026-03-10T12:00:00.000+00:00", attributes: { odometer: 1000 } }]));
+  const r = reader(withDevice([{ id: 9, fixTime: "2026-03-10T12:00:00.000+00:00", attributes: { odometer: 1000 } }]));
   assert.equal((await r.t.latestPosition(1))!.positionAt, "2026-03-10T12:00:00.000Z");
-  const bad = reader(() => json([{ id: 9, fixTime: "nonsense", attributes: { odometer: 1000 } }]));
+  const bad = reader(withDevice([{ id: 9, fixTime: "nonsense", attributes: { odometer: 1000 } }]));
   assert.equal((await bad.t.latestPosition(1))!.positionAt, null);
 });
 
@@ -250,4 +253,108 @@ test("an abort or timeout while reading a 400 body is not mistaken for a protoco
     signal: ctl.signal,
   });
   assert.equal((await kindOf(t.listDevices())).kind, "aborted");
+});
+
+// latestPosition + report.ignoreOdometer: routes /api/positions and /api/devices?id= to separate fixtures.
+const odoReader = (opts: { attributes?: Record<string, unknown>; devices?: () => Response; now?: () => number; ttl?: number }) => {
+  const urls: URL[] = [];
+  const fake = (async (u: string | URL) => {
+    const url = new URL(String(u));
+    urls.push(url);
+    if (url.pathname === "/api/devices") return opts.devices ? opts.devices() : json([{ id: Number(url.searchParams.get("id")), attributes: opts.attributes ?? {} }]);
+    return json([{ id: 9, attributes: { odometer: 150_000, totalDistance: 2_500 } }]);
+  }) as typeof fetch;
+  const t = createTraccarReader({ fetch: fake, traccarUrl: "http://traccar.test", token: "tok", now: opts.now, ignoreOdometerTtlMs: opts.ttl });
+  return { urls, t, deviceCalls: () => urls.filter((u) => u.pathname === "/api/devices") };
+};
+
+test("latestPosition ignores odometer for a device with report.ignoreOdometer true (boolean or \"true\")", async () => {
+  for (const flag of [true, "true"]) {
+    const r = odoReader({ attributes: { "report.ignoreOdometer": flag } });
+    assert.deepEqual(await r.t.latestPosition(1), { km: 2.5, source: "gps", positionId: 9, positionAt: null });
+    assert.equal(r.deviceCalls()[0]!.searchParams.get("id"), "1");
+  }
+});
+
+test("latestPosition keeps preferring the odometer without the attribute or with it false", async () => {
+  for (const attributes of [{}, { "report.ignoreOdometer": false }, { "report.ignoreOdometer": "false" }]) {
+    const r = odoReader({ attributes });
+    assert.deepEqual(await r.t.latestPosition(1), { km: 150, source: "device", positionId: 9, positionAt: null });
+  }
+});
+
+test("report.ignoreOdometer is cached per device for the TTL, then read again", async () => {
+  let now = 1_000;
+  const r = odoReader({ attributes: { "report.ignoreOdometer": true }, now: () => now, ttl: 60_000 });
+  await r.t.latestPosition(1);
+  now += 59_000;
+  await r.t.latestPosition(1);
+  assert.equal(r.deviceCalls().length, 1);
+  now += 2_000;
+  await r.t.latestPosition(1);
+  assert.equal(r.deviceCalls().length, 2);
+  await r.t.latestPosition(2);
+  assert.equal(r.deviceCalls().length, 3);
+});
+
+test("a failed device read is not cached and propagates its TraccarError kind", async () => {
+  let fail = true;
+  const r = odoReader({ devices: () => (fail ? new Response("x", { status: 503 }) : json([{ id: 1, attributes: { "report.ignoreOdometer": true } }])) });
+  assert.equal((await kindOf(r.t.latestPosition(1))).kind, "transient");
+  fail = false;
+  assert.equal((await r.t.latestPosition(1))!.source, "gps");
+});
+
+test("the device is only read when the position carries an odometer", async () => {
+  const urls: string[] = [];
+  const fake = (async (u: string | URL) => {
+    urls.push(new URL(String(u)).pathname);
+    return json([{ id: 9, attributes: { totalDistance: 2_500 } }]);
+  }) as typeof fetch;
+  const t = createTraccarReader({ fetch: fake, traccarUrl: "http://traccar.test", token: "tok" });
+  assert.equal((await t.latestPosition(1))!.source, "gps");
+  assert.deepEqual(urls, ["/api/positions"]);
+});
+
+test("a device missing from /api/devices is a protocol error and is not cached", async () => {
+  for (const body of [[], [{ id: 2, attributes: { "report.ignoreOdometer": true } }]]) {
+    let list: unknown[] = body;
+    const r = odoReader({ devices: () => json(list) });
+    assert.equal((await kindOf(r.t.latestPosition(1))).kind, "protocol");
+    list = [{ id: 1, attributes: { "report.ignoreOdometer": true } }];
+    assert.equal((await r.t.latestPosition(1))!.source, "gps");
+    assert.equal(r.deviceCalls().length, 2);
+  }
+});
+
+test("an expired flag is served stale when the refresh fails, and retried on the next read", async () => {
+  let now = 0;
+  let fail = false;
+  const r = odoReader({
+    devices: () => (fail ? new Response("x", { status: 503 }) : json([{ id: 1, attributes: { "report.ignoreOdometer": true } }])),
+    now: () => now,
+    ttl: 1_000,
+  });
+  assert.equal((await r.t.latestPosition(1))!.source, "gps");
+  now = 5_000;
+  fail = true;
+  assert.equal((await r.t.latestPosition(1))!.source, "gps");
+  assert.equal((await r.t.latestPosition(1))!.source, "gps");
+  assert.equal(r.deviceCalls().length, 3); // the failure was not cached: every read retries
+  fail = false;
+  assert.equal((await r.t.latestPosition(1))!.source, "gps");
+});
+
+test("with no prior flag a failing device read propagates, including access_denied", async () => {
+  const denied = odoReader({ devices: () => new Response("java.lang.SecurityException: Device access denied", { status: 400 }) });
+  assert.equal((await kindOf(denied.t.latestPosition(1))).kind, "access_denied");
+  const down = odoReader({ devices: () => new Response("x", { status: 503 }) });
+  assert.equal((await kindOf(down.t.latestPosition(1))).kind, "transient");
+});
+
+test("concurrent reads on a cold cache issue a single devices request", async () => {
+  const r = odoReader({ attributes: { "report.ignoreOdometer": true } });
+  const out = await Promise.all([r.t.latestPosition(1), r.t.latestPosition(1), r.t.latestPosition(1)]);
+  assert.deepEqual(out.map((p) => p!.source), ["gps", "gps", "gps"]);
+  assert.equal(r.deviceCalls().length, 1);
 });
