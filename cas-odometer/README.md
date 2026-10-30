@@ -93,7 +93,8 @@ answered 404 by nginx (it only matches the exact path, never a trailing slash).
   for 30 s.
 - If Traccar or the token is unavailable the stored meter is still returned, with `currentKm`, `currentSource`,
   `positionAt`, `partialKm` and `todayKm` as `null` and `liveError` set to `traccar_unavailable`,
-  `technical_token_missing` or `no_position`.
+  `technical_token_missing`, `technical_token_no_access` (the device is not shared with the technical user) or
+  `no_position`.
 - A device never seen gets its baseline created on the first read (needs the technical token: otherwise 503).
 
 ### POST /meter/:deviceId/reset
@@ -169,4 +170,5 @@ Ranges: up to 31 days for several devices or `all`, 366 days for a single device
 | 422 | `{"error":"no_position"}` | Reset on a device with no position |
 | 422 | `{"error":"no_baseline"}` | Reset before the meter has a baseline (read it first) |
 | 503 | `{"error":"technical_token_missing"}` | Token not configured and Traccar is needed |
+| 503 | `{"error":"technical_token_no_access"}` | The technical Traccar user cannot see the device (not shared with it); fix the sharing in Traccar |
 | 503 | `{"error":"traccar_unavailable"}` | Traccar unreachable or failing; nothing was changed |

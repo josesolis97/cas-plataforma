@@ -3,7 +3,7 @@ import { ApiError } from '@/api'
 // Trip meter and daily km: served by the cas-odometer service (published by the app's nginx at /odometer-api/).
 // Like cas-share, it is an own service that validates the session against Traccar, not part of the Traccar adapter.
 
-export type LiveError = 'traccar_unavailable' | 'technical_token_missing' | 'no_position'
+export type LiveError = 'traccar_unavailable' | 'technical_token_missing' | 'technical_token_no_access' | 'no_position'
 
 export interface Meter {
   deviceId: number
@@ -76,6 +76,7 @@ const MESSAGES: Record<string, string> = {
   forbidden_origin: 'La solicitud fue rechazada. Recargá la página e intentá de nuevo.',
   traccar_unavailable: 'No se pudo leer la posición del equipo. Probá de nuevo en unos minutos.',
   technical_token_missing: 'El servicio de kilometraje no está configurado todavía. Avisá a un administrador.',
+  technical_token_no_access: 'El servicio de kilometraje no tiene acceso a esta unidad. Avisá a un administrador.',
   no_meter: 'Este parcial todavía no está listo. Recargá en unos minutos.',
   invalid_body: 'La solicitud no es válida. Recargá la página e intentá de nuevo.',
   body_too_large: 'La nota es demasiado larga.',

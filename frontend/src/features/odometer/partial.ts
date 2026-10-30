@@ -1,5 +1,5 @@
 import { dayjs } from '@/lib/format'
-import type { Meter, Trip } from './service'
+import type { LiveError, Meter, Trip } from './service'
 
 export const NOTE_MAX = 500
 /** The unit panel lists the trips of the last 31 days (the service's range cap for several devices) */
@@ -25,6 +25,8 @@ export interface MeterDisplay {
   since: string
   /** The equipment could not be read now: the values shown are the last known ones */
   offline: boolean
+  /** Offline because the meter service is not allowed to read this unit, not because the unit is unreachable */
+  noAccess: boolean
   /** The odometer source changed since the baseline: the partial is not reliable */
   mismatch: boolean
   clamped: boolean
@@ -33,11 +35,14 @@ export interface MeterDisplay {
   canReset: boolean
 }
 
+const OFFLINE_ERRORS: ReadonlySet<LiveError> = new Set(['traccar_unavailable', 'technical_token_missing', 'technical_token_no_access'])
+
 export function meterDisplay(meter: Meter): MeterDisplay {
   return {
     partial: meter.partialKm,
     since: `desde ${formatShort(meter.baselineAt)}`,
-    offline: meter.liveError === 'traccar_unavailable' || meter.liveError === 'technical_token_missing',
+    offline: meter.liveError !== null && OFFLINE_ERRORS.has(meter.liveError),
+    noAccess: meter.liveError === 'technical_token_no_access',
     mismatch: meter.sourceMismatch,
     clamped: meter.clamped,
     noPosition: meter.liveError === 'no_position',

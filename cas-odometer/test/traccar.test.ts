@@ -106,6 +106,16 @@ test("HTTP statuses map to error kinds", async () => {
   }
 });
 
+test("a 400 SecurityException (device not shared with the technical user) is access_denied, other 400s stay protocol", async () => {
+  const text = (body: string, status: number) => new Response(body, { status, headers: { "content-type": "text/plain" } });
+  const denied = await kindOf(reader(() => text("java.lang.SecurityException: Device access denied", 400)).t.latestPosition(7));
+  assert.equal(denied.kind, "access_denied");
+  assert.equal(denied.status, 400);
+  assert.equal(denied.path, "/api/positions");
+  assert.equal((await kindOf(reader(() => text("bad request", 400)).t.listDevices())).kind, "protocol");
+  assert.equal((await kindOf(reader(() => text("java.lang.SecurityException: nope", 403)).t.listDevices())).kind, "auth");
+});
+
 test("network failures, timeouts and aborts are transient and keep the cause", async () => {
   const mk = (err: unknown) =>
     createTraccarReader({ fetch: (async () => { throw err; }) as unknown as typeof fetch, traccarUrl: "http://t.test", token: "tok" });
@@ -224,4 +234,20 @@ test("latestPosition exposes the fix time of the position", async () => {
   assert.equal((await r.t.latestPosition(1))!.positionAt, "2026-03-10T12:00:00.000Z");
   const bad = reader(() => json([{ id: 9, fixTime: "nonsense", attributes: { odometer: 1000 } }]));
   assert.equal((await bad.t.latestPosition(1))!.positionAt, null);
+});
+
+test("an abort or timeout while reading a 400 body is not mistaken for a protocol error", async () => {
+  const failing = (err: Error) =>
+    new Response(new ReadableStream({ start: (c) => c.error(err) }), { status: 400, headers: { "content-type": "text/plain" } });
+  const timeout = new DOMException("timed out", "TimeoutError");
+  assert.equal((await kindOf(reader(() => failing(timeout)).t.listDevices())).kind, "transient");
+
+  const ctl = new AbortController();
+  const t = createTraccarReader({
+    fetch: (async () => { ctl.abort(); return failing(new DOMException("aborted", "AbortError")); }) as unknown as typeof fetch,
+    traccarUrl: "http://t.test",
+    token: "tok",
+    signal: ctl.signal,
+  });
+  assert.equal((await kindOf(t.listDevices())).kind, "aborted");
 });

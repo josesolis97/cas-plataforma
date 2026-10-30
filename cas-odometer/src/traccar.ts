@@ -8,11 +8,12 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const CHUNK = 50;
 const DEFAULT_CHUNK_GAP_MS = 250;
 
-export type TraccarErrorKind = "transient" | "auth" | "protocol" | "aborted";
+export type TraccarErrorKind = "transient" | "auth" | "protocol" | "access_denied" | "aborted";
 
 /**
  * Failure talking to Traccar. `transient` is worth retrying, `auth` needs a new token, `protocol` is a bug or API
- * change, `aborted` means the caller cancelled (e.g. shutdown) and nothing should be retried or alarmed.
+ * change, `access_denied` means the token is valid but the device is not shared with the technical user (Traccar
+ * answers 400 SecurityException), `aborted` means the caller cancelled (e.g. shutdown) and nothing should be retried or alarmed.
  */
 export class TraccarError extends Error {
   constructor(
@@ -124,7 +125,20 @@ export function createTraccarReader(deps: TraccarReaderDeps): TraccarReader {
       const kind = isAbort(err) || err instanceof TypeError ? "transient" : "protocol";
       throw new TraccarError(kind, `Traccar ${path} request failed`, path, undefined, err);
     }
-    if (!res.ok) throw new TraccarError(statusKind(res.status), `Traccar ${path} answered ${res.status}`, path, res.status);
+    if (!res.ok) {
+      // Traccar reports a device the token cannot see as a plain-text 400, not a 403.
+      let denied = false;
+      if (res.status === 400) {
+        try {
+          denied = /SecurityException/.test(await res.text());
+        } catch (err) {
+          if (deps.signal?.aborted) throw new TraccarError("aborted", `Traccar ${path} aborted by caller`, path, res.status, err);
+          if (isAbort(err)) throw new TraccarError("transient", `Traccar ${path} timed out reading the error body`, path, res.status, err);
+          // Any other unreadable body just means we cannot tell it is a denial: it stays a plain 400.
+        }
+      }
+      throw new TraccarError(denied ? "access_denied" : statusKind(res.status), `Traccar ${path} answered ${res.status}`, path, res.status);
+    }
     let body: unknown;
     try {
       body = await res.json();
