@@ -1,0 +1,38 @@
+/* Va en el chunk del mapa: los overrides tienen que cargarse después del CSS base de MapLibre */
+@import 'maplibre-gl/dist/maplibre-gl.css';
+
+/* Controles de MapLibre con el tema oscuro */
+.maplibregl-ctrl-group {
+  background: var(--color-surface) !important;
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--color-line);
+  border-radius: 12px !important;
+  box-shadow: 0 10px 30px -10px rgb(0 0 0 / 0.6) !important;
+  overflow: hidden;
+}
+.maplibregl-ctrl-group button + button {
+  border-top-color: var(--color-line) !important;
+}
+.maplibregl-ctrl-group button:hover {
+  background: var(--color-hover) !important;
+}
+.maplibregl-ctrl-icon {
+  filter: invert(0.9);
+}
+.maplibregl-ctrl-attrib {
+  background: rgb(5 7 11 / 0.7) !important;
+  color: var(--color-muted);
+}
+.maplibregl-ctrl-attrib-inner,
+.maplibregl-ctrl-attrib-inner * {
+  color: var(--color-muted) !important;
+}
+.maplibregl-ctrl-attrib-button {
+  filter: invert(0.85);
+}
+.maplibregl-ctrl-scale {
+  background: rgb(5 7 11 / 0.6);
+  border-color: var(--color-muted);
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+}

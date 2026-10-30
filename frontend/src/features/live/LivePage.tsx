@@ -2,8 +2,8 @@ import { Hexagon, List, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import type { Geofence } from '@/api'
-import { GeofenceDrawLayer } from '@/components/map/GeofenceDrawLayer'
 import { GEOFENCE_DEFAULT_COLOR } from '@/components/map/geofences'
+import { LazyGeofenceDrawLayer } from '@/components/map/LazyGeofenceDrawLayer'
 import { GeofencesLayer } from '@/components/map/GeofencesLayer'
 import { MapCanvas } from '@/components/map/MapCanvas'
 import { UnitsLayer, type UnitFeature } from '@/components/map/UnitsLayer'
@@ -230,7 +230,7 @@ export function LivePage() {
         <UnitsLayer units={features} selectedId={selectedId} onSelect={draft ? ignore : select} />
         <CameraController features={features} selected={selectedFeature} hasPanel={listCompact} follow={follow} />
         {draft && (
-          <GeofenceDrawLayer
+          <LazyGeofenceDrawLayer
             area={draft.area}
             shape={draft.shape}
             color={draft.color ?? GEOFENCE_DEFAULT_COLOR}
