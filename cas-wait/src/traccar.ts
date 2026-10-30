@@ -187,7 +187,9 @@ export function createTraccarReader(deps: TraccarReaderDeps): TraccarReader {
       const out: DeviceInfo[] = [];
       for (const d of await get("/api/devices", [["all", "true"]])) {
         if (!isRecord(d) || num(d.id) === null) continue;
-        out.push({ id: d.id as number, name: typeof d.name === "string" ? d.name : "", positionId: num(d.positionId) });
+        // Traccar reports positionId 0 (not null) for a device with no position yet; asking for position 0 is a 400.
+        const positionId = num(d.positionId);
+        out.push({ id: d.id as number, name: typeof d.name === "string" ? d.name : "", positionId: positionId !== null && positionId > 0 ? positionId : null });
       }
       return out;
     },

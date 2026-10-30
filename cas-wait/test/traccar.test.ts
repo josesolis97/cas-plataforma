@@ -47,6 +47,15 @@ test("a token with whitespace or control characters is refused without echoing i
   }
 });
 
+test("devices?all=true: Traccar's positionId 0 (no position yet) and negatives read as null", async () => {
+  const { reader } = fake(() => json([{ id: 1, name: "A", positionId: 0 }, { id: 2, name: "B", positionId: -3 }, { id: 3, name: "C", positionId: 30 }]));
+  assert.deepEqual(await reader.listDevices(), [
+    { id: 1, name: "A", positionId: null },
+    { id: 2, name: "B", positionId: null },
+    { id: 3, name: "C", positionId: 30 },
+  ]);
+});
+
 test("devices?all=true: id, name and positionId (null when absent)", async () => {
   const { reader, calls } = fake(() => json([{ id: 2, name: "B", positionId: 20 }, { id: 1, name: "A" }, { nope: true }]));
   assert.deepEqual(await reader.listDevices(), [
