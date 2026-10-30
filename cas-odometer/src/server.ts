@@ -142,15 +142,19 @@ export function createApp(deps: AppDeps): Server {
   const now = deps.now ?? (() => new Date());
   const publicOrigin = new URL(deps.publicUrl).origin;
 
+  /** True (and logged) when Traccar says the technical user cannot see the device */
+  function lostAccess(err: unknown, deviceId: number): boolean {
+    if (!(err instanceof TraccarError) || err.kind !== "access_denied") return false;
+    log("warn", "odometer.traccar.access_denied", { deviceId });
+    return true;
+  }
+
   async function latest(deviceId: number): Promise<LatestPosition | null> {
     if (!reader) throw new HttpError(503, "technical_token_missing");
     try {
       return await reader.latestPosition(deviceId);
     } catch (err) {
-      if (err instanceof TraccarError && err.kind === "access_denied") {
-        log("warn", "odometer.traccar.access_denied", { deviceId });
-        throw new HttpError(503, "technical_token_no_access");
-      }
+      if (lostAccess(err, deviceId)) throw new HttpError(503, "technical_token_no_access");
       if (err instanceof TraccarError) throw new HttpError(503, "traccar_unavailable");
       throw err;
     }
@@ -168,10 +172,7 @@ export function createApp(deps: AppDeps): Server {
     try {
       pos = await reader.latestPosition(deviceId);
     } catch (err) {
-      if (err instanceof TraccarError && err.kind === "access_denied") {
-        log("warn", "odometer.traccar.access_denied", { deviceId });
-        return { pos: null, todayKm: null, liveError: "technical_token_no_access" };
-      }
+      if (lostAccess(err, deviceId)) return { pos: null, todayKm: null, liveError: "technical_token_no_access" };
       if (err instanceof TraccarError) return { pos: null, todayKm: null, liveError: "traccar_unavailable" };
       throw err;
     }
@@ -182,8 +183,7 @@ export function createApp(deps: AppDeps): Server {
       todayKm = round3(today.get(deviceId)?.km ?? 0);
     } catch (err) {
       if (!(err instanceof TraccarError)) throw err;
-      if (err.kind === "access_denied") log("warn", "odometer.traccar.access_denied", { deviceId });
-      liveError = err.kind === "access_denied" ? "technical_token_no_access" : "traccar_unavailable";
+      liveError = lostAccess(err, deviceId) ? "technical_token_no_access" : "traccar_unavailable";
     }
     const value: Live = { pos, todayKm, liveError };
     if (!liveError) liveCache.set(deviceId, { at: at.getTime(), value });

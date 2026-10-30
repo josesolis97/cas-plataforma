@@ -235,3 +235,19 @@ test("latestPosition exposes the fix time of the position", async () => {
   const bad = reader(() => json([{ id: 9, fixTime: "nonsense", attributes: { odometer: 1000 } }]));
   assert.equal((await bad.t.latestPosition(1))!.positionAt, null);
 });
+
+test("an abort or timeout while reading a 400 body is not mistaken for a protocol error", async () => {
+  const failing = (err: Error) =>
+    new Response(new ReadableStream({ start: (c) => c.error(err) }), { status: 400, headers: { "content-type": "text/plain" } });
+  const timeout = new DOMException("timed out", "TimeoutError");
+  assert.equal((await kindOf(reader(() => failing(timeout)).t.listDevices())).kind, "transient");
+
+  const ctl = new AbortController();
+  const t = createTraccarReader({
+    fetch: (async () => { ctl.abort(); return failing(new DOMException("aborted", "AbortError")); }) as unknown as typeof fetch,
+    traccarUrl: "http://t.test",
+    token: "tok",
+    signal: ctl.signal,
+  });
+  assert.equal((await kindOf(t.listDevices())).kind, "aborted");
+});

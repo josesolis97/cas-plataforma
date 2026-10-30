@@ -127,7 +127,16 @@ export function createTraccarReader(deps: TraccarReaderDeps): TraccarReader {
     }
     if (!res.ok) {
       // Traccar reports a device the token cannot see as a plain-text 400, not a 403.
-      const denied = res.status === 400 && /SecurityException/.test(await res.text().catch(() => ""));
+      let denied = false;
+      if (res.status === 400) {
+        try {
+          denied = /SecurityException/.test(await res.text());
+        } catch (err) {
+          if (deps.signal?.aborted) throw new TraccarError("aborted", `Traccar ${path} aborted by caller`, path, res.status, err);
+          if (isAbort(err)) throw new TraccarError("transient", `Traccar ${path} timed out reading the error body`, path, res.status, err);
+          // Any other unreadable body just means we cannot tell it is a denial: it stays a plain 400.
+        }
+      }
       throw new TraccarError(denied ? "access_denied" : statusKind(res.status), `Traccar ${path} answered ${res.status}`, path, res.status);
     }
     let body: unknown;

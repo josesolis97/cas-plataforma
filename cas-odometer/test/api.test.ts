@@ -56,7 +56,7 @@ interface Harness {
     /** Resolves once `n` position reads have started (and are waiting on the gate, if any). */
     arrived: (n: number) => Promise<void>;
   };
-  today: { km: number | null; fail: boolean };
+  today: { km: number | null; fail: boolean | "denied" };
   reader: { latest: number; summary: number; summaryArgs: { from: Date; to: Date }[] };
   clock: { t: number; step: number };
   server: ReturnType<typeof createApp>;
@@ -78,7 +78,7 @@ async function withApi(
     arrived: (n) =>
       position.arrivals >= n ? Promise.resolve() : new Promise<void>((resolve) => waiters.push({ n, resolve })),
   };
-  const today = { km: 0 as number | null, fail: false };
+  const today = { km: 0 as number | null, fail: false as boolean | "denied" };
   const counters = { latest: 0, summary: 0, summaryArgs: [] as { from: Date; to: Date }[] };
   const clock = { t: Date.parse("2026-03-10T15:00:00.000Z"), step: 1000 };
   const reader =
@@ -97,6 +97,7 @@ async function withApi(
           async summaryFor(ids: number[], from: Date, to: Date) {
             counters.summary++;
             counters.summaryArgs.push({ from, to });
+            if (today.fail === "denied") throw new TraccarError("access_denied", "denied", "/api/reports/summary", 400);
             if (today.fail) throw new TraccarError("transient", "down", "/api/reports/summary");
             return new Map(ids.map((id) => [id, { km: today.km ?? 0, source: "summary" as const }]));
           },
@@ -785,5 +786,26 @@ test("deviceIds=all is capped at 500 visible devices", async () => {
     assert.equal(r.body.error, "too_many_devices");
     assert.equal((await call(h, "/trips?deviceIds=all&from=2026-03-01&to=2026-03-02", { cookie: "big" })).status, 400);
     assert.equal((await call(h, "/daily?deviceIds=1,2&from=2026-03-01&to=2026-03-02", { cookie: "big" })).status, 200);
+  });
+});
+
+test("GET meter: first read denied by Traccar answers 503 technical_token_no_access and seeds nothing", async () => {
+  await withApi(async (h) => {
+    h.position.fail = "denied";
+    const m = await call(h, "/meter/1", { cookie: "ana" });
+    assert.equal(m.status, 503);
+    assert.equal(m.body.error, "technical_token_no_access");
+    assert.equal(h.store.meter(1), null);
+  }, { seed: false });
+});
+
+test("GET meter: access denied only on today's summary sets liveError technical_token_no_access", async () => {
+  await withApi(async (h) => {
+    h.today.fail = "denied";
+    const m = await call(h, "/meter/1", { cookie: "ana" });
+    assert.equal(m.status, 200);
+    assert.equal(m.body.currentKm, 100);
+    assert.equal(m.body.todayKm, null);
+    assert.equal(m.body.liveError, "technical_token_no_access");
   });
 });
