@@ -97,7 +97,7 @@ export interface TraccarReader {
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
-// Traccar's UI can store attributes as strings, so accept both `true` and "true".
+// Mirrors how the flag is stored: a boolean `true`, or the string "true" when set from Traccar's UI.
 const isTrue = (v: unknown): boolean => v === true || v === "true";
 
 const INVALID_TOKEN = /[\s\u0000-\u001f\u007f]/;
@@ -126,16 +126,40 @@ export function createTraccarReader(deps: TraccarReaderDeps): TraccarReader {
   const ignoreOdometerTtlMs = deps.ignoreOdometerTtlMs ?? DEFAULT_IGNORE_ODOMETER_TTL_MS;
   const ignoreOdometerCache = new Map<number, { value: boolean; expiresAt: number }>();
 
-  /** Failures propagate and are not cached; a device that is not listed counts as "not ignored" (positions fails first if access is denied). */
-  async function ignoresOdometer(deviceId: number): Promise<boolean> {
-    const hit = ignoreOdometerCache.get(deviceId);
-    if (hit && hit.expiresAt > now()) return hit.value;
-    const list = (await get("/api/devices", [["id", String(deviceId)]])) as Record<string, unknown>[];
+  const inflight = new Map<number, Promise<boolean>>();
+
+  async function readIgnoreOdometer(deviceId: number): Promise<boolean> {
+    const path = "/api/devices";
+    const list = (await get(path, [["id", String(deviceId)]])) as Record<string, unknown>[];
     const device = list.find((d) => num(d?.id) === deviceId);
-    const attrs = (device?.attributes ?? {}) as Record<string, unknown>;
-    const value = isTrue(attrs["report.ignoreOdometer"]);
-    ignoreOdometerCache.set(deviceId, { value, expiresAt: now() + ignoreOdometerTtlMs });
-    return value;
+    // Not listed is an error, not "false": caching a guessed flag could flip the meter source back to the bad odometer.
+    if (!device) throw new TraccarError("protocol", `Traccar ${path} did not list device ${deviceId}`, path);
+    const attrs = (device.attributes ?? {}) as Record<string, unknown>;
+    return isTrue(attrs["report.ignoreOdometer"]);
+  }
+
+  /**
+   * Cached for the TTL; concurrent reads of one device share a single request. When a refresh fails, the last known
+   * value (even expired) keeps being served and the failure is not cached, so the next read retries. Without any prior
+   * value the TraccarError propagates (no source is guessed). A caller abort always propagates.
+   */
+  function ignoresOdometer(deviceId: number): Promise<boolean> {
+    const hit = ignoreOdometerCache.get(deviceId);
+    if (hit && hit.expiresAt > now()) return Promise.resolve(hit.value);
+    const pending = inflight.get(deviceId);
+    if (pending) return pending;
+    const p = readIgnoreOdometer(deviceId)
+      .then((value) => {
+        ignoreOdometerCache.set(deviceId, { value, expiresAt: now() + ignoreOdometerTtlMs });
+        return value;
+      })
+      .catch((err: unknown) => {
+        if (hit && !(err instanceof TraccarError && err.kind === "aborted")) return hit.value;
+        throw err;
+      })
+      .finally(() => inflight.delete(deviceId));
+    inflight.set(deviceId, p);
+    return p;
   }
 
   async function get(path: string, params: [string, string][] = []): Promise<unknown[]> {

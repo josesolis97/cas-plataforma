@@ -93,7 +93,9 @@ answered 404 by nginx (it only matches the exact path, never a trailing slash).
   otherwise Traccar's `totalDistance` (`"gps"`). If the Traccar device has the attribute `report.ignoreOdometer`
   set to `true` (device level only, not group or server), the odometer is ignored and `totalDistance` is used, the
   same flag Traccar's own reports honor. The flag is read with `GET /api/devices?id=` and cached for 5 minutes per
-  device; if that read fails the meter answers `traccar_unavailable` (or the matching error) rather than guessing.
+  device (concurrent reads share one request). If a refresh fails, the last known value keeps being served (even
+  expired) and the next read retries; with no known value yet the meter answers `traccar_unavailable` or
+  `technical_token_no_access` rather than guessing. A device Traccar does not list is an error, never "not ignored".
   Meters are not reset automatically: a baseline taken with the other source shows `sourceMismatch: true` until
   someone resets it.
 - `todayKm` counts from local midnight (`ODOMETER_TZ`) until now. Current position and today are cached per device
