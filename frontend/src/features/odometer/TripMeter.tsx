@@ -60,7 +60,12 @@ export function TripMeter({ deviceId, unitName }: { deviceId: number; unitName: 
 
       {notice && <Hint icon={<TriangleAlert />} warn>{notice}</Hint>}
       {meter.isError && <Hint icon={<WifiOff />}>No se pudo actualizar: se muestran los últimos valores conocidos.</Hint>}
-      {d.offline && <Hint icon={<WifiOff />}>Sin conexión con el equipo: se muestran los últimos valores conocidos.</Hint>}
+      {d.offline && !d.noAccess && <Hint icon={<WifiOff />}>Sin conexión con el equipo: se muestran los últimos valores conocidos.</Hint>}
+      {d.noAccess && (
+        <Hint icon={<TriangleAlert />} warn>
+          El servicio de kilometraje no tiene acceso a esta unidad: se muestran los últimos valores conocidos. Avisá a un administrador.
+        </Hint>
+      )}
       {d.mismatch && (
         <Hint icon={<TriangleAlert />} warn>
           La fuente del odómetro cambió desde que arrancó el parcial, por eso no es confiable.

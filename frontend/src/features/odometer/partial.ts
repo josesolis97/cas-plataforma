@@ -25,6 +25,8 @@ export interface MeterDisplay {
   since: string
   /** The equipment could not be read now: the values shown are the last known ones */
   offline: boolean
+  /** Offline because the meter service is not allowed to read this unit, not because the unit is unreachable */
+  noAccess: boolean
   /** The odometer source changed since the baseline: the partial is not reliable */
   mismatch: boolean
   clamped: boolean
@@ -40,6 +42,7 @@ export function meterDisplay(meter: Meter): MeterDisplay {
     partial: meter.partialKm,
     since: `desde ${formatShort(meter.baselineAt)}`,
     offline: meter.liveError !== null && OFFLINE_ERRORS.has(meter.liveError),
+    noAccess: meter.liveError === 'technical_token_no_access',
     mismatch: meter.sourceMismatch,
     clamped: meter.clamped,
     noPosition: meter.liveError === 'no_position',

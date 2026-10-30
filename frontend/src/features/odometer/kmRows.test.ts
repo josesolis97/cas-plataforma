@@ -250,4 +250,10 @@ describe('meterDisplay offline', () => {
     expect(meterDisplay(meter(null)).offline).toBe(false)
     expect(meterDisplay(meter('no_position')).offline).toBe(false)
   })
+
+  it('only a lost technical-token access is flagged as no access', () => {
+    expect(meterDisplay(meter('technical_token_no_access')).noAccess).toBe(true)
+    expect(meterDisplay(meter('traccar_unavailable')).noAccess).toBe(false)
+    expect(meterDisplay(meter(null)).noAccess).toBe(false)
+  })
 })
