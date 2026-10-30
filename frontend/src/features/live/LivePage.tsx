@@ -1,8 +1,7 @@
 import { Hexagon, List, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import type { Geofence } from '@/api'
-import { GeofenceDrawLayer } from '@/components/map/GeofenceDrawLayer'
 import { GEOFENCE_DEFAULT_COLOR } from '@/components/map/geofences'
 import { GeofencesLayer } from '@/components/map/GeofencesLayer'
 import { MapCanvas } from '@/components/map/MapCanvas'
@@ -28,6 +27,11 @@ import { useUnitRows, type UnitRow } from './useUnitRows'
 import { matchesFilter, useValueFilter } from './valueFilter'
 
 type Tab = 'units' | 'geofences'
+
+// Usa Marker de maplibre-gl: se carga junto al mapa, nunca con el resto de la app
+const GeofenceDrawLayer = lazy(() =>
+  import('@/components/map/GeofenceDrawLayer').then((m) => ({ default: m.GeofenceDrawLayer })),
+)
 
 const typeOf = (r: UnitRow) => deviceType(r.position?.protocol)
 const modelOf = (r: UnitRow) => r.unit.model
@@ -230,12 +234,14 @@ export function LivePage() {
         <UnitsLayer units={features} selectedId={selectedId} onSelect={draft ? ignore : select} />
         <CameraController features={features} selected={selectedFeature} hasPanel={listCompact} follow={follow} />
         {draft && (
-          <GeofenceDrawLayer
-            area={draft.area}
-            shape={draft.shape}
-            color={draft.color ?? GEOFENCE_DEFAULT_COLOR}
-            onChange={(area) => setDraft((d) => d && { ...d, area })}
-          />
+          <Suspense fallback={null}>
+            <GeofenceDrawLayer
+              area={draft.area}
+              shape={draft.shape}
+              color={draft.color ?? GEOFENCE_DEFAULT_COLOR}
+              onChange={(area) => setDraft((d) => d && { ...d, area })}
+            />
+          </Suspense>
         )}
       </MapCanvas>
 
