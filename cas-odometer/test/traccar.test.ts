@@ -251,3 +251,64 @@ test("an abort or timeout while reading a 400 body is not mistaken for a protoco
   });
   assert.equal((await kindOf(t.listDevices())).kind, "aborted");
 });
+
+// latestPosition + report.ignoreOdometer: routes /api/positions and /api/devices?id= to separate fixtures.
+const odoReader = (opts: { attributes?: Record<string, unknown>; devices?: () => Response; now?: () => number; ttl?: number }) => {
+  const urls: URL[] = [];
+  const fake = (async (u: string | URL) => {
+    const url = new URL(String(u));
+    urls.push(url);
+    if (url.pathname === "/api/devices") return opts.devices ? opts.devices() : json([{ id: 1, attributes: opts.attributes ?? {} }]);
+    return json([{ id: 9, attributes: { odometer: 150_000, totalDistance: 2_500 } }]);
+  }) as typeof fetch;
+  const t = createTraccarReader({ fetch: fake, traccarUrl: "http://traccar.test", token: "tok", now: opts.now, ignoreOdometerTtlMs: opts.ttl });
+  return { urls, t, deviceCalls: () => urls.filter((u) => u.pathname === "/api/devices") };
+};
+
+test("latestPosition ignores odometer for a device with report.ignoreOdometer true (boolean or \"true\")", async () => {
+  for (const flag of [true, "true"]) {
+    const r = odoReader({ attributes: { "report.ignoreOdometer": flag } });
+    assert.deepEqual(await r.t.latestPosition(1), { km: 2.5, source: "gps", positionId: 9, positionAt: null });
+    assert.equal(r.deviceCalls()[0]!.searchParams.get("id"), "1");
+  }
+});
+
+test("latestPosition keeps preferring the odometer without the attribute or with it false", async () => {
+  for (const attributes of [{}, { "report.ignoreOdometer": false }, { "report.ignoreOdometer": "false" }]) {
+    const r = odoReader({ attributes });
+    assert.deepEqual(await r.t.latestPosition(1), { km: 150, source: "device", positionId: 9, positionAt: null });
+  }
+});
+
+test("report.ignoreOdometer is cached per device for the TTL, then read again", async () => {
+  let now = 1_000;
+  const r = odoReader({ attributes: { "report.ignoreOdometer": true }, now: () => now, ttl: 60_000 });
+  await r.t.latestPosition(1);
+  now += 59_000;
+  await r.t.latestPosition(1);
+  assert.equal(r.deviceCalls().length, 1);
+  now += 2_000;
+  await r.t.latestPosition(1);
+  assert.equal(r.deviceCalls().length, 2);
+  await r.t.latestPosition(2);
+  assert.equal(r.deviceCalls().length, 3);
+});
+
+test("a failed device read is not cached and propagates its TraccarError kind", async () => {
+  let fail = true;
+  const r = odoReader({ devices: () => (fail ? new Response("x", { status: 503 }) : json([{ id: 1, attributes: { "report.ignoreOdometer": true } }])) });
+  assert.equal((await kindOf(r.t.latestPosition(1))).kind, "transient");
+  fail = false;
+  assert.equal((await r.t.latestPosition(1))!.source, "gps");
+});
+
+test("the device is only read when the position carries an odometer", async () => {
+  const urls: string[] = [];
+  const fake = (async (u: string | URL) => {
+    urls.push(new URL(String(u)).pathname);
+    return json([{ id: 9, attributes: { totalDistance: 2_500 } }]);
+  }) as typeof fetch;
+  const t = createTraccarReader({ fetch: fake, traccarUrl: "http://traccar.test", token: "tok" });
+  assert.equal((await t.latestPosition(1))!.source, "gps");
+  assert.deepEqual(urls, ["/api/positions"]);
+});

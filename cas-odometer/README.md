@@ -89,6 +89,13 @@ answered 404 by nginx (it only matches the exact path, never a trailing slash).
 - `partialKm` = current minus baseline, rounded to 3 decimals and clamped at 0 (`clamped: true` when it was
   negative). It is `null` when the odometer source differs from the baseline's (`sourceMismatch: true`) or when
   there is no reading.
+- The current reading is the device `odometer` attribute when the position has one (`currentSource: "device"`),
+  otherwise Traccar's `totalDistance` (`"gps"`). If the Traccar device has the attribute `report.ignoreOdometer`
+  set to `true` (device level only, not group or server), the odometer is ignored and `totalDistance` is used, the
+  same flag Traccar's own reports honor. The flag is read with `GET /api/devices?id=` and cached for 5 minutes per
+  device; if that read fails the meter answers `traccar_unavailable` (or the matching error) rather than guessing.
+  Meters are not reset automatically: a baseline taken with the other source shows `sourceMismatch: true` until
+  someone resets it.
 - `todayKm` counts from local midnight (`ODOMETER_TZ`) until now. Current position and today are cached per device
   for 30 s.
 - If Traccar or the token is unavailable the stored meter is still returned, with `currentKm`, `currentSource`,
