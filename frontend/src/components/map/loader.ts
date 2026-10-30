@@ -16,3 +16,6 @@ export function createLoader<T>(importer: () => Promise<T>) {
     },
   }
 }
+
+/** El usuario pidió ahorrar datos (Save-Data): no se baja nada que no haya pedido */
+export const wantsLowData = (nav: object) => (nav as { connection?: { saveData?: boolean } }).connection?.saveData === true

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createLoader } from './loader'
+import { createLoader, wantsLowData } from './loader'
 
 describe('createLoader', () => {
   it('runs the import once however many times it is requested', async () => {
@@ -26,5 +26,24 @@ describe('createLoader', () => {
     await new Promise((r) => setTimeout(r))
     await expect(loader.load()).resolves.toBe('mod')
     expect(importer).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('createLoader after a failed load', () => {
+  it('a fresh load() after the failure requests the chunk again', async () => {
+    const importer = vi.fn().mockRejectedValueOnce(new Error('chunk 404')).mockResolvedValueOnce('mod')
+    const loader = createLoader(importer)
+    await expect(loader.load()).rejects.toThrow('chunk 404')
+    await expect(loader.load()).resolves.toBe('mod')
+    expect(importer).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('wantsLowData', () => {
+  it('is true only when the browser reports saveData', () => {
+    expect(wantsLowData({ connection: { saveData: true } })).toBe(true)
+    expect(wantsLowData({ connection: { saveData: false } })).toBe(false)
+    expect(wantsLowData({ connection: {} })).toBe(false)
+    expect(wantsLowData({})).toBe(false)
   })
 })
