@@ -50,7 +50,7 @@ interface Harness {
   store: OdometerStore;
   position: {
     current: LatestPosition | null;
-    fail: boolean;
+    fail: boolean | "denied";
     gate: Promise<void> | null;
     arrivals: number;
     /** Resolves once `n` position reads have started (and are waiting on the gate, if any). */
@@ -90,6 +90,7 @@ async function withApi(
             position.arrivals++;
             for (const w of waiters) if (position.arrivals >= w.n) w.resolve();
             if (position.gate) await position.gate;
+            if (position.fail === "denied") throw new TraccarError("access_denied", "denied", "/api/positions", 400);
             if (position.fail) throw new TraccarError("transient", "down", "/api/positions");
             return position.current;
           },
@@ -244,6 +245,16 @@ test("GET meter: live failures keep serving the stored meter with a liveError", 
     // Failures are not cached: the next read retries.
     h.position.fail = false;
     assert.equal((await call(h, "/meter/1", { cookie: "ana" })).body.liveError, null);
+  });
+});
+
+test("GET meter: a token without access to the device reports liveError technical_token_no_access", async () => {
+  await withApi(async (h) => {
+    h.position.fail = "denied";
+    const m = await call(h, "/meter/1", { cookie: "ana" });
+    assert.equal(m.status, 200);
+    assert.equal(m.body.currentKm, null);
+    assert.equal(m.body.liveError, "technical_token_no_access");
   });
 });
 
@@ -403,6 +414,16 @@ test("reset fails with 503 and keeps the baseline when Traccar cannot give the l
     const r = await reset(h);
     assert.equal(r.status, 503);
     assert.equal(r.body.error, "traccar_unavailable");
+    assert.equal(h.store.meter(1)!.baselineAt, "2026-03-10T14:00:00.000Z");
+  });
+});
+
+test("reset fails with 503 technical_token_no_access when the token cannot see the device", async () => {
+  await withApi(async (h) => {
+    h.position.fail = "denied";
+    const r = await reset(h);
+    assert.equal(r.status, 503);
+    assert.equal(r.body.error, "technical_token_no_access");
     assert.equal(h.store.meter(1)!.baselineAt, "2026-03-10T14:00:00.000Z");
   });
 });

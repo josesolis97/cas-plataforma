@@ -100,7 +100,7 @@ const canWrite = (s: UserSession): boolean => !s.readonly && !s.deviceReadonly;
 interface Live {
   pos: LatestPosition | null;
   todayKm: number | null;
-  liveError: "technical_token_missing" | "traccar_unavailable" | "no_position" | null;
+  liveError: "technical_token_missing" | "traccar_unavailable" | "technical_token_no_access" | "no_position" | null;
 }
 
 const meterView = (m: Meter, session: UserSession, live: Live) => {
@@ -147,6 +147,10 @@ export function createApp(deps: AppDeps): Server {
     try {
       return await reader.latestPosition(deviceId);
     } catch (err) {
+      if (err instanceof TraccarError && err.kind === "access_denied") {
+        log("warn", "odometer.traccar.access_denied", { deviceId });
+        throw new HttpError(503, "technical_token_no_access");
+      }
       if (err instanceof TraccarError) throw new HttpError(503, "traccar_unavailable");
       throw err;
     }
@@ -164,6 +168,10 @@ export function createApp(deps: AppDeps): Server {
     try {
       pos = await reader.latestPosition(deviceId);
     } catch (err) {
+      if (err instanceof TraccarError && err.kind === "access_denied") {
+        log("warn", "odometer.traccar.access_denied", { deviceId });
+        return { pos: null, todayKm: null, liveError: "technical_token_no_access" };
+      }
       if (err instanceof TraccarError) return { pos: null, todayKm: null, liveError: "traccar_unavailable" };
       throw err;
     }
@@ -174,7 +182,8 @@ export function createApp(deps: AppDeps): Server {
       todayKm = round3(today.get(deviceId)?.km ?? 0);
     } catch (err) {
       if (!(err instanceof TraccarError)) throw err;
-      liveError = "traccar_unavailable";
+      if (err.kind === "access_denied") log("warn", "odometer.traccar.access_denied", { deviceId });
+      liveError = err.kind === "access_denied" ? "technical_token_no_access" : "traccar_unavailable";
     }
     const value: Live = { pos, todayKm, liveError };
     if (!liveError) liveCache.set(deviceId, { at: at.getTime(), value });

@@ -106,6 +106,16 @@ test("HTTP statuses map to error kinds", async () => {
   }
 });
 
+test("a 400 SecurityException (device not shared with the technical user) is access_denied, other 400s stay protocol", async () => {
+  const text = (body: string, status: number) => new Response(body, { status, headers: { "content-type": "text/plain" } });
+  const denied = await kindOf(reader(() => text("java.lang.SecurityException: Device access denied", 400)).t.latestPosition(7));
+  assert.equal(denied.kind, "access_denied");
+  assert.equal(denied.status, 400);
+  assert.equal(denied.path, "/api/positions");
+  assert.equal((await kindOf(reader(() => text("bad request", 400)).t.listDevices())).kind, "protocol");
+  assert.equal((await kindOf(reader(() => text("java.lang.SecurityException: nope", 403)).t.listDevices())).kind, "auth");
+});
+
 test("network failures, timeouts and aborts are transient and keep the cause", async () => {
   const mk = (err: unknown) =>
     createTraccarReader({ fetch: (async () => { throw err; }) as unknown as typeof fetch, traccarUrl: "http://t.test", token: "tok" });
