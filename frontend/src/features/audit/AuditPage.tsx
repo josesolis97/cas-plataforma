@@ -1,12 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
-import { Search } from 'lucide-react'
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { ChevronLeft, ChevronRight, Search } from 'lucide-react'
+import { useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { api, type AuditAction } from '@/api'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/Combobox'
 import { Input } from '@/components/ui/input'
 import { userOptions } from './userOptions'
+import { paginate, type PageInfo } from '@/features/reports/pagination'
 import { Empty, Field, Td, Th } from '@/features/reports/ui'
 import { dayjs, formatDateTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -22,8 +23,6 @@ import { fetchVisits, type AuditVisit } from './visits'
 
 const INPUT_FORMAT = 'YYYY-MM-DDTHH:mm'
 const MAX_DAYS = 90
-/** Filas que se dibujan por tabla */
-const MAX_ROWS = 1000
 /** El servicio devuelve como mucho esta cantidad de visitas */
 const VISITS_CAP = 5000
 
@@ -106,6 +105,8 @@ export function AuditPage() {
     if (!rangeError) setRange({ from, to })
   }
   const fetching = visitsQuery.isFetching || actionsQuery.isFetching
+  // Remounts the tables on a new search or user, so they start again at page 1
+  const tableKey = `${range.from}|${range.to}|${userId}`
 
   return (
     <div className="h-full overflow-y-auto">
@@ -205,11 +206,13 @@ export function AuditPage() {
 
         {tab === 'visits' ? (
           <Section query={visitsQuery} empty="Sin visitas en ese período.">
-            {() => <VisitsTable visits={visits} capped={(visitsQuery.data?.length ?? 0) >= VISITS_CAP} />}
+            {() => (
+              <VisitsTable key={tableKey} visits={visits} capped={(visitsQuery.data?.length ?? 0) >= VISITS_CAP} />
+            )}
           </Section>
         ) : (
           <Section query={actionsQuery} empty="Sin acciones en ese período.">
-            {() => <ActionsTable actions={actions} />}
+            {() => <ActionsTable key={tableKey} actions={actions} />}
           </Section>
         )}
       </div>
@@ -261,10 +264,23 @@ function Lines({ rows }: { rows: Count[] }) {
   )
 }
 
+/** Page state for a table; the section ref is scrolled into view on every page change */
+function usePage(total: number) {
+  const [requested, setRequested] = useState(1)
+  const section = useRef<HTMLElement>(null)
+  const info = paginate(total, requested)
+  const setPage = (page: number) => {
+    setRequested(page)
+    section.current?.scrollIntoView({ block: 'start' })
+  }
+  return { info, setPage, section }
+}
+
 function VisitsTable({ visits, capped }: { visits: AuditVisit[]; capped: boolean }) {
+  const { info, setPage, section } = usePage(visits.length)
   if (visits.length === 0) return <Empty>Ese usuario no tiene visitas en el período.</Empty>
   return (
-    <section className="glass overflow-hidden rounded-2xl">
+    <section ref={section} className="glass overflow-hidden rounded-2xl">
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
@@ -280,7 +296,7 @@ function VisitsTable({ visits, capped }: { visits: AuditVisit[]; capped: boolean
             </tr>
           </thead>
           <tbody>
-            {visits.slice(0, MAX_ROWS).map((v) => (
+            {visits.slice(info.start, info.end).map((v) => (
               <tr key={v.id} className="border-t border-line hover:bg-hover">
                 <Td className="data">{formatDateTime(v.ts)}</Td>
                 <Td className="font-medium" title={v.name}>
@@ -300,15 +316,21 @@ function VisitsTable({ visits, capped }: { visits: AuditVisit[]; capped: boolean
           </tbody>
         </table>
       </div>
-      <Footnote shown={Math.min(visits.length, MAX_ROWS)} total={visits.length} capped={capped} />
+      <Pager info={info} total={visits.length} noun="visitas" onPage={setPage} />
+      {capped && (
+        <p className="border-t border-line px-4 py-2 text-xs text-muted">
+          El servicio devuelve como máximo {VISITS_CAP.toLocaleString('es-AR')} visitas: acorte el período.
+        </p>
+      )}
     </section>
   )
 }
 
 function ActionsTable({ actions }: { actions: AuditAction[] }) {
+  const { info, setPage, section } = usePage(actions.length)
   if (actions.length === 0) return <Empty>Ese usuario no tiene acciones en el período.</Empty>
   return (
-    <section className="glass overflow-hidden rounded-2xl">
+    <section ref={section} className="glass overflow-hidden rounded-2xl">
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
@@ -321,7 +343,7 @@ function ActionsTable({ actions }: { actions: AuditAction[] }) {
             </tr>
           </thead>
           <tbody>
-            {actions.slice(0, MAX_ROWS).map((a) => (
+            {actions.slice(info.start, info.end).map((a) => (
               <tr key={a.id} className="border-t border-line hover:bg-hover">
                 <Td className="data">{formatDateTime(a.time)}</Td>
                 <Td className="font-medium">{a.userEmail || `Usuario ${a.userId}`}</Td>
@@ -337,17 +359,29 @@ function ActionsTable({ actions }: { actions: AuditAction[] }) {
           </tbody>
         </table>
       </div>
-      <Footnote shown={Math.min(actions.length, MAX_ROWS)} total={actions.length} capped={false} />
+      <Pager info={info} total={actions.length} noun="acciones" onPage={setPage} />
     </section>
   )
 }
 
-function Footnote({ shown, total, capped }: { shown: number; total: number; capped: boolean }) {
-  if (shown >= total && !capped) return null
+function Pager({ info, total, noun, onPage }: { info: PageInfo; total: number; noun: string; onPage: (page: number) => void }) {
+  if (info.totalPages <= 1) return null
   return (
-    <p className="border-t border-line px-4 py-2 text-xs text-muted">
-      {shown < total && `Se muestran ${shown.toLocaleString('es-AR')} de ${total.toLocaleString('es-AR')}. `}
-      {capped && `El servicio devuelve como máximo ${VISITS_CAP.toLocaleString('es-AR')} visitas: acorte el período.`}
-    </p>
+    <nav aria-label="Paginación" className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-2">
+      <p className="text-xs text-muted">
+        Mostrando {info.from.toLocaleString('es-AR')}–{info.to.toLocaleString('es-AR')} de {total.toLocaleString('es-AR')} {noun}
+      </p>
+      <div className="flex items-center gap-2">
+        <Button variant="outline" size="sm" aria-label="Página anterior" disabled={info.page <= 1} onClick={() => onPage(info.page - 1)}>
+          <ChevronLeft className="size-4" aria-hidden />
+        </Button>
+        <span className="data text-xs text-muted" aria-live="polite">
+          Página {info.page.toLocaleString('es-AR')} de {info.totalPages.toLocaleString('es-AR')}
+        </span>
+        <Button variant="outline" size="sm" aria-label="Página siguiente" disabled={info.page >= info.totalPages} onClick={() => onPage(info.page + 1)}>
+          <ChevronRight className="size-4" aria-hidden />
+        </Button>
+      </div>
+    </nav>
   )
 }
