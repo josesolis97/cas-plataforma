@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { api, isUnreachable } from '@/api'
 import { RETRY_UNREACHABLE_MS } from '@/features/auth/hooks'
 import { useLive } from '@/stores/live'
+import { createReopenRefresher, refreshLive } from './liveRefresh'
 
 const UNITS_REFRESH_MS = 60_000
 
@@ -26,6 +27,7 @@ export function useLiveConnection() {
   useEffect(() => {
     if (!loaded) return
     const { apply, setSocket } = useLive.getState()
+    const refreshOnReopen = createReopenRefresher(() => void refreshLive(api))
     return api.connectLive({
       onUpdate: (update) => {
         apply(update)
@@ -38,6 +40,7 @@ export function useLiveConnection() {
       },
       onStatus: (status) => {
         setSocket(status)
+        refreshOnReopen(status)
         // Si el socket se cae puede ser porque venció la sesión: la verificamos
         if (status === 'closed') qc.invalidateQueries({ queryKey: ['session'] })
       },
@@ -46,15 +49,13 @@ export function useLiveConnection() {
 
   // Traccar no avisa por el WebSocket cuando se editan los atributos de un equipo (nombres y colores de
   // sensores…): se vuelven a pedir las unidades cada tanto y al volver a la pestaña, para ver los cambios
-  // que haga otro usuario sin recargar.
+  // que haga otro usuario sin recargar. Junto con las unidades se piden las últimas posiciones: si el socket
+  // quedó mudo (segundo plano, suspensión, un proxy que lo corta) esto corrige los datos viejos.
   useEffect(() => {
     if (!loaded) return
     const refresh = () => {
       if (document.visibilityState !== 'visible') return
-      api
-        .getUnits()
-        .then((units) => useLive.getState().apply({ units }))
-        .catch(() => {})
+      void refreshLive(api)
     }
     const timer = setInterval(refresh, UNITS_REFRESH_MS)
     document.addEventListener('visibilitychange', refresh)
