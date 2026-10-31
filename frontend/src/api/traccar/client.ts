@@ -10,6 +10,7 @@ import { mapLimit } from '../../lib/async'
 import { wouldCreateCycle } from '../../lib/groupTree'
 import { RETRY_DELAY_MS, isRetryable } from './retry'
 import { request } from './request'
+import { createWatchdog } from './watchdog'
 import {
   fromGeofenceInput,
   toAuditAction,
@@ -126,6 +127,14 @@ async function requestAll<T>(urls: string[], what: string): Promise<T[]> {
   return results
 }
 
+/**
+ * Silence after which the socket is considered dead and is recycled. Traccar sends a "{}" keepalive on
+ * /api/socket roughly every minute when there is no traffic (period not verified against the 6.16 source,
+ * so keep generous margin), so 90s without any message means a half-open connection (sleeping device,
+ * backgrounded PWA, proxy idle cut) that never fires `onclose` on its own.
+ */
+export const SOCKET_SILENCE_MS = 90_000
+
 function connectSocket({ onUpdate, onStatus }: LiveHandlers): () => void {
   let socket: WebSocket | null = null
   let retry = 0
@@ -135,13 +144,32 @@ function connectSocket({ onUpdate, onStatus }: LiveHandlers): () => void {
   const open = () => {
     onStatus('connecting')
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-    socket = new WebSocket(`${protocol}//${location.host}/api/socket`)
+    const ws = new WebSocket(`${protocol}//${location.host}/api/socket`)
+    socket = ws
 
-    socket.onopen = () => {
+    const closed = () => {
+      watchdog.stop()
+      if (socket !== ws) return
+      socket = null
+      if (stopped) return
+      onStatus('closed')
+      // Reintento con espera creciente: 1s, 2s, 4s… hasta 30s
+      timer = setTimeout(open, Math.min(30_000, 1000 * 2 ** retry++))
+    }
+    // A half-open socket may take minutes to report its close: detach it and go through the normal retry path
+    const watchdog = createWatchdog(SOCKET_SILENCE_MS, () => {
+      ws.onclose = ws.onmessage = ws.onopen = null
+      ws.close()
+      closed()
+    })
+
+    ws.onopen = () => {
       retry = 0
+      watchdog.touch()
       onStatus('open')
     }
-    socket.onmessage = (msg) => {
+    ws.onmessage = (msg) => {
+      watchdog.touch()
       const data = JSON.parse(msg.data) as {
         devices?: TraccarDevice[]
         positions?: TraccarPosition[]
@@ -153,13 +181,7 @@ function connectSocket({ onUpdate, onStatus }: LiveHandlers): () => void {
         events: data.events?.map(toEvent),
       })
     }
-    socket.onclose = () => {
-      socket = null
-      if (stopped) return
-      onStatus('closed')
-      // Reintento con espera creciente: 1s, 2s, 4s… hasta 30s
-      timer = setTimeout(open, Math.min(30_000, 1000 * 2 ** retry++))
-    }
+    ws.onclose = closed
   }
 
   open()
@@ -167,6 +189,7 @@ function connectSocket({ onUpdate, onStatus }: LiveHandlers): () => void {
     stopped = true
     clearTimeout(timer)
     socket?.close()
+    socket = null
   }
 }
 
