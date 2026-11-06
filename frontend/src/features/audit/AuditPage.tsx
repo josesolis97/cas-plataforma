@@ -110,7 +110,7 @@ export function AuditPage() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-6xl space-y-4 p-3 sm:p-5">
+      <div className="space-y-4 p-3 sm:p-5">
         <form onSubmit={submit} className="glass space-y-3 rounded-2xl p-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-base font-semibold">Auditoría</h2>
