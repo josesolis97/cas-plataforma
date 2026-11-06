@@ -103,7 +103,7 @@ export function InputsReportPage() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-6xl space-y-4 p-3 sm:p-5">
+      <div className="space-y-4 p-3 sm:p-5">
         <ReportTabs />
         <form onSubmit={submit} className="glass space-y-3 rounded-2xl p-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
