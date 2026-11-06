@@ -59,6 +59,8 @@ export default defineConfig(({ mode }) => {
     },
     // Geocodificación inversa: el mismo servidor publica el Nominatim propio en /nominatim/
     '/nominatim': { target, agent, changeOrigin: true, secure: true },
+    // Ajuste del recorrido a las calles: OSRM propio, publicado en /osrm/match/
+    '/osrm': { target, agent, changeOrigin: true, secure: true },
   }
 
   return {

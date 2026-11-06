@@ -22,6 +22,23 @@ const json = (route: Route, body: unknown, status = 200) =>
 
 type Handler = (url: URL, method: string, role: Role) => unknown | undefined
 
+/**
+ * OSRM /match answered from the request itself: every coordinate is "snapped" onto itself, and `detour` (degrees of
+ * latitude) adds a vertex between each pair so a test can tell the matched geometry from the straight line.
+ */
+export function osrmMatch(pathname: string, detour = 0) {
+  const coords = pathname.replace('/osrm/match/', '').split(';').map((c) => c.split(',').map(Number) as [number, number])
+  const geometry = coords.flatMap((c, i) => {
+    const next = coords[i + 1]
+    return next && detour ? [c, [(c[0] + next[0]) / 2, (c[1] + next[1]) / 2 + detour]] : [c]
+  })
+  return {
+    code: 'Ok',
+    matchings: [{ confidence: 1, geometry: { type: 'LineString', coordinates: geometry } }],
+    tracepoints: coords.map((location, i) => ({ location, matchings_index: 0, waypoint_index: i })),
+  }
+}
+
 /** Mocked backend routes. Returning undefined means "no mock": the request is aborted and logged */
 const apiHandler: Handler = (url, method, role) => {
   const p = url.pathname
@@ -64,11 +81,12 @@ const apiHandler: Handler = (url, method, role) => {
     { place_id: 101, lat: '-34.5455', lon: '-58.4651', display_name: 'Avenida del Libertador, 6562, Núñez, Buenos Aires, Argentina', address: { road: 'Avenida del Libertador', house_number: '6562', suburb: 'Núñez', city: 'Buenos Aires' } },
     { place_id: 102, lat: '-34.4', lon: '-58.5', display_name: 'Avenida del Libertador, 6562, Vicente López, Buenos Aires, Argentina', address: { road: 'Avenida del Libertador', house_number: '6562', city: 'Vicente López' } },
   ]
+  if (p.startsWith('/osrm/match/')) return osrmMatch(p)
   if (p === '/nominatim/reverse') return { display_name: 'Av. Del Libertador 6562, Núñez', address: { road: 'Av. Del Libertador', house_number: '6562', suburb: 'Núñez', city: 'Buenos Aires' } }
   return undefined
 }
 
-const BACKEND = /^\/(api|odometer-api|share-api|docs-api|wait-api|nominatim)\//
+const BACKEND = /^\/(api|odometer-api|share-api|docs-api|wait-api|nominatim|osrm)\//
 const isBackend = (p: string) => BACKEND.test(p) || p.startsWith('/audit/')
 
 /** Hosts the app talks to for the map and fonts: answered with empty-but-valid payloads */

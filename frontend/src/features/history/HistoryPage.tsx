@@ -8,6 +8,7 @@ import { RouteLayer } from '@/components/map/RouteLayer'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { Input, Label } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { useServerInfo } from '@/features/auth/hooks'
 import { UnitSelect } from '@/features/live/UnitSelect'
 import { useUnitRows } from '@/features/live/useUnitRows'
@@ -20,6 +21,7 @@ import {
   formatSpeed,
   formatTime,
 } from '@/lib/format'
+import { usePersistentState } from '@/lib/usePersistentState'
 import { cn } from '@/lib/utils'
 import { sensorChanges, type SensorChange } from '@/features/unit/sensorActivity'
 import { visibleSensorViews } from '@/features/unit/sensorConfig'
@@ -32,6 +34,7 @@ import { SpeedChart } from './SpeedChart'
 import { TempChart } from './TempChart'
 import { summarize } from './summary'
 import { PLAYBACK_SPEEDS, usePlayback } from './usePlayback'
+import { useMatchedRoute } from './useMatchedRoute'
 
 const INPUT_FORMAT = 'YYYY-MM-DDTHH:mm'
 const MAX_DAYS = 7
@@ -67,6 +70,9 @@ export function HistoryPage() {
   const positions = useMemo(() => route.data ?? [], [route.data])
   const playback = usePlayback(positions)
   const cursor = positions[playback.index]
+  // Ajustar a calles se aplica al instante, sin volver a pedir las posiciones
+  const [snap, setSnap] = usePersistentState('history.snapToRoads', true)
+  const matched = useMatchedRoute(positions, snap)
 
   const rangeError = (() => {
     const f = dayjs(from)
@@ -94,7 +100,7 @@ export function HistoryPage() {
           zoom={server.data?.zoom ?? 12}
           controlsClassName="md:left-[404px] max-md:hidden"
         >
-          <RouteLayer positions={positions} cursor={positions.length ? cursor : undefined} />
+          <RouteLayer positions={positions} cursor={positions.length ? cursor : undefined} matched={matched.data} />
         </MapCanvas>
       )}
 
@@ -135,6 +141,32 @@ export function HistoryPage() {
             </div>
           </div>
           {rangeError && <p className="text-xs text-red-400">{rangeError}</p>}
+          <div className="space-y-1">
+            <label className="flex items-center gap-2 text-xs text-muted">
+              <Switch
+                checked={snap}
+                onChange={() => setSnap((v) => !v)}
+                aria-label="Ajustar a calles"
+                title="Dibuja el recorrido sobre las calles en lugar de unir los puntos GPS en línea recta"
+              />
+              Ajustar a calles
+            </label>
+            {snap && matched.status === 'loading' && (
+              <p role="status" className="data text-[11px] text-faint">
+                Ajustando…{matched.progress.total > 0 && ` ${matched.progress.done}/${matched.progress.total}`}
+              </p>
+            )}
+            {snap && matched.status === 'partial' && (
+              <p role="status" className="text-[11px] text-faint">
+                Ajustado parcialmente ({matched.total - matched.failed} de {matched.total} tramos)
+              </p>
+            )}
+            {snap && matched.status === 'failed' && (
+              <p role="status" className="text-[11px] text-faint">
+                No se pudo ajustar el recorrido a las calles
+              </p>
+            )}
+          </div>
           <Button type="submit" className="w-full" disabled={!unitId || !!rangeError || route.isFetching}>
             {route.isFetching ? <Spinner className="text-current" /> : <Search />}
             Ver recorrido
