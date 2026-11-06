@@ -8,7 +8,8 @@ import { Input, Label } from '@/components/ui/input'
 import { errorText } from '@/lib/errors'
 import { isAreaComplete } from '@/lib/geo'
 import { cn } from '@/lib/utils'
-import { draftInput, GEOFENCE_COLORS, type GeofenceDraft } from './draft'
+import { AddressSearch } from './AddressSearch'
+import { applyAddressToDraft, changeDraftShape, draftInput, GEOFENCE_COLORS, type GeofenceDraft } from './draft'
 import { parseThreshold, saveStep, shapeBlock, type SaveStep } from '@/features/waits/geofenceConfig'
 import { useGeofenceWaitConfigs, useSaveGeofenceWait } from '@/features/waits/hooks'
 import type { GeofenceWaitInput } from '@/features/waits/service'
@@ -24,6 +25,8 @@ const SHAPES: { shape: GeofenceShape; label: string; Icon: typeof Circle }[] = [
 interface Props {
   draft: GeofenceDraft
   onChange: (draft: GeofenceDraft) => void
+  /** Se eligió una dirección (el mapa vuela hasta ahí con el pin del borrador) */
+  onPlace?: () => void
   onClose: () => void
   onSaved: (geofence: Geofence) => void
 }
@@ -43,7 +46,7 @@ function instructions(shape: GeofenceShape, area: GeofenceArea | null) {
   return 'Clic en el mapa para agregar puntos. Arrastrá un punto para moverlo o hacé doble clic para borrarlo; arrastrá los puntos chicos para sumar uno en el medio.'
 }
 
-export function GeofenceEditor({ draft, onChange, onClose, onSaved }: Props) {
+export function GeofenceEditor({ draft, onChange, onPlace, onClose, onSaved }: Props) {
   const save = useSaveGeofence()
   const remove = useDeleteGeofence()
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -71,7 +74,7 @@ export function GeofenceEditor({ draft, onChange, onClose, onSaved }: Props) {
   const changeShape = (next: GeofenceShape) => {
     if (next === shape) return
     if (area && !window.confirm('Al cambiar la forma se borra lo dibujado. ¿Continuar?')) return
-    set({ shape: next, area: null })
+    onChange(changeDraftShape(draft, next))
   }
 
   // Polígonos y rutas: quitar el último punto o empezar de nuevo
@@ -133,6 +136,13 @@ export function GeofenceEditor({ draft, onChange, onClose, onSaved }: Props) {
       </header>
 
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
+        <AddressSearch
+          onSelect={(place) => {
+            onChange(applyAddressToDraft(draft, place))
+            onPlace?.()
+          }}
+        />
+
         <Field label="Forma">
           <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-elevated p-1">
             {SHAPES.map(({ shape: s, label, Icon }) => (

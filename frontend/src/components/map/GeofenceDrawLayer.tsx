@@ -8,6 +8,9 @@ const SOURCE = 'geofence-draft'
 const L = { fill: 'geofence-draft-fill', line: 'geofence-draft-line' }
 /** Clase de los puntos arrastrables: los clics sobre ellos no agregan puntos */
 const HANDLE = 'geofence-handle'
+const PIN_COLOR = '#dc2626'
+/** Zoom mínimo al llegar a una dirección: se ve la manzana */
+const PIN_ZOOM = 17
 
 interface Props {
   area: GeofenceArea | null
@@ -15,6 +18,8 @@ interface Props {
   shape: GeofenceShape
   color: string
   onChange: (area: GeofenceArea) => void
+  /** Dirección elegida en el buscador: el mapa vuela hasta ahí y deja un pin (otro objeto = otra búsqueda) */
+  pin?: LngLat | null
 }
 
 const toLngLat = (ll: MLLngLat): LngLat => [ll.lng, ll.lat]
@@ -63,7 +68,7 @@ function handleElement(kind: 'vertex' | 'mid' | 'center' | 'radius', color: stri
 }
 
 /** Editor de geocercas sobre el mapa: clic para agregar puntos, puntos arrastrables */
-export function GeofenceDrawLayer({ area, shape, color, onChange }: Props) {
+export function GeofenceDrawLayer({ area, shape, color, onChange, pin = null }: Props) {
   const mapCtx = useMapContext()
   const latest = useRef({ area, shape, onChange })
   useEffect(() => {
@@ -114,6 +119,22 @@ export function GeofenceDrawLayer({ area, shape, color, onChange }: Props) {
     map.setPaintProperty(L.fill, 'fill-color', color)
     map.setPaintProperty(L.line, 'line-color', color)
   }, [mapCtx, color])
+
+  // Pin de la dirección buscada: el mapa se centra ahí y el pin se quita al elegir otra o al cerrar el editor
+  useEffect(() => {
+    const map = mapCtx?.map
+    if (!map || !pin) return
+    const marker = new Marker({ color: PIN_COLOR }).setLngLat(pin).addTo(map)
+    // Con la clase de los puntos arrastrables, un clic sobre el pin no agrega vértices ni mueve el círculo
+    marker.getElement().classList.add(HANDLE)
+    marker.getElement().dataset.testid = 'address-pin'
+    // En escritorio el panel lateral flotante tapa ~360 px a la izquierda: se corre el centro hacia la parte libre
+    const mobile = window.matchMedia('(max-width: 767px)').matches
+    map.flyTo({ center: pin, zoom: Math.max(map.getZoom(), PIN_ZOOM), offset: mobile ? [0, 0] : [200, 0], duration: 800 })
+    return () => {
+      marker.remove()
+    }
+  }, [mapCtx, pin])
 
   // Clic en el mapa: agrega un punto o, en un círculo, ubica el centro
   useEffect(() => {
