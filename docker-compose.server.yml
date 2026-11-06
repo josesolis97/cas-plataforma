@@ -2,7 +2,8 @@
 #
 #   Browser ──HTTPS──▶ Nginx Proxy Manager (gps.castecnologia.com.ar) ──▶ cas-web:80
 #                                                                          ├─ /api/* ──▶ traccar-app:8082
-#                                                                          ├─ /nominatim/reverse ──▶ traccar-nominatim:8080
+#                                                                          ├─ /nominatim/{reverse,search} ──▶ traccar-nominatim:8080
+#                                                                          ├─ /osrm/match/* ──▶ traccar-osrm:5000 (history route snapping)
 #                                                                          ├─ /audit/* ──▶ cas-audit:3000
 #                                                                          ├─ /share-api/* ──▶ cas-share:3000
 #                                                                          ├─ /odometer-api/* ──▶ cas-odometer:3000 (health is not public)
@@ -37,7 +38,7 @@ services:
       retries: 3
     networks:
       - npm_default
-      # Reaches traccar-nominatim for /nominatim/reverse (see frontend/nginx.conf)
+      # Reaches traccar-nominatim (/nominatim/reverse, /nominatim/search) and traccar-osrm (/osrm/match/) (see frontend/nginx.conf)
       - traccar-net
 
   audit:

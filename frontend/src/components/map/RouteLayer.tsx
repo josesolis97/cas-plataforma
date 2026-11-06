@@ -1,6 +1,7 @@
 import type { GeoJSONSource } from 'maplibre-gl'
 import { useEffect, useMemo, useRef } from 'react'
 import type { Position } from '@/api'
+import type { MatchedRoute } from '@/lib/matchRoute'
 import { boundsOf } from './bounds'
 import { ARROW_IMAGE } from './images'
 import { removeLayers, useMapContext } from './context'
@@ -20,8 +21,9 @@ const L = {
 
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] }
 
-function buildData(positions: Position[]) {
-  const coords = positions.map((p) => [p.lng, p.lat])
+function buildData(positions: Position[], matched: MatchedRoute | null) {
+  // Con el recorrido ajustado a las calles se dibuja ese; si no, los puntos GPS unidos en línea recta
+  const coords = matched ? matched.line : positions.map((p) => [p.lng, p.lat])
   const line: GeoJSON.FeatureCollection =
     coords.length > 1
       ? { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: {} }] }
@@ -30,11 +32,17 @@ function buildData(positions: Position[]) {
   // Un tramo por par de puntos, para colorear según la velocidad
   const segments: GeoJSON.FeatureCollection = {
     type: 'FeatureCollection',
-    features: positions.slice(1).map((p, i) => ({
-      type: 'Feature',
-      geometry: { type: 'LineString', coordinates: [coords[i], coords[i + 1]] },
-      properties: { speed: p.speedKmh },
-    })),
+    features: matched
+      ? matched.segments.map((s) => ({
+          type: 'Feature',
+          geometry: { type: 'LineString', coordinates: s.coords },
+          properties: { speed: s.speed },
+        }))
+      : positions.slice(1).map((p, i) => ({
+          type: 'Feature',
+          geometry: { type: 'LineString', coordinates: [[positions[i].lng, positions[i].lat], [p.lng, p.lat]] },
+          properties: { speed: p.speedKmh },
+        })),
   }
 
   const first = positions[0]
@@ -63,11 +71,13 @@ const cursorData = (p: Position | undefined): GeoJSON.FeatureCollection =>
 interface Props {
   positions: Position[]
   cursor: Position | undefined
+  /** Recorrido ajustado a las calles; si falta se dibuja el original */
+  matched?: MatchedRoute | null
 }
 
-export function RouteLayer({ positions, cursor }: Props) {
+export function RouteLayer({ positions, cursor, matched = null }: Props) {
   const mapCtx = useMapContext()
-  const data = useMemo(() => buildData(positions), [positions])
+  const data = useMemo(() => buildData(positions, matched), [positions, matched])
   const latest = useRef({ data, cursor })
   useEffect(() => {
     latest.current = { data, cursor }
@@ -173,13 +183,18 @@ export function RouteLayer({ positions, cursor }: Props) {
     }
   }, [mapCtx])
 
-  // Datos del recorrido y encuadre
+  // Datos del recorrido
   const map = mapCtx?.map
   useEffect(() => {
     if (!map) return
     map.getSource<GeoJSONSource>(SOURCES.line)?.setData(data.line)
     map.getSource<GeoJSONSource>(SOURCES.segments)?.setData(data.segments)
     map.getSource<GeoJSONSource>(SOURCES.ends)?.setData(data.ends)
+  }, [map, data])
+
+  // Encuadre: solo cuando cambia el recorrido; al llegar el ajuste a las calles el mapa no se mueve
+  useEffect(() => {
+    if (!map) return
     const bounds = boundsOf(positions.map((p) => [p.lng, p.lat]))
     if (bounds) {
       const mobile = window.matchMedia('(max-width: 767px)').matches
@@ -191,7 +206,7 @@ export function RouteLayer({ positions, cursor }: Props) {
       map.fitBounds(bounds, { padding, maxZoom: 16, duration: 0 })
     }
     // Solo encuadra cuando cambia el recorrido, no con cada cambio de estilo
-  }, [map, data, positions])
+  }, [map, positions])
 
   // Posición de reproducción: si sale de la vista, el mapa la sigue
   useEffect(() => {
