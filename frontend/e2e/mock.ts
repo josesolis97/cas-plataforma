@@ -60,6 +60,10 @@ const apiHandler: Handler = (url, method, role) => {
   // Quiet by default (no alerts, so the shell indicator stays hidden); specs that need alerts override this route
   if (p === '/docs-api/expiries') return fixture('expiries')
   if (/^\/docs-api\/devices\/\d+\/documents$/.test(p)) return fixture('documents')
+  if (p === '/nominatim/search') return [
+    { place_id: 101, lat: '-34.5455', lon: '-58.4651', display_name: 'Avenida del Libertador, 6562, Núñez, Buenos Aires, Argentina', address: { road: 'Avenida del Libertador', house_number: '6562', suburb: 'Núñez', city: 'Buenos Aires' } },
+    { place_id: 102, lat: '-34.4', lon: '-58.5', display_name: 'Avenida del Libertador, 6562, Vicente López, Buenos Aires, Argentina', address: { road: 'Avenida del Libertador', house_number: '6562', city: 'Vicente López' } },
+  ]
   if (p === '/nominatim/reverse') return { display_name: 'Av. Del Libertador 6562, Núñez', address: { road: 'Av. Del Libertador', house_number: '6562', suburb: 'Núñez', city: 'Buenos Aires' } }
   return undefined
 }

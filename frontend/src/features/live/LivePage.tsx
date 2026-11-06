@@ -235,6 +235,7 @@ export function LivePage() {
             shape={draft.shape}
             color={draft.color ?? GEOFENCE_DEFAULT_COLOR}
             onChange={(area) => setDraft((d) => d && { ...d, area })}
+            pin={draft.anchor}
           />
         )}
       </MapCanvas>
@@ -283,6 +284,8 @@ export function LivePage() {
               key={draft.id ?? 'new'}
               draft={draft}
               onChange={setDraft}
+              // En móvil el editor es un cajón que taparía el pin: se cierra para mostrar el mapa
+              onPlace={() => !docked && setListOpen(false)}
               onClose={() => setDraft(null)}
               onSaved={(g) => {
                 setDraft(null)

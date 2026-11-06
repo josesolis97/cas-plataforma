@@ -1,3 +1,4 @@
+import { parseSearchResults, type AddressPlace } from '@/lib/addressSearch'
 import { ApiError } from '../types'
 
 // Geocodificación inversa directa contra el Nominatim propio (nginx lo publica en /nominatim/reverse),
@@ -63,4 +64,29 @@ export async function reverseGeocode(lat: number, lng: number, signal?: AbortSig
 
   // El extracto es solo de Argentina: fuera del país solo viene el nombre del país
   return data.display_name?.split(',').slice(0, 3).join(',').trim() || null
+}
+
+/**
+ * Búsqueda de direcciones en el Nominatim propio (/nominatim/search). nginx fija el resto de los parámetros
+ * (país, cantidad, sesgo al AMBA, idioma), así que solo viaja `q`.
+ */
+export async function searchAddress(query: string, signal?: AbortSignal): Promise<AddressPlace[]> {
+  const q = new URLSearchParams({ q: query })
+  let res: Response
+  try {
+    res = await fetch(`/nominatim/search?${q}`, { headers: { Accept: 'application/json' }, signal })
+  } catch (e) {
+    if (signal?.aborted) throw e
+    throw new ApiError(0, 'network', 'No se pudo conectar con el servidor')
+  }
+  if (res.status === 429) throw new ApiError(429, 'server', 'Demasiadas búsquedas seguidas. Esperá un momento e intentá de nuevo.')
+  if (!res.ok) throw new ApiError(res.status, 'server', `Error del buscador de direcciones (${res.status})`)
+
+  let data: unknown
+  try {
+    data = await res.json()
+  } catch {
+    throw new ApiError(res.status, 'server', 'Respuesta inválida del buscador de direcciones')
+  }
+  return parseSearchResults(data)
 }

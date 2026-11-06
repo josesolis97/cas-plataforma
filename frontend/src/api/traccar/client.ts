@@ -3,7 +3,7 @@ import { newDriverUniqueId } from '../../features/drivers/driverId'
 import { planDriverChange } from '../../features/drivers/driverPlan'
 import { channelsOf, coversRule, isLegacyChannel, isManaged, listOf, MANAGED_BY, mayOverlap } from './coverage'
 import { mergeDevice } from './device'
-import { reverseGeocode } from './nominatim'
+import { reverseGeocode, searchAddress } from './nominatim'
 import { toVehicleAlerts } from './vehicleAlerts'
 import { planAlertToggle } from '../../features/notifications/unitAlertsLogic'
 import { mapLimit } from '../../lib/async'
@@ -540,6 +540,7 @@ export const traccarApi: PlatformApi = {
   },
 
   geocode: reverseGeocode,
+  searchAddress,
 
   async getMedia(unit, from, to) {
     const q = rangeQuery(unit.id, from, to)
