@@ -267,3 +267,35 @@ Positions received after step 9 are lost on rollback.
 - Rebuild the streaming replica on vmi as **PG17 / TS 2.31.0**, same image tag.
 - `RESTORE.md`: add "restore roles (`pg_dumpall --roles-only`) before `pg_restore`" and the measured restore time (~9–13 min for the `-Fc` dump).
 - Remove the rehearsal containers on vmi (`traccar-rehearsal`, `traccar-rehearsal-17`, `traccar-app-rehearsal`) and their data dirs.
+
+---
+
+## Web frontend (geo.castecnologia.com.ar) — 6.16 → 6.17
+
+Deployed on geo on 2026-11-15 (~10:35), after the server upgrade.
+
+- Source: fork `/home/jose/traccar-web-dev`, branch `feat/upstream-6.17` (merge commit `034623c1`, upstream traccar-web v6.17.0 merged into the fork's 14 customization commits). Built by the `geo-web` service in `/opt/traccar-prod/docker-compose.yml`.
+- Running image: `traccar-prod-geo-web:latest` = `5c9190118fe3` (same build that was tested on `100.104.63.7:8093`).
+- Previous image kept for rollback: `traccar-prod-geo-web:pre-6.17` = `a9b36b9364e9`.
+
+### Rollback (web only, ~seconds of downtime)
+
+```bash
+docker tag traccar-prod-geo-web:pre-6.17 traccar-prod-geo-web:latest
+cd /opt/traccar-prod
+docker compose up -d --no-deps geo-web
+```
+
+Do **not** run `docker compose build geo-web` after rolling back: it would rebuild from whatever branch is checked out in `traccar-web-dev`. To make the rollback permanent, check out `master` there first.
+
+The 6.16 web works against the 6.17 server (API change is additive), so a web rollback does not require a server rollback.
+
+### Smoke test from geo
+
+`curl https://geo.castecnologia.com.ar` from geo itself hangs (the domain resolves to the public IP and there is no hairpin NAT). Go through the local reverse proxy instead:
+
+```bash
+R="--resolve geo.castecnologia.com.ar:443:127.0.0.1"
+curl -sk -m 10 $R -o /dev/null -w '%{http_code}\n' https://geo.castecnologia.com.ar/
+curl -sk -m 10 $R https://geo.castecnologia.com.ar/api/server | grep -o '"version":"[^"]*"'
+```
