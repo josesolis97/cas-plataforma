@@ -32,10 +32,10 @@ These are prep steps so the real failover is not improvised.
    `-p 100.75.116.22:5433:5432` (same image, same pgdata, same `--restart unless-stopped`).
    Brief replica restart only — primary is unaffected; it resumes from the slot.
    Gotcha: in a fresh vmi shell, `echo "$IMG $D $P"` before `docker run` (empty `$IMG` once pulled `docker:latest`).
-2. **pg_hba on the standby** must allow role `traccar` (and `fleet_ro` if needed) from the address geo appears as.
-   With docker-proxy that is the vmi docker bridge gateway, not 100.104.63.7. Find it with a test connection
-   (step 3) and check `pg_stat_activity.client_addr`. pg_hba lives in pgdata (copied from geo by pg_basebackup),
-   so edits there survive; reload with `SELECT pg_reload_conf();` (works on a standby).
+2. **pg_hba on the standby** (checked 2026-11-16): it already contains `host all all all scram-sha-256`
+   (copied from geo by pg_basebackup), so `traccar` and `fleet_ro` can connect from any address with a password.
+   No change is needed. Through docker-proxy, geo shows up as the vmi bridge gateway `172.17.0.1`.
+   Note that the superuser is `traccar`; there is no `postgres` role, so always use `psql -U traccar`.
 3. **Connectivity test from geo (read-only):**
    ```sh
    docker run --rm -it timescale/timescaledb:2.31.0-pg17 \
@@ -55,6 +55,18 @@ These are prep steps so the real failover is not improvised.
          DB_PORT: 5433
    ```
    Verify the service names against `docker-compose.yml` before relying on it.
+
+### 3.5 Status 2026-11-16
+
+- §3.1 DONE: standby published on `100.75.116.22:5433` and `127.0.0.1:5433`. `pg_isready` from geo reports "accepting connections".
+- §3.2 not needed (see above).
+- **Latency warning:** geo↔vmi RTT is about **240 ms** (ping average). Traccar runs several statements per
+  position, so pointing geo's `traccar-app` at the vmi DB may not keep up with ~300 devices.
+  Alternative to evaluate in the rehearsal: run Traccar 6.17 **on vmi** next to the promoted DB, fed by
+  geo's `raw-relay` (which already copies the live GPS feed to vmi). This keeps DB round-trips local.
+- Prerequisite on both hosts: `net.ipv4.ip_nonlocal_bind=1` (`/etc/sysctl.d/90-nonlocal-bind.conf`).
+  Containers that publish on a Tailscale IP otherwise fail to start when docker comes up before
+  `tailscaled` after a reboot.
 
 ## 4. Decision criteria — when to fail over
 
@@ -82,8 +94,9 @@ Every write step needs explicit OK. Record timestamps for each step.
    `traccar-db` must stay stopped until §8. Do not `compose up` the full stack from now on.
 2. **Promote the standby** (on vmi):
    ```sh
-   docker exec -u postgres traccar-db-replica psql -c 'SELECT pg_promote();'
-   docker exec -u postgres traccar-db-replica psql -Atc 'SELECT pg_is_in_recovery();'   # expect f
+   # No "postgres" role exists in this cluster: the superuser is "traccar".
+   docker exec traccar-db-replica psql -U traccar -d traccar -c 'SELECT pg_promote();'
+   docker exec traccar-db-replica psql -U traccar -d traccar -Atc 'SELECT pg_is_in_recovery();'   # expect f
    ```
 3. **Sanity check on vmi:**
    ```sql
