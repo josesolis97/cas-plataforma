@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  emptyLine, emptyRemitoForm, moveItem, remitoToForm, stopChoices, LIMITS, localInputToIso, MAX_LINES, MAX_QUANTITY, MAX_STOPS, parseDecimal, toRemitoInput, validateOpenTrip, validateOpenTripDialog, validateRemito,
+  emptyLine, emptyRemitoForm, moveItem, remitoToForm, stopChoices, validateClose, LIMITS, localInputToIso, MAX_LINES, MAX_QUANTITY, MAX_STOPS, parseDecimal, toRemitoInput, validateOpenTrip, validateOpenTripDialog, validateRemito,
   type LineForm, type RemitoForm,
 } from './form'
 import type { Remito, TripStop } from './service'
@@ -217,5 +217,31 @@ describe('stopChoices', () => {
       { value: '4', label: '1. A' },
       { value: '9', label: '2. B' },
     ])
+  })
+})
+
+describe('validateClose', () => {
+  const start = '2026-11-22T12:00:00.000Z'
+
+  it('accepts a blank end (the trip closes now)', () => {
+    expect(validateClose('', start, NOW)).toBeNull()
+  })
+
+  it('accepts an end between the start and now', () => {
+    expect(validateClose('2026-11-23T12:00', start, new Date('2026-11-24T12:00:00.000Z'))).toBeNull()
+  })
+
+  it('rejects an end before the start, in the future or invalid', () => {
+    expect(validateClose('2026-11-21T12:00', start, NOW)).toBe('El fin no puede ser anterior al inicio.')
+    expect(validateClose('2027-01-01T12:00', start, NOW)).toBe('El fin no puede estar en el futuro.')
+    expect(validateClose('garbage', start, NOW)).toBe('La fecha de fin no es válida.')
+  })
+
+  it('rejects more than 7 days after the start, accepts exactly 7', () => {
+    const now = new Date('2026-12-30T00:00:00.000Z')
+    expect(validateClose(at(0), '2026-11-24T12:00:00.000Z', now)).toBeNull()
+    const s = '2026-12-01T00:00:00.000Z'
+    expect(validateClose('2026-12-08T00:00:00.000Z', s, now)).toBeNull()
+    expect(validateClose('2026-12-08T00:00:01.000Z', s, now)).toBe('El viaje no puede durar más de 7 días.')
   })
 })

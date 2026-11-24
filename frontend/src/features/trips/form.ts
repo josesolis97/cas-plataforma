@@ -188,3 +188,18 @@ export function stopChoices(stops: readonly Pick<TripStop, 'id' | 'position' | '
   const planned = [...stops].sort((a, b) => a.position - b.position).map((s, i) => ({ value: String(s.id), label: `${i + 1}. ${s.name}` }))
   return [{ value: '', label: 'Sin parada' }, ...planned]
 }
+
+const MAX_TRIP_MS = 7 * 24 * 3_600_000
+
+/** Message when the end typed in the close dialog cannot be sent; null when it is fine. Blank means "now". */
+export function validateClose(endedAtLocal: string, startedAt: string, now: Date): string | null {
+  const iso = localInputToIso(endedAtLocal)
+  if (iso === undefined) return null
+  const end = Date.parse(iso)
+  if (Number.isNaN(end)) return 'La fecha de fin no es válida.'
+  if (end > now.getTime() + SKEW_MS) return 'El fin no puede estar en el futuro.'
+  const start = Date.parse(startedAt)
+  if (end < start) return 'El fin no puede ser anterior al inicio.'
+  if (end - start > MAX_TRIP_MS) return 'El viaje no puede durar más de 7 días.'
+  return null
+}
