@@ -183,7 +183,7 @@ export interface TripSummary {
   positions: number;
   km: number | null;
   /** Why km is null although distance data exists: the odometer counter went backwards. */
-  kmUnavailable?: "counter_reset";
+  kmUnavailable?: "distance_inconsistent";
   start: PositionPoint | null;
   end: PositionPoint | null;
   bateriaEye: { last: number; min: number } | null;
@@ -220,7 +220,7 @@ export function finishAccumulator(acc: Accumulator): Finished {
       endedAt: new Date(acc.endMs).toISOString(),
       positions: acc.positions,
       km,
-      ...(acc.distanceReset ? { kmUnavailable: "counter_reset" as const } : {}),
+      ...(acc.distanceReset ? { kmUnavailable: "distance_inconsistent" as const } : {}),
       start: acc.first,
       end: acc.last,
       bateriaEye: acc.battery,

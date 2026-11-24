@@ -196,16 +196,16 @@ test("sanitizeTemp pins edge inputs: negative zero, decimal comma, padding, Infi
   assert.equal(sanitizeTemp("Infinity").ok, false);
 });
 
-test("km is null with counter_reset when the odometer drops mid-trip, even if it ends higher", () => {
+test("km is null with distance_inconsistent when the odometer drops mid-trip, even if it ends higher", () => {
   const f = run(30, [[pos(0, { totalDistance: 100_000 }), pos(10, { totalDistance: 0 }), pos(20, { totalDistance: 150_000 })]]);
   assert.equal(f.summary.km, null);
-  assert.equal(f.summary.kmUnavailable, "counter_reset");
+  assert.equal(f.summary.kmUnavailable, "distance_inconsistent");
 });
 
-test("km is null with counter_reset when the reset happens across a window boundary", () => {
+test("km is null with distance_inconsistent when the reset happens across a window boundary", () => {
   const f = run(30, [[pos(0, { totalDistance: 100_000 }), pos(5, { totalDistance: 120_000 })], [pos(10, { totalDistance: 500 }), pos(20, { totalDistance: 200_000 })]]);
   assert.equal(f.summary.km, null);
-  assert.equal(f.summary.kmUnavailable, "counter_reset");
+  assert.equal(f.summary.kmUnavailable, "distance_inconsistent");
 });
 
 test("km stays computed and has no reason when the odometer is monotonic or has gaps", () => {
@@ -214,8 +214,8 @@ test("km stays computed and has no reason when the odometer is monotonic or has 
   assert.equal(f.summary.kmUnavailable, undefined);
 });
 
-test("overall decrease still reports counter_reset", () => {
+test("overall decrease still reports distance_inconsistent", () => {
   const f = run(20, [[pos(0, { totalDistance: 9000 }), pos(10, { totalDistance: 1000 })]]);
   assert.equal(f.summary.km, null);
-  assert.equal(f.summary.kmUnavailable, "counter_reset");
+  assert.equal(f.summary.kmUnavailable, "distance_inconsistent");
 });
