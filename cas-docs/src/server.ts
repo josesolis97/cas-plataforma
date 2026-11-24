@@ -13,11 +13,12 @@ import {
 } from "./expiry";
 import { FileNameError, MAX_FILE_BYTES, UploadError, contentDisposition, isFileMime, parseFileName, type FileStorage } from "./files";
 import { localDate } from "./localdate";
-import type { PositionsReader } from "./positions";
+import { PositionsError, type PositionsReader } from "./positions";
 import { log as defaultLog, type LogFn } from "./log";
 import { UpstreamError, type UserSession, type UserTraccar } from "./session";
 import { TripClosedError, TripOpenExistsError, TripValidationError } from "./trips-store";
-import { parseNotesPatch, parseOpenTrip, parseRemito, parseRemitoPatch, type FieldError, type Parsed } from "./trips-validate";
+import { parseClose, parseNotesPatch, parseOpenTrip, parseRemito, parseRemitoPatch, type FieldError, type Parsed } from "./trips-validate";
+import { evaluateLines, finishAccumulator, foldWindow, initAccumulator } from "./tripsnapshot";
 import { DuplicateTypeError, ValidationError, type DocFields, type DocRow, type DocsStore } from "./store";
 
 export interface AppDeps {
@@ -235,11 +236,13 @@ export function createApp(deps: AppDeps): Server {
     const deviceTrips = /^\/devices\/([^/]+)\/trips$/.exec(rest);
     const tripById = /^\/trips\/([^/]+)$/.exec(rest);
     const tripRemitos = /^\/trips\/([^/]+)\/remitos$/.exec(rest);
+    const tripClose = /^\/trips\/([^/]+)\/close$/.exec(rest);
     const remitoById = /^\/remitos\/([^/]+)$/.exec(rest);
     const known =
       (deviceTrips && (method === "POST" || method === "GET")) ||
       (tripById && (method === "GET" || method === "PATCH" || method === "DELETE")) ||
       (tripRemitos && method === "POST") ||
+      (tripClose && method === "POST") ||
       (remitoById && (method === "PATCH" || method === "DELETE")) ||
       (deviceDocs && (method === "POST" || method === "GET")) ||
       (docById && (method === "PATCH" || method === "DELETE")) ||
@@ -273,8 +276,8 @@ export function createApp(deps: AppDeps): Server {
       });
     }
 
-    if (deviceTrips || tripById || tripRemitos || remitoById) {
-      return tripRoute({ req, cookie, session, fresh, send }, method, { deviceTrips, tripById, tripRemitos, remitoById });
+    if (deviceTrips || tripById || tripRemitos || tripClose || remitoById) {
+      return tripRoute({ req, cookie, session, fresh, send }, method, { deviceTrips, tripById, tripRemitos, tripClose, remitoById });
     }
 
     if (deviceDocs) {
@@ -363,6 +366,7 @@ export function createApp(deps: AppDeps): Server {
     deviceTrips: RegExpExecArray | null;
     tripById: RegExpExecArray | null;
     tripRemitos: RegExpExecArray | null;
+    tripClose: RegExpExecArray | null;
     remitoById: RegExpExecArray | null;
   }
 
@@ -377,6 +381,8 @@ export function createApp(deps: AppDeps): Server {
       if (method === "DELETE") return deleteTrip(ctx, m.tripById[1]!);
     } else if (m.tripRemitos) {
       if (method === "POST") return addRemito(ctx, m.tripRemitos[1]!);
+    } else if (m.tripClose) {
+      if (method === "POST") return closeTrip(ctx, m.tripClose[1]!);
     } else if (m.remitoById) {
       if (method === "PATCH") return patchRemito(ctx, m.remitoById[1]!);
       if (method === "DELETE") return deleteRemito(ctx, m.remitoById[1]!);
@@ -431,6 +437,47 @@ export function createApp(deps: AppDeps): Server {
     if (!remito) throw NOT_FOUND;
     log("info", "docs.remito.created", { tripId, remitoId: remito.id, userId: ctx.session.id });
     ctx.send(201, remito);
+  }
+
+  /**
+   * POST /trips/:id/close. Step 1 (async): read the positions with the caller's cookie and fold them; any reader error
+   * leaves the trip untouched. Step 2 (sync, one transaction): re-check the trip is open, read its CURRENT lines,
+   * evaluate them and write the frozen result. A concurrent close that won the race turns this one into 409.
+   */
+  async function closeTrip(ctx: TripCtx, rawId: string): Promise<void> {
+    const { id, deviceId } = await resolveTrip(ctx, rawId);
+    const trips = store.trips;
+    const head = trips.get(id);
+    if (!head) throw NOT_FOUND;
+    if (head.closedAt !== null) throw new TripClosedError();
+    const { endedAt } = must(parseClose(await readJson(ctx.req), head.startedAt, now()));
+    if (!deps.positions) throw new UpstreamError("positions reader not configured");
+
+    let finished: ReturnType<typeof finishAccumulator>;
+    try {
+      const acc = await deps.positions.readTrip(ctx.cookie, deviceId, head.startedAt, endedAt, initAccumulator(head.startedAt, endedAt), foldWindow);
+      finished = finishAccumulator(acc);
+    } catch (err) {
+      if (err instanceof PositionsError) log("warn", "docs.trip.close_read_failed", { tripId: id, kind: err.kind });
+      throw err;
+    }
+
+    const { summary } = finished;
+    const closed = trips.close(id, ctx.session.id, (lines) => {
+      const evaluated = evaluateLines(finished, lines);
+      return {
+        closedAt: endedAt,
+        verdict: evaluated.verdict,
+        distanceM: summary.km === null ? null : Math.round(summary.km * 1000),
+        coverage: summary.temp.coverage,
+        // Segments and distinct values only exist to evaluate lines; the buckets inside the summary are the audit evidence.
+        snapshot: { summary, lines: evaluated.lines },
+        snapshotVersion: 1,
+      };
+    });
+    if (!closed) throw NOT_FOUND;
+    log("info", "docs.trip.closed", { tripId: id, deviceId, verdict: closed.verdict, userId: ctx.session.id });
+    ctx.send(200, closed);
   }
 
   async function patchRemito(ctx: TripCtx, rawId: string): Promise<void> {
@@ -614,6 +661,12 @@ export function createApp(deps: AppDeps): Server {
         // The rest of the body may still be arriving; do not reuse the connection afterwards.
         res.setHeader("connection", "close");
         return send(err.status, { error: err.code });
+      }
+      if (err instanceof PositionsError) {
+        if (err.kind === "unauthorized") return send(401, { error: "unauthorized" });
+        if (err.kind === "not_found") return send(404, { error: "not_found" });
+        if (err.kind === "trip_too_long") return send(422, { error: "trip_too_long" });
+        return send(503, { error: "traccar_unavailable" });
       }
       if (err instanceof FieldErrors) return send(err.status, { errors: err.errors });
       if (err instanceof TripOpenExistsError) return send(409, { error: "trip_open_exists" });
