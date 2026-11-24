@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { fieldClass, Label } from '@/components/ui/input'
@@ -99,7 +100,14 @@ export function TripDetail({ trip, readonly, initialClosing = false }: { trip: T
               {trip.closedAt ? ` · Fin ${when(trip.closedAt)}` : ''}
             </p>
           </div>
-          <Badge meta={tripVerdictMeta(trip.verdict)} />
+          <div className="flex items-center gap-2">
+            {isClosed && (
+              <Link to={`/trips/${trip.id}/report`} className="text-xs text-brand hover:underline">
+                Reporte
+              </Link>
+            )}
+            <Badge meta={tripVerdictMeta(trip.verdict)} />
+          </div>
         </div>
         {canEdit ? <NotesEditor trip={trip} /> : trip.notes && <p className="text-sm text-muted">{trip.notes}</p>}
       </header>

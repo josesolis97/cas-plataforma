@@ -58,8 +58,8 @@ export function AppShell() {
   }, [userId])
 
   return (
-    <div className="flex h-full flex-col bg-bg">
-      <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 max-sm:has-[[data-expiry-indicator],[data-wait-indicator]]:gap-1 border-b border-line bg-surface-solid/95 px-2 backdrop-blur sm:gap-5 sm:px-4">
+    <div className="flex h-full flex-col bg-bg print:block print:h-auto">
+      <header className="relative z-30 print:hidden flex h-14 shrink-0 items-center gap-2 max-sm:has-[[data-expiry-indicator],[data-wait-indicator]]:gap-1 border-b border-line bg-surface-solid/95 px-2 backdrop-blur sm:gap-5 sm:px-4">
         {/* El logo vuelve al inicio, como en cualquier sitio */}
         <Link
           to="/"
@@ -99,7 +99,7 @@ export function AppShell() {
         </div>
       </header>
 
-      <main className="relative min-h-0 flex-1">
+      <main className="relative min-h-0 flex-1 print:block">
         {initial.isPending ? (
           <FullScreenSpinner />
         ) : isUnreachable(initial.error) ? (
@@ -119,8 +119,10 @@ export function AppShell() {
         ) : (
           <Outlet />
         )}
-        <EventToasts />
-        {initial.isSuccess && <ConnectionLost />}
+        <div className="print:hidden">
+          <EventToasts />
+          {initial.isSuccess && <ConnectionLost />}
+        </div>
       </main>
     </div>
   )
