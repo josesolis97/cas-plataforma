@@ -84,5 +84,5 @@ test("remito_stops: one stop per remito, and the trigger refuses a stop of anoth
   link.run(1, 1);
   assert.throws(() => link.run(1, 1), /UNIQUE|PRIMARY/);
   assert.throws(() => db.prepare("UPDATE remito_stops SET stop_id = 2 WHERE remito_id = 1").run(), /remito_stop_trip_mismatch/);
-  assert.throws(() => link.run(99, 1), /FOREIGN KEY|remito_stop_trip_mismatch/);
+  assert.throws(() => link.run(99, 1), /remito_stop_trip_mismatch/);
 });

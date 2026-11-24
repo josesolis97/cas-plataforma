@@ -239,3 +239,46 @@ test("listTrips caps at 500 rows and flags truncation", () => {
   assert.equal(r.truncated, true);
   assert.equal(t.listTrips({ deviceIds: [1], limit: 10 }).trips.length, 10);
 });
+
+test("listTrips: exactly the cap, or exactly the limit, is not truncated", () => {
+  const { t, db } = mk();
+  const ins = db.prepare("INSERT INTO trips(device_id, started_at, closed_at, created_at) VALUES (?, ?, ?, ?)");
+  db.exec("BEGIN");
+  for (let i = 0; i < 500; i++) ins.run(1, new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(), "2026-02-01T00:00:00.000Z", NOW.toISOString());
+  db.exec("COMMIT");
+  const all = t.listTrips({ deviceIds: [1] });
+  assert.equal(all.trips.length, 500);
+  assert.equal(all.truncated, false);
+  db.prepare("DELETE FROM trips WHERE id > 10").run();
+  const ten = t.listTrips({ deviceIds: [1], limit: 10 });
+  assert.equal(ten.trips.length, 10);
+  assert.equal(ten.truncated, false);
+  assert.equal(t.listTrips({ deviceIds: [1], limit: 9 }).truncated, true);
+});
+
+test("listTrips range: started_at == from is included, started_at == to is excluded", () => {
+  const { t } = mk();
+  let dev = 0;
+  const at = (iso: string) => t.open({ deviceId: ++dev, startedAt: iso, userId: 9 }, NOW);
+  const atFrom = at("2026-10-05T00:00:00.000Z");
+  const inside = at("2026-10-07T00:00:00.000Z");
+  at("2026-10-10T00:00:00.000Z");
+  at("2026-10-04T23:59:59.999Z");
+  const r = t.listTrips({ from: "2026-10-05T00:00:00.000Z", to: "2026-10-10T00:00:00.000Z" });
+  assert.deepEqual(r.trips.map((x) => x.id), [inside.id, atFrom.id]);
+});
+
+test("the trigger keeps a linked stop on its trip: moving it is refused, an unlinked stop can move", () => {
+  const { t, db } = mk();
+  const a = open(t);
+  const b = open(t, 2);
+  const linked = t.addStop(a.id, stop(1), 9, NOW)!;
+  const free = t.addStop(a.id, stop(2), 9, NOW)!;
+  t.setRemitoStop(remito(t, a.id).id, linked.id);
+  const move = (id: number) => db.prepare("UPDATE trip_stops SET trip_id = ? WHERE id = ?").run(b.id, id);
+  assert.throws(() => move(linked.id), /remito_stop_trip_mismatch/);
+  assert.equal(t.listStops(a.id).length, 2);
+  move(free.id);
+  assert.deepEqual(t.listStops(a.id).map((s) => s.id), [linked.id]);
+  assert.deepEqual(t.listStops(b.id).map((s) => s.id), [free.id]);
+});
