@@ -72,3 +72,10 @@ test("static: session.ts, which forwards the user's cookie, can only send throug
   // The raw injected fetch must never be called directly: every request goes through `send`.
   assert.doesNotMatch(src, /deps\.fetch\s*\(/);
 });
+
+test("static: positions.ts, which forwards the user's cookie, can only send through the GET-only wrapper", () => {
+  const src = readFileSync(join(SRC, "positions.ts"), "utf8");
+  assert.match(src, /getOnly\(deps\.fetch\)/);
+  assert.doesNotMatch(src, /deps\.fetch\s*\(/);
+  assert.doesNotMatch(src, /node:https?/);
+});
