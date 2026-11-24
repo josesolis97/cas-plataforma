@@ -274,7 +274,7 @@ export const closedData = (over: Partial<CloseData> = {}): CloseData => ({
   verdict: "not_applicable",
   distanceM: null,
   coverage: null,
-  snapshot: { summaryJson: "{}", lines: [] },
-  snapshotVersion: 1,
+  snapshot: { summaryJson: "{}", lines: [], stops: { minDwellMinutes: 2, mergeGapMinutes: 10, outOfSequence: [], items: [] } },
+  snapshotVersion: 2,
   ...over,
 });

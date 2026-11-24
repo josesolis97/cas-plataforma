@@ -171,8 +171,8 @@ export interface RemitoPatch {
 export interface ClosedSnapshot {
   summaryJson: string;
   lines: LineResult[];
-  /** Always present in v2 snapshots; absent only in records built by code that predates stops. */
-  stops?: StopsSection;
+  /** Required: every new snapshot is v2 and carries the stops section (empty when the trip has no stops). */
+  stops: StopsSection;
 }
 
 /** What a close writes. `distanceM` null stores NULL. */
@@ -322,7 +322,7 @@ function cleanLine(l: LineInput): CleanLine {
 }
 
 const snapshotJson = (s: ClosedSnapshot): string =>
-  `{"summary":${s.summaryJson},"lines":${JSON.stringify(s.lines)}${s.stops ? `,"stops":${JSON.stringify(s.stops)}` : ""}}`;
+  `{"summary":${s.summaryJson},"lines":${JSON.stringify(s.lines)},"stops":${JSON.stringify(s.stops)}}`;
 
 /**
  * Trips, remitos, lines and proof files. Shares the connection of `DocsStore` (one file, one `VACUUM INTO` backup).

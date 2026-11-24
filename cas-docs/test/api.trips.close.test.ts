@@ -597,6 +597,29 @@ test("a trip without stops closes as v2 with an empty stops section", async () =
   });
 });
 
+test("stop temperatures never change the trip verdict: a visited stop (with junk readings in its stay) leaves a compliant trip compliant and its lines unchanged", async () => {
+  await withApp(async (h) => {
+    const { trip } = await openWith(h);
+    // The unit sits at the far depot for the whole trip except a 20 minute stay at the stop, where the sensor reports junk.
+    const stopAt = stopIn(1);
+    const window = series(5).map((p, i) => (i >= 20 && i <= 24 ? { ...p, attributes: { ...p.attributes, temp1: "0000" } } : { ...p, latitude: -30, longitude: -50 }));
+    for (const p of window) if (p.attributes?.temp1 === "0000") Object.assign(p, { latitude: -34, longitude: -58 });
+    h.positions.window = window;
+    const without = await close(h, trip.id);
+    assert.equal(without.json.verdict, "compliant");
+
+    const second = await openWith(h);
+    h.store.trips.addStop(second.trip.id, stopAt, 10, NOW);
+    h.positions.window = window;
+    const withStop = await close(h, second.trip.id);
+    const item = withStop.json.snapshot.stops.items[0];
+    assert.equal(item.status, "visited");
+    assert.ok(item.temp, "the stop carries its own informational summary");
+    assert.equal(withStop.json.verdict, without.json.verdict);
+    assert.deepEqual(withStop.json.snapshot.lines.map((l: any) => [l.verdict, l.minutesOutOfRange]), without.json.snapshot.lines.map((l: any) => [l.verdict, l.minutesOutOfRange]));
+  });
+});
+
 test("zero positions: stops are insufficient_data (unsupported stays unsupported) and the close still succeeds", async () => {
   await withApp(async (h) => {
     const { trip } = await openWith(h);
