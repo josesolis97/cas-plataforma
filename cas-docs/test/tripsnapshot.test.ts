@@ -187,3 +187,35 @@ test("evaluate: trip verdict is the worst line; lines without range are skipped;
   assert.deepEqual(evaluateLines(r, [line(1, null, null)]), { verdict: "not_applicable", lines: [] });
   assert.equal(evaluateLines(r, []).verdict, "not_applicable");
 });
+
+test("sanitizeTemp pins edge inputs: negative zero, decimal comma, padding, Infinity", () => {
+  const zero = sanitizeTemp("-0");
+  assert.equal(zero.ok, false);
+  assert.deepEqual(sanitizeTemp("4,1"), { ok: false, reason: "non_numeric" });
+  assert.deepEqual(sanitizeTemp("  7 "), { ok: true, value: 7 });
+  assert.equal(sanitizeTemp("Infinity").ok, false);
+});
+
+test("km is null with counter_reset when the odometer drops mid-trip, even if it ends higher", () => {
+  const f = run(30, [[pos(0, { totalDistance: 100_000 }), pos(10, { totalDistance: 0 }), pos(20, { totalDistance: 150_000 })]]);
+  assert.equal(f.summary.km, null);
+  assert.equal(f.summary.kmUnavailable, "counter_reset");
+});
+
+test("km is null with counter_reset when the reset happens across a window boundary", () => {
+  const f = run(30, [[pos(0, { totalDistance: 100_000 }), pos(5, { totalDistance: 120_000 })], [pos(10, { totalDistance: 500 }), pos(20, { totalDistance: 200_000 })]]);
+  assert.equal(f.summary.km, null);
+  assert.equal(f.summary.kmUnavailable, "counter_reset");
+});
+
+test("km stays computed and has no reason when the odometer is monotonic or has gaps", () => {
+  const f = run(30, [[pos(0, { totalDistance: 1000 }), pos(5), pos(10, { totalDistance: 1000 }), pos(20, { totalDistance: 4000 })]]);
+  assert.equal(f.summary.km, 3);
+  assert.equal(f.summary.kmUnavailable, undefined);
+});
+
+test("overall decrease still reports counter_reset", () => {
+  const f = run(20, [[pos(0, { totalDistance: 9000 }), pos(10, { totalDistance: 1000 })]]);
+  assert.equal(f.summary.km, null);
+  assert.equal(f.summary.kmUnavailable, "counter_reset");
+});

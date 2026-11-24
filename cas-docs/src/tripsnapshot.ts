@@ -2,6 +2,8 @@
 // windows, and cold-chain verdicts. No I/O: positions are fed window by window
 // (foldWindow) and discarded; finishAccumulator yields the persistable summary.
 
+import type { TripVerdict } from "./trips-store";
+
 export const STALE_GAP_MS = 10 * 60_000;
 export const MIN_COVERAGE = 0.8;
 export const BUCKET_MS = 5 * 60_000;
@@ -71,6 +73,8 @@ export interface Accumulator {
   readonly last: PositionPoint | null;
   readonly firstDistance: number | null;
   readonly lastDistance: number | null;
+  /** True once totalDistance decreased between two consecutive counted positions. */
+  readonly distanceReset: boolean;
   readonly battery: { last: number; min: number } | null;
   readonly rejected: Readonly<Partial<Record<RejectReason, number>>>;
   readonly prev: { t: number; v: number } | null;
@@ -88,7 +92,7 @@ export function initAccumulator(startedAt: string, endedAt: string): Accumulator
   const endMs = Date.parse(endedAt);
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) throw new RangeError("invalid trip interval");
   return {
-    startMs, endMs, lastFixMs: null, lastIds: [], first: null, last: null, firstDistance: null, lastDistance: null,
+    startMs, endMs, lastFixMs: null, lastIds: [], first: null, last: null, firstDistance: null, lastDistance: null, distanceReset: false,
     battery: null, rejected: {}, prev: null, segments: [], buckets: new Map(), distinct: new Set(), count: 0, mean: 0, m2: 0, positions: 0,
   };
 }
@@ -105,7 +109,7 @@ function holdUntil(segments: HoldSegment[], prev: { t: number; v: number }, unti
 
 /** Folds one window of positions into a NEW accumulator; the input is not modified. */
 export function foldWindow(acc: Accumulator, window: readonly PositionInput[]): Accumulator {
-  let { lastFixMs, lastIds, first, last, firstDistance, lastDistance, battery, prev, count, mean, m2, positions } = acc;
+  let { lastFixMs, lastIds, first, last, firstDistance, lastDistance, distanceReset, battery, prev, count, mean, m2, positions } = acc;
   const rejected = { ...acc.rejected };
   const segments = acc.segments.slice();
   const buckets = new Map(acc.buckets);
@@ -128,6 +132,7 @@ export function foldWindow(acc: Accumulator, window: readonly PositionInput[]): 
     const attrs = p.attributes ?? {};
     const dist = num(attrs.totalDistance);
     if (dist !== null && dist >= 0) {
+      if (lastDistance !== null && dist < lastDistance) distanceReset = true;
       firstDistance ??= dist;
       lastDistance = dist;
     }
@@ -152,7 +157,7 @@ export function foldWindow(acc: Accumulator, window: readonly PositionInput[]): 
       buckets.set(idx, b ? { min: Math.min(b.min, t.value), max: Math.max(b.max, t.value) } : { min: t.value, max: t.value });
     }
   }
-  return { ...acc, lastFixMs, lastIds, first, last, firstDistance, lastDistance, battery, rejected, prev, segments, buckets, distinct, count, mean, m2, positions };
+  return { ...acc, lastFixMs, lastIds, first, last, firstDistance, lastDistance, distanceReset, battery, rejected, prev, segments, buckets, distinct, count, mean, m2, positions };
 }
 
 export interface TempSummary {
@@ -177,6 +182,8 @@ export interface TripSummary {
   endedAt: string;
   positions: number;
   km: number | null;
+  /** Why km is null although distance data exists: the odometer counter went backwards. */
+  kmUnavailable?: "counter_reset";
   start: PositionPoint | null;
   end: PositionPoint | null;
   bateriaEye: { last: number; min: number } | null;
@@ -198,7 +205,7 @@ export function finishAccumulator(acc: Accumulator): Finished {
   const durationMs = acc.endMs - acc.startMs;
   const coveredMs = segments.reduce((s, g) => s + (g.toMs - g.fromMs), 0);
   const values = [...acc.distinct];
-  const km = acc.firstDistance !== null && acc.lastDistance !== null && acc.lastDistance >= acc.firstDistance
+  const km = !acc.distanceReset && acc.firstDistance !== null && acc.lastDistance !== null
     ? Math.round(acc.lastDistance - acc.firstDistance) / 1000
     : null;
   const n = acc.count;
@@ -213,6 +220,7 @@ export function finishAccumulator(acc: Accumulator): Finished {
       endedAt: new Date(acc.endMs).toISOString(),
       positions: acc.positions,
       km,
+      ...(acc.distanceReset ? { kmUnavailable: "counter_reset" as const } : {}),
       start: acc.first,
       end: acc.last,
       bateriaEye: acc.battery,
@@ -234,8 +242,7 @@ export function finishAccumulator(acc: Accumulator): Finished {
   };
 }
 
-export type LineVerdict = "deviation" | "no_data" | "insufficient_coverage" | "compliant";
-export type TripVerdictResult = LineVerdict | "not_applicable";
+export type LineVerdict = Exclude<TripVerdict, "not_applicable">;
 
 export interface LineRange {
   id: number;
@@ -254,7 +261,7 @@ export interface LineResult {
 const SEVERITY: Record<LineVerdict, number> = { compliant: 0, insufficient_coverage: 1, no_data: 2, deviation: 3 };
 
 /** Per-line verdicts (inclusive range, zero tolerance) and the worst-line trip verdict. */
-export function evaluateLines(f: Finished, lines: readonly LineRange[]): { verdict: TripVerdictResult; lines: LineResult[] } {
+export function evaluateLines(f: Finished, lines: readonly LineRange[]): { verdict: TripVerdict; lines: LineResult[] } {
   const results: LineResult[] = [];
   for (const l of lines) {
     if (l.tempMin === null || l.tempMax === null) continue;
