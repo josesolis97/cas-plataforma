@@ -321,6 +321,7 @@ test("while a close is in flight every stop write and every remito link write is
     await h.positions.reached(1);
     const snapshot = () => JSON.stringify([h.store.trips.listStops(trip.id), h.store.trips.remitoLinks(trip.id)]);
     const before = snapshot();
+    h.user.calls.length = 0;
     try {
       const attempts: [string, Promise<{ status: number; json: any }>][] = [
         ["add stop", addStop(h, trip.id, 3)],
@@ -335,6 +336,7 @@ test("while a close is in flight every stop write and every remito link write is
         const res = await p;
         assert.deepEqual([res.status, res.json], [409, { error: "close_in_progress" }], name);
       }
+      assert.equal(h.user.calls.some((c) => c.fn === "geofence"), false, "a refused stop add does not even ask Traccar for the geofence");
       assert.equal(snapshot(), before, "no write reached the store");
       assert.equal(h.store.trips.get(trip.id)!.remitos.length, 2, "the refused create persisted no remito");
       // Reads and writes that do not touch stops or links are unaffected.
