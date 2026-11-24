@@ -16,7 +16,7 @@ import { localDate } from "./localdate";
 import type { PositionsReader } from "./positions";
 import { log as defaultLog, type LogFn } from "./log";
 import { UpstreamError, type UserSession, type UserTraccar } from "./session";
-import { TripClosedError, TripOpenExistsError, TripValidationError, type Trip } from "./trips-store";
+import { TripClosedError, TripOpenExistsError, TripValidationError } from "./trips-store";
 import { parseNotesPatch, parseOpenTrip, parseRemito, parseRemitoPatch, type FieldError, type Parsed } from "./trips-validate";
 import { DuplicateTypeError, ValidationError, type DocFields, type DocRow, type DocsStore } from "./store";
 
@@ -59,6 +59,26 @@ class HttpError extends Error {
   }
 }
 
+const STATUS_BAD_REQUEST = 400;
+const STATUS_UNPROCESSABLE = 422;
+
+/** Request-body validation failures, answered as `{ errors: [{ code, field }] }`. */
+class FieldErrors extends Error {
+  constructor(readonly errors: FieldError[]) {
+    super("invalid fields");
+  }
+  /** A trip longer than the 7-day cap is semantically unprocessable (422); everything else is a plain 400. */
+  get status(): number {
+    return this.errors.some((e) => e.code === "trip_too_long") ? STATUS_UNPROCESSABLE : STATUS_BAD_REQUEST;
+  }
+}
+
+/** The parsed value, or a 400/422 `FieldErrors` listing every invalid field. */
+function must<T>(parsed: Parsed<T>): T {
+  if (!parsed.ok) throw new FieldErrors(parsed.errors);
+  return parsed.value;
+}
+
 type Send = (status: number, body: unknown) => void;
 
 const firstHeader = (v: string | string[] | undefined): string | undefined => (Array.isArray(v) ? v[0] : v);
@@ -93,22 +113,6 @@ function readJson(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<unknown
       }
     });
   });
-}
-
-/** Request-body validation failures, answered as `{ errors: [{ code, field }] }`. */
-class FieldErrors extends Error {
-  constructor(readonly errors: FieldError[]) {
-    super("invalid fields");
-  }
-  /** A trip longer than the 7-day cap is semantically unprocessable (422); everything else is a plain 400. */
-  get status(): number {
-    return this.errors.some((e) => e.code === "trip_too_long") ? 422 : 400;
-  }
-}
-
-function must<T>(parsed: Parsed<T>): T {
-  if (!parsed.ok) throw new FieldErrors(parsed.errors);
-  return parsed.value;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -270,7 +274,7 @@ export function createApp(deps: AppDeps): Server {
     }
 
     if (deviceTrips || tripById || tripRemitos || remitoById) {
-      return tripRoute(req, method, cookie, session, fresh, { deviceTrips, tripById, tripRemitos, remitoById }, send);
+      return tripRoute({ req, cookie, session, fresh, send }, method, { deviceTrips, tripById, tripRemitos, remitoById });
     }
 
     if (deviceDocs) {
@@ -323,6 +327,18 @@ export function createApp(deps: AppDeps): Server {
     return deviceId;
   }
 
+  /** Strict id, then the same 404 for a missing trip and for one on a device the caller cannot see. */
+  async function resolveTrip(ctx: TripCtx, rawId: string, fresh = ctx.fresh): Promise<{ id: number; deviceId: number }> {
+    const id = parseId(rawId);
+    return { id, deviceId: await assertVisible(ctx.cookie, store.trips.deviceIdOf(id), fresh) };
+  }
+
+  /** Same as `resolveTrip`, for a remito (visibility follows its trip's device). */
+  async function resolveRemito(ctx: TripCtx, rawId: string): Promise<{ id: number; deviceId: number }> {
+    const id = parseId(rawId);
+    return { id, deviceId: await assertVisible(ctx.cookie, store.trips.deviceIdOfRemito(id), ctx.fresh) };
+  }
+
   /** Best-effort removal of remito files after their rows are gone; a failure only leaves an orphan for the startup sweep. */
   async function dropRemitoFiles(fileIds: string[], ctx: { tripId?: number; remitoId?: number }): Promise<void> {
     for (const fileId of fileIds) {
@@ -334,6 +350,15 @@ export function createApp(deps: AppDeps): Server {
     }
   }
 
+  /** What every trip/remito handler needs; session, readonly and CSRF were already checked by `route`. */
+  interface TripCtx {
+    req: IncomingMessage;
+    cookie: string;
+    session: UserSession;
+    fresh: { fresh: boolean };
+    send: Send;
+  }
+
   interface TripMatches {
     deviceTrips: RegExpExecArray | null;
     tripById: RegExpExecArray | null;
@@ -341,74 +366,88 @@ export function createApp(deps: AppDeps): Server {
     remitoById: RegExpExecArray | null;
   }
 
-  /** Trip and remito routes. Session, readonly and CSRF were already checked by the caller. */
-  async function tripRoute(
-    req: IncomingMessage,
-    method: string,
-    cookie: string,
-    session: UserSession,
-    fresh: { fresh: boolean },
-    m: TripMatches,
-    send: Send,
-  ): Promise<void> {
-    const trips = store.trips;
-    const canEdit = canWrite(session);
-
+  /** Explicit method dispatch: a method a route does not list is a 404, never a fall-through into another handler. */
+  function tripRoute(ctx: TripCtx, method: string, m: TripMatches): Promise<void> {
     if (m.deviceTrips) {
-      const deviceId = parseId(m.deviceTrips[1]!);
-      await assertVisible(cookie, deviceId, fresh);
-      if (method === "GET") return send(200, { canEdit, trips: trips.list(deviceId) });
-      const body = must(parseOpenTrip((await readJson(req)) ?? {}, now()));
-      const trip = trips.open({ deviceId, startedAt: body.startedAt, notes: body.notes, userId: session.id }, now());
-      log("info", "docs.trip.opened", { tripId: trip.id, deviceId, userId: session.id });
-      return send(201, trip);
+      if (method === "GET") return listTrips(ctx, m.deviceTrips[1]!);
+      if (method === "POST") return openTrip(ctx, m.deviceTrips[1]!);
+    } else if (m.tripById) {
+      if (method === "GET") return getTrip(ctx, m.tripById[1]!);
+      if (method === "PATCH") return patchTrip(ctx, m.tripById[1]!);
+      if (method === "DELETE") return deleteTrip(ctx, m.tripById[1]!);
+    } else if (m.tripRemitos) {
+      if (method === "POST") return addRemito(ctx, m.tripRemitos[1]!);
+    } else if (m.remitoById) {
+      if (method === "PATCH") return patchRemito(ctx, m.remitoById[1]!);
+      if (method === "DELETE") return deleteRemito(ctx, m.remitoById[1]!);
     }
+    throw NOT_FOUND;
+  }
 
-    if (m.tripRemitos) {
-      const tripId = parseId(m.tripRemitos[1]!);
-      await assertVisible(cookie, trips.deviceIdOf(tripId), fresh);
-      const input = must(parseRemito(await readJson(req, MAX_REMITO_BODY_BYTES)));
-      const remito = trips.addRemito(tripId, input, session.id, now());
-      if (!remito) throw NOT_FOUND;
-      log("info", "docs.remito.created", { tripId, remitoId: remito.id, userId: session.id });
-      return send(201, remito);
-    }
+  async function listTrips(ctx: TripCtx, rawDeviceId: string): Promise<void> {
+    const deviceId = parseId(rawDeviceId);
+    await assertVisible(ctx.cookie, deviceId, ctx.fresh);
+    ctx.send(200, { canEdit: canWrite(ctx.session), trips: store.trips.list(deviceId) });
+  }
 
-    if (m.remitoById) {
-      const remitoId = parseId(m.remitoById[1]!);
-      await assertVisible(cookie, trips.deviceIdOfRemito(remitoId), fresh);
-      if (method === "DELETE") {
-        const removed = trips.removeRemito(remitoId);
-        if (!removed) throw NOT_FOUND;
-        await dropRemitoFiles(removed.fileIds, { remitoId });
-        log("info", "docs.remito.deleted", { remitoId, userId: session.id });
-        return send(204, null);
-      }
-      const patch = must(parseRemitoPatch(await readJson(req, MAX_REMITO_BODY_BYTES)));
-      const remito = trips.updateRemito(remitoId, patch, session.id, now());
-      if (!remito) throw NOT_FOUND;
-      return send(200, remito);
-    }
+  async function openTrip(ctx: TripCtx, rawDeviceId: string): Promise<void> {
+    const deviceId = parseId(rawDeviceId);
+    await assertVisible(ctx.cookie, deviceId, ctx.fresh);
+    const body = must(parseOpenTrip((await readJson(ctx.req)) ?? {}, now()));
+    const trip = store.trips.open({ deviceId, startedAt: body.startedAt, notes: body.notes, userId: ctx.session.id }, now());
+    log("info", "docs.trip.opened", { tripId: trip.id, deviceId, userId: ctx.session.id });
+    ctx.send(201, trip);
+  }
 
-    // GET / PATCH / DELETE /trips/:id
-    const id = parseId(m.tripById![1]!);
-    const deviceId = await assertVisible(cookie, trips.deviceIdOf(id), fresh);
-    if (method === "GET") {
-      const trip: Trip | null = trips.get(id);
-      if (!trip) throw NOT_FOUND;
-      return send(200, { canEdit, trip });
-    }
-    if (method === "DELETE") {
-      const removed = trips.remove(id);
-      if (!removed) throw NOT_FOUND;
-      await dropRemitoFiles(removed.fileIds, { tripId: id });
-      log("info", "docs.trip.deleted", { tripId: id, deviceId, userId: session.id });
-      return send(204, null);
-    }
-    const { notes } = must(parseNotesPatch(await readJson(req)));
-    const trip = trips.patchNotes(id, notes, session.id, now());
+  async function getTrip(ctx: TripCtx, rawId: string): Promise<void> {
+    // The trip carries position-derived verdicts: always re-verify access with Traccar, as for file downloads.
+    const { id } = await resolveTrip(ctx, rawId, { fresh: true });
+    const trip = store.trips.get(id);
     if (!trip) throw NOT_FOUND;
-    return send(200, trip);
+    ctx.send(200, { canEdit: canWrite(ctx.session), trip });
+  }
+
+  async function patchTrip(ctx: TripCtx, rawId: string): Promise<void> {
+    const { id } = await resolveTrip(ctx, rawId);
+    const { notes } = must(parseNotesPatch(await readJson(ctx.req)));
+    const trip = store.trips.patchNotes(id, notes, ctx.session.id, now());
+    if (!trip) throw NOT_FOUND;
+    ctx.send(200, trip);
+  }
+
+  async function deleteTrip(ctx: TripCtx, rawId: string): Promise<void> {
+    const { id, deviceId } = await resolveTrip(ctx, rawId);
+    const removed = store.trips.remove(id);
+    if (!removed) throw NOT_FOUND;
+    await dropRemitoFiles(removed.fileIds, { tripId: id });
+    log("info", "docs.trip.deleted", { tripId: id, deviceId, userId: ctx.session.id });
+    ctx.send(204, null);
+  }
+
+  async function addRemito(ctx: TripCtx, rawTripId: string): Promise<void> {
+    const { id: tripId } = await resolveTrip(ctx, rawTripId);
+    const input = must(parseRemito(await readJson(ctx.req, MAX_REMITO_BODY_BYTES)));
+    const remito = store.trips.addRemito(tripId, input, ctx.session.id, now());
+    if (!remito) throw NOT_FOUND;
+    log("info", "docs.remito.created", { tripId, remitoId: remito.id, userId: ctx.session.id });
+    ctx.send(201, remito);
+  }
+
+  async function patchRemito(ctx: TripCtx, rawId: string): Promise<void> {
+    const { id } = await resolveRemito(ctx, rawId);
+    const patch = must(parseRemitoPatch(await readJson(ctx.req, MAX_REMITO_BODY_BYTES)));
+    const remito = store.trips.updateRemito(id, patch, ctx.session.id, now());
+    if (!remito) throw NOT_FOUND;
+    ctx.send(200, remito);
+  }
+
+  async function deleteRemito(ctx: TripCtx, rawId: string): Promise<void> {
+    const { id } = await resolveRemito(ctx, rawId);
+    const removed = store.trips.removeRemito(id);
+    if (!removed) throw NOT_FOUND;
+    await dropRemitoFiles(removed.fileIds, { remitoId: id });
+    log("info", "docs.remito.deleted", { remitoId: id, userId: ctx.session.id });
+    ctx.send(204, null);
   }
 
   /** Best-effort removal of a file no row points at any more; a failure only leaves an orphan for the next startup sweep. */

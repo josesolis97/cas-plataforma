@@ -75,6 +75,32 @@ test("an invisible device or trip is a 404 everywhere, and ids are parsed strict
   });
 });
 
+test("GET /trips/:id re-verifies visibility with Traccar (the trip carries position-derived data), the list does not", async () => {
+  await withApp(async (h) => {
+    const trip = await openTrip(h);
+    h.user.calls.length = 0;
+    await h.call("GET", `${P}/trips/${trip.id}`, { cookie: w });
+    assert.ok(h.user.calls.some((c) => c.fn === "canSeeDevice" && c.deviceId === 1 && c.fresh));
+    h.user.calls.length = 0;
+    await h.call("GET", `${P}/devices/1/trips`, { cookie: w });
+    assert.ok(h.user.calls.every((c) => c.fn !== "canSeeDevice" || !c.fresh));
+  });
+});
+
+test("an unexpected method on /trips/:id or /remitos/:id never reaches a handler", async () => {
+  await withApp(async (h) => {
+    const trip = await openTrip(h);
+    const rem = h.store.trips.addRemito(trip.id, { number: "1", customer: "C" }, 1, NOW)!;
+    for (const m of ["PUT", "POST", "HEAD", "OPTIONS"]) {
+      const body = m === "HEAD" || m === "OPTIONS" ? undefined : { notes: "hijack" };
+      assert.equal((await h.call(m, `${P}/trips/${trip.id}`, { cookie: w, body })).status, 404, m);
+      assert.equal((await h.call(m, `${P}/remitos/${rem.id}`, { cookie: w, body })).status, 404, m);
+    }
+    assert.equal(h.store.trips.get(trip.id)!.notes, null);
+    assert.equal(h.store.trips.getRemito(rem.id)!.notes, null);
+  });
+});
+
 test("mutations ask for fresh device visibility", async () => {
   await withApp(async (h) => {
     await openTrip(h);
@@ -175,11 +201,19 @@ test("DELETE /trips/:id discards an open trip, drops its files after commit and 
 test("a closed trip cannot be deleted", async () => {
   await withApp(async (h) => {
     const trip = await openTrip(h);
-    h.store.trips.close(trip.id, 1, () => ({ closedAt: NOW.toISOString(), verdict: "not_applicable", distanceM: null, coverage: null, snapshot: {}, snapshotVersion: 1 }));
+    const rem = h.store.trips.addRemito(trip.id, { number: "1", customer: "C" }, 1, NOW)!;
+    h.store.trips.close(trip.id, 1, () => ({ closedAt: NOW.toISOString(), verdict: "not_applicable", distanceM: null, coverage: null, snapshot: { frozen: true }, snapshotVersion: 1 }));
+    const dropped: string[] = [];
+    h.files.remove = async (id: string) => void dropped.push(id);
     const res = await h.call("DELETE", `${P}/trips/${trip.id}`, { cookie: w });
     assert.equal(res.status, 409);
     assert.deepEqual(res.json, { error: "trip_closed" });
-    assert.ok(h.store.trips.get(trip.id));
+    // The closed trip is audit evidence: row, snapshot and remitos stay, and no file is dropped.
+    const kept = h.store.trips.get(trip.id)!;
+    assert.deepEqual(kept.snapshot, { frozen: true });
+    assert.equal(kept.remitos.length, 1);
+    assert.equal(h.store.trips.getRemito(rem.id)!.number, "1");
+    assert.deepEqual(dropped, []);
   });
 });
 
