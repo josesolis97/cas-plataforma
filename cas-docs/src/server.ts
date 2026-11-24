@@ -308,6 +308,10 @@ export function createApp(deps: AppDeps): Server {
     const fresh = { fresh: write || docFile !== null || remitoFile !== null };
     const session = await user.session(cookie, fresh);
     if (!session || !cookie) return send(401, { error: "unauthorized" });
+    // Trips are gated per user by the Traccar attribute `casTrips` (no admin bypass), before readonly and before any lookup,
+    // so a refused caller learns nothing about which trips, remitos or devices exist. Document routes are unaffected.
+    const tripsRoute = deviceTrips || tripById || tripRemitos || tripClose || remitoById || remitoFiles || remitoFile;
+    if (tripsRoute && !session.casTrips) return send(403, { error: "trips_forbidden" });
     // Read-only callers are refused before anything reveals whether the target exists or is visible.
     if (write && !canWrite(session)) return send(403, { error: "readonly" });
     const today = localDate(now(), tz);

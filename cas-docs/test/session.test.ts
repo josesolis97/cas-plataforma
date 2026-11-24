@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createUserTraccar, UpstreamError } from "../src/session";
+import { casTrips, createUserTraccar, UpstreamError } from "../src/session";
 import { getOnly } from "../src/traccar";
 
 type Call = { url: string; method: string | undefined; cookie: string | undefined };
@@ -23,7 +23,7 @@ test("session: no cookie means no session and no call", async () => {
 
 test("session: forwards the cookie to GET /api/session and maps the permission flags", async () => {
   const { user, calls } = fake(() => json({ id: 3, name: "Ana", administrator: false, readonly: true, deviceReadonly: false }));
-  assert.deepEqual(await user.session("JSESSIONID=abc"), { id: 3, name: "Ana", administrator: false, readonly: true, deviceReadonly: false });
+  assert.deepEqual(await user.session("JSESSIONID=abc"), { id: 3, name: "Ana", administrator: false, readonly: true, deviceReadonly: false, casTrips: false });
   assert.equal(calls[0]!.url, "http://traccar.test/api/session");
   assert.equal(calls[0]!.cookie, "JSESSIONID=abc");
 });
@@ -209,4 +209,38 @@ test("getOnly also refuses a Request input whose method is not GET", () => {
   // an explicit init.method wins over the Request's own, as fetch does
   assert.doesNotThrow(() => send(new Request("http://x", { method: "POST", body: "a" }), { method: "GET" }));
   assert.throws(() => send(new Request("http://x"), { method: "POST" }), /only issues GET/);
+});
+
+test("casTrips: only boolean true or a string that trims+lowercases to \"true\" enables", () => {
+  for (const v of [true, "true", " TRUE ", "True", "\ttrue\n"]) assert.equal(casTrips({ attributes: { casTrips: v } }), true, String(v));
+  for (const v of ["1", 1, false, "false", "0", 0, "", "yes", null, undefined, {}, [], ["true"], "tru e"]) assert.equal(casTrips({ attributes: { casTrips: v } }), false, JSON.stringify(v));
+  assert.equal(casTrips({ attributes: {} }), false);
+  assert.equal(casTrips({}), false);
+  assert.equal(casTrips({ attributes: null }), false);
+  assert.equal(casTrips({ attributes: "true" }), false);
+  assert.equal(casTrips(null), false);
+});
+
+test("session: casTrips comes from the user attribute, with no administrator bypass", async () => {
+  const user = (attributes: unknown, administrator = false) => fake(() => json({ id: 3, name: "Ana", administrator, attributes })).user.session("c");
+  assert.equal((await user({ casTrips: true }))?.casTrips, true);
+  assert.equal((await user({ casTrips: " TRUE " }))?.casTrips, true);
+  assert.equal((await user({ casTrips: "1" }))?.casTrips, false);
+  assert.equal((await user({}, true))?.casTrips, false);
+  assert.equal((await user(undefined, true))?.casTrips, false);
+});
+
+test("session: the flag is read from the cached session on each request and follows the TTL", async () => {
+  let t = 0;
+  let flag: unknown = true;
+  const { user, calls } = fake(() => json({ id: 3, name: "Ana", attributes: { casTrips: flag } }), { now: () => t, cacheTtlMs: 10_000 });
+  assert.equal((await user.session("c"))?.casTrips, true);
+  flag = false;
+  assert.equal((await user.session("c"))?.casTrips, true, "stale for at most one TTL");
+  assert.equal(calls.length, 1);
+  assert.equal((await user.session("c", { fresh: true }))?.casTrips, false, "a fresh read (mutations) sees the revocation at once");
+  flag = true;
+  t = 20_000;
+  assert.equal((await user.session("c"))?.casTrips, true);
+  assert.equal(calls.length, 3);
 });

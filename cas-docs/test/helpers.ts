@@ -22,6 +22,7 @@ const session = (id: number, name: string, flags: Partial<UserSession> = {}): Us
   administrator: false,
   readonly: false,
   deviceReadonly: false,
+  casTrips: true,
   ...flags,
 });
 
@@ -31,8 +32,8 @@ export const DEVICES = [
   { id: 3, name: "Gamma" },
 ];
 
-/** Cookies: `w` writer, `r` readonly, `d` deviceReadonly (all see devices 1 and 2), `x` writer that sees nothing. */
-export const COOKIES = { w: "JSESSIONID=w", r: "JSESSIONID=r", d: "JSESSIONID=d", x: "JSESSIONID=x" } as const;
+/** Cookies: `w` writer, `r` readonly, `d` deviceReadonly (all see devices 1 and 2), `x` writer that sees nothing. All have casTrips except `n` (writer), `na` (administrator) and `nr` (readonly), which lack it and see devices 1 and 2. */
+export const COOKIES = { w: "JSESSIONID=w", r: "JSESSIONID=r", d: "JSESSIONID=d", x: "JSESSIONID=x", n: "JSESSIONID=n", na: "JSESSIONID=na", nr: "JSESSIONID=nr" } as const;
 
 export interface FakeUser extends UserTraccar {
   /** When set, every call fails like an unreachable Traccar. */
@@ -48,12 +49,18 @@ export function fakeUser(): FakeUser {
     [COOKIES.r]: session(11, "Reader", { readonly: true }),
     [COOKIES.d]: session(12, "DevRO", { deviceReadonly: true }),
     [COOKIES.x]: session(13, "Nobody"),
+    [COOKIES.n]: session(14, "NoTrips", { casTrips: false }),
+    [COOKIES.na]: session(15, "AdminNoTrips", { casTrips: false, administrator: true }),
+    [COOKIES.nr]: session(16, "ReaderNoTrips", { casTrips: false, readonly: true }),
   };
   const visible: Record<string, { id: number; name: string }[]> = {
     [COOKIES.w]: DEVICES.slice(0, 2),
     [COOKIES.r]: DEVICES.slice(0, 2),
     [COOKIES.d]: DEVICES.slice(0, 2),
     [COOKIES.x]: [],
+    [COOKIES.n]: DEVICES.slice(0, 2),
+    [COOKIES.na]: DEVICES.slice(0, 2),
+    [COOKIES.nr]: DEVICES.slice(0, 2),
   };
   const guard = (u: FakeUser) => {
     if (u.crash) throw u.crash;

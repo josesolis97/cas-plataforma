@@ -9,6 +9,19 @@ export interface UserSession {
   readonly: boolean;
   /** Traccar `deviceReadonly` user flag. */
   deviceReadonly: boolean;
+  /** Traccar user attribute `casTrips` (see `casTrips`): enables the Trips feature. No admin bypass. */
+  casTrips: boolean;
+}
+
+/**
+ * Trips are enabled only by boolean `true` or a string that trims and lowercases to "true". Anything else ("1", "yes",
+ * false, absent, other types) is disabled. The attribute is only ever read.
+ */
+export function casTrips(user: { attributes?: unknown } | null | undefined): boolean {
+  const attrs = user?.attributes;
+  if (typeof attrs !== "object" || attrs === null) return false;
+  const v = (attrs as Record<string, unknown>).casTrips;
+  return v === true || (typeof v === "string" && v.trim().toLowerCase() === "true");
 }
 
 /** Thrown when Traccar cannot be reached or answers with something unexpected (not a 401/403/404). */
@@ -135,7 +148,7 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
         return null;
       }
       if (!res.ok) throw new UpstreamError(`traccar answered ${res.status}`);
-      const u = (await res.json().catch(() => null)) as Partial<UserSession> | null;
+      const u = (await res.json().catch(() => null)) as (Partial<UserSession> & { attributes?: unknown }) | null;
       if (!u || typeof u.id !== "number") return null;
       const session: UserSession = {
         id: u.id,
@@ -143,6 +156,7 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
         administrator: u.administrator === true,
         readonly: u.readonly === true,
         deviceReadonly: u.deviceReadonly === true,
+        casTrips: casTrips(u),
       };
       remember(cookie, session);
       return session;
