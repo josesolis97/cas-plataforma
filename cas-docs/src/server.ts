@@ -11,12 +11,13 @@ import {
   type DocStatus,
   type DocType,
 } from "./expiry";
-import { FileNameError, MAX_FILE_BYTES, UploadError, contentDisposition, isFileMime, parseFileName, type FileStorage } from "./files";
+import type { Readable } from "node:stream";
+import { FileNameError, MAX_FILE_BYTES, UploadError, contentDisposition, isFileMime, parseFileName, type FileMime, type FileStorage } from "./files";
 import { localDate } from "./localdate";
 import { PositionsError, windowCount, type PositionsErrorKind, type PositionsReader } from "./positions";
 import { log as defaultLog, type LogFn } from "./log";
 import { UpstreamError, type UserSession, type UserTraccar } from "./session";
-import { TripClosedError, TripOpenExistsError, TripValidationError, type Trip } from "./trips-store";
+import { DuplicateFileError, TooManyFilesError, TripClosedError, TripOpenExistsError, TripValidationError, type RemitoFile, type Trip } from "./trips-store";
 import { parseClose, parseNotesPatch, parseOpenTrip, parseRemito, parseRemitoPatch, type FieldError, type Parsed } from "./trips-validate";
 import { closeBuilder, finishAccumulator, foldWindow, initAccumulator, type TripSummary } from "./tripsnapshot";
 import { DuplicateTypeError, ValidationError, type DocFields, type DocRow, type DocsStore } from "./store";
@@ -113,6 +114,13 @@ function closeFailure(err: unknown): { kind: string; status: number } {
   if (err instanceof UpstreamError) return { kind: "upstream_unavailable", status: 503 };
   return { kind: "internal", status: 500 };
 }
+
+/** The two upload routes (document file, remito file): they get the long timeout, everything else the short one. */
+const UPLOAD_ROUTES = [
+  { method: "PUT", url: /^\/docs-api\/documents\/[^/]+\/file\/*(\?|$)/ },
+  { method: "POST", url: /^\/docs-api\/remitos\/[^/]+\/files\/*(\?|$)/ },
+];
+const isUploadRequest = (method: string | undefined, url: string): boolean => UPLOAD_ROUTES.some((r) => r.method === method && r.url.test(url));
 
 type Send = (status: number, body: unknown) => void;
 
@@ -275,12 +283,16 @@ export function createApp(deps: AppDeps): Server {
     const tripRemitos = /^\/trips\/([^/]+)\/remitos$/.exec(rest);
     const tripClose = /^\/trips\/([^/]+)\/close$/.exec(rest);
     const remitoById = /^\/remitos\/([^/]+)$/.exec(rest);
+    const remitoFiles = /^\/remitos\/([^/]+)\/files$/.exec(rest);
+    const remitoFile = /^\/remitos\/([^/]+)\/files\/([^/]+)$/.exec(rest);
     const known =
       (deviceTrips && (method === "POST" || method === "GET")) ||
       (tripById && (method === "GET" || method === "PATCH" || method === "DELETE")) ||
       (tripRemitos && method === "POST") ||
       (tripClose && method === "POST") ||
       (remitoById && (method === "PATCH" || method === "DELETE")) ||
+      (remitoFiles && method === "POST") ||
+      (remitoFile && (method === "GET" || method === "DELETE")) ||
       (deviceDocs && (method === "POST" || method === "GET")) ||
       (docById && (method === "PATCH" || method === "DELETE")) ||
       (docFile && (method === "PUT" || method === "DELETE" || method === "GET")) ||
@@ -288,12 +300,12 @@ export function createApp(deps: AppDeps): Server {
     if (!known) return send(404, { error: "not_found" });
 
     const write = method !== "GET";
-    if (write) assertSameOrigin(req, method, docFile ? "file" : "json");
+    if (write) assertSameOrigin(req, method, docFile || remitoFiles ? "file" : "json");
 
     const cookie = firstHeader(req.headers.cookie);
     // Writes never trust the cache: a revoked session, a readonly flip or a lost device apply at once.
     // File downloads are the same: the bytes are the sensitive part, so access is re-verified on every request.
-    const fresh = { fresh: write || docFile !== null };
+    const fresh = { fresh: write || docFile !== null || remitoFile !== null };
     const session = await user.session(cookie, fresh);
     if (!session || !cookie) return send(401, { error: "unauthorized" });
     // Read-only callers are refused before anything reveals whether the target exists or is visible.
@@ -313,8 +325,8 @@ export function createApp(deps: AppDeps): Server {
       });
     }
 
-    if (deviceTrips || tripById || tripRemitos || tripClose || remitoById) {
-      return tripRoute({ req, res, cookie, session, fresh, send }, method, { deviceTrips, tripById, tripRemitos, tripClose, remitoById });
+    if (deviceTrips || tripById || tripRemitos || tripClose || remitoById || remitoFiles || remitoFile) {
+      return tripRoute({ req, res, cookie, session, fresh, send }, method, { deviceTrips, tripById, tripRemitos, tripClose, remitoById, remitoFiles, remitoFile });
     }
 
     if (deviceDocs) {
@@ -406,6 +418,8 @@ export function createApp(deps: AppDeps): Server {
     tripRemitos: RegExpExecArray | null;
     tripClose: RegExpExecArray | null;
     remitoById: RegExpExecArray | null;
+    remitoFiles: RegExpExecArray | null;
+    remitoFile: RegExpExecArray | null;
   }
 
   /** Explicit method dispatch: a method a route does not list is a 404, never a fall-through into another handler. */
@@ -424,6 +438,11 @@ export function createApp(deps: AppDeps): Server {
     } else if (m.remitoById) {
       if (method === "PATCH") return patchRemito(ctx, m.remitoById[1]!);
       if (method === "DELETE") return deleteRemito(ctx, m.remitoById[1]!);
+    } else if (m.remitoFiles) {
+      if (method === "POST") return uploadRemitoFile(ctx, m.remitoFiles[1]!);
+    } else if (m.remitoFile) {
+      if (method === "GET") return downloadRemitoFile(ctx, m.remitoFile[1]!, m.remitoFile[2]!);
+      if (method === "DELETE") return deleteRemitoFile(ctx, m.remitoFile[1]!, m.remitoFile[2]!);
     }
     throw NOT_FOUND;
   }
@@ -567,6 +586,52 @@ export function createApp(deps: AppDeps): Server {
     ctx.send(204, null);
   }
 
+  /** POST /remitos/:id/files. The cap and the closed state are checked before any byte is written, and again at commit. */
+  async function uploadRemitoFile(ctx: TripCtx, rawId: string): Promise<void> {
+    const { id: remitoId, deviceId } = await resolveRemito(ctx, rawId);
+    if (!store.trips.checkAttachable(remitoId)) throw NOT_FOUND;
+    const { mime, name, stored } = await acceptUpload(ctx.req);
+    let file: RemitoFile | null;
+    try {
+      file = store.trips.addFile(remitoId, { id: stored.id, name, mime, size: stored.size }, ctx.session.id, now());
+    } catch (err) {
+      // A duplicate id means another row owns that file: deleting it here would destroy a proof that is still referenced.
+      if (err instanceof DuplicateFileError) log("error", "docs.remito_file.duplicate_id", { remitoId, fileId: stored.id });
+      else await dropRemitoFiles([stored.id], { remitoId });
+      throw err;
+    }
+    if (!file) {
+      await dropRemitoFiles([stored.id], { remitoId });
+      throw NOT_FOUND;
+    }
+    log("info", "docs.remito_file.uploaded", { remitoId, deviceId, mime, size: stored.size, userId: ctx.session.id });
+    ctx.send(201, file);
+  }
+
+  /** GET /remitos/:id/files/:fileId. Allowed on a closed trip: the proof must stay readable. */
+  async function downloadRemitoFile(ctx: TripCtx, rawId: string, fileId: string): Promise<void> {
+    const { id: remitoId } = await resolveRemito(ctx, rawId);
+    const file = store.trips.getFile(remitoId, fileId);
+    if (!file) throw NOT_FOUND;
+    const opened = await files.openRead(file.id);
+    if (!opened) {
+      if (store.trips.getFile(remitoId, fileId)) log("error", "docs.remito_file.missing_on_disk", { remitoId, fileId });
+      else log("warn", "docs.remito_file.gone_during_download", { remitoId, fileId });
+      throw NOT_FOUND;
+    }
+    return sendFile(ctx.req, ctx.res, file, opened, { remitoId, fileId });
+  }
+
+  /** DELETE /remitos/:id/files/:fileId: the row first, the bytes after the commit. */
+  async function deleteRemitoFile(ctx: TripCtx, rawId: string, fileId: string): Promise<void> {
+    const { id: remitoId } = await resolveRemito(ctx, rawId);
+    const removed = store.trips.removeFile(remitoId, fileId);
+    if (!removed) throw NOT_FOUND;
+    await dropRemitoFiles([removed], { remitoId });
+    log("info", "docs.remito_file.deleted", { remitoId, fileId, userId: ctx.session.id });
+    ctx.send(204, null);
+  }
+
   /** Best-effort removal of a file no row points at any more; a failure only leaves an orphan for the next startup sweep. */
   async function dropFile(fileId: string, documentId: number): Promise<void> {
     try {
@@ -576,31 +641,12 @@ export function createApp(deps: AppDeps): Server {
     }
   }
 
-  /** GET / PUT / DELETE /documents/:id/file. Session, readonly and CSRF were already checked by the caller. */
-  async function fileRoute(
-    req: IncomingMessage,
-    res: ServerResponse,
-    method: string,
-    id: number,
-    cookie: string,
-    session: UserSession,
-    today: string,
-    fresh: { fresh: boolean },
-    send: Send,
-  ): Promise<void> {
-    const doc = store.get(id);
-    if (!doc || !(await user.canSeeDevice(cookie, doc.deviceId, fresh))) throw NOT_FOUND;
-
-    if (method === "GET") return download(req, res, doc);
-
-    if (method === "DELETE") {
-      const old = store.clearFile(id, session.id, now());
-      if (!old) throw NOT_FOUND;
-      await dropFile(old, id);
-      log("info", "docs.file.deleted", { documentId: id, deviceId: doc.deviceId, userId: session.id });
-      return send(204, null);
-    }
-
+  /**
+   * Validates the upload headers, applies admission (bounded concurrency, free-space floor) and streams the body to disk.
+   * Shared by document and remito uploads, so both enforce the same type, size and concurrency rules. The caller owns the
+   * stored file from here on and must drop it if it ends up unreferenced.
+   */
+  async function acceptUpload(req: IncomingMessage): Promise<{ mime: FileMime; name: string; stored: { id: string; size: number } }> {
     const mime = isFileMime(firstHeader(req.headers["content-type"]))!;
     const declared = firstHeader(req.headers["content-length"]);
     if (declared !== undefined && /^\d+$/.test(declared)) {
@@ -628,6 +674,35 @@ export function createApp(deps: AppDeps): Server {
     } finally {
       uploading--;
     }
+    return { mime, name, stored };
+  }
+
+  /** GET / PUT / DELETE /documents/:id/file. Session, readonly and CSRF were already checked by the caller. */
+  async function fileRoute(
+    req: IncomingMessage,
+    res: ServerResponse,
+    method: string,
+    id: number,
+    cookie: string,
+    session: UserSession,
+    today: string,
+    fresh: { fresh: boolean },
+    send: Send,
+  ): Promise<void> {
+    const doc = store.get(id);
+    if (!doc || !(await user.canSeeDevice(cookie, doc.deviceId, fresh))) throw NOT_FOUND;
+
+    if (method === "GET") return download(req, res, doc);
+
+    if (method === "DELETE") {
+      const old = store.clearFile(id, session.id, now());
+      if (!old) throw NOT_FOUND;
+      await dropFile(old, id);
+      log("info", "docs.file.deleted", { documentId: id, deviceId: doc.deviceId, userId: session.id });
+      return send(204, null);
+    }
+
+    const { mime, name, stored } = await acceptUpload(req);
     let result: { replaced: string | null } | null;
     try {
       result = store.setFile(id, { id: stored.id, name, mime, size: stored.size }, session.id, now());
@@ -663,6 +738,17 @@ export function createApp(deps: AppDeps): Server {
         throw NOT_FOUND;
       }
     }
+    return sendFile(req, res, file, opened, { documentId: doc.id });
+  }
+
+  /** Streams an opened stored file with the hardened download headers. Shared by document and remito downloads. */
+  async function sendFile(
+    req: IncomingMessage,
+    res: ServerResponse,
+    file: { mime: string; name: string },
+    opened: { stream: Readable; size: number },
+    logCtx: Record<string, unknown>,
+  ): Promise<void> {
     const attachment = new URL(req.url ?? "/", "http://localhost").searchParams.get("download") === "1";
     res.writeHead(200, {
       "content-type": file.mime,
@@ -678,7 +764,7 @@ export function createApp(deps: AppDeps): Server {
       await pipeline(opened.stream, res);
     } catch (error) {
       // Headers are already out; all that is left is to drop the connection.
-      log("warn", "docs.file.stream_failed", { documentId: doc.id, error });
+      log("warn", "docs.file.stream_failed", { ...logCtx, error });
       res.destroy();
     }
   }
@@ -699,7 +785,7 @@ export function createApp(deps: AppDeps): Server {
       res.end(JSON.stringify(body));
     };
     // Uploads may be slow; every other request must arrive within the short limit (the server-level timeout is the long one).
-    const isUpload = req.method === "PUT" && /^\/docs-api\/documents\/[^/]+\/file\/*(\?|$)/.test(req.url ?? "");
+    const isUpload = isUploadRequest(req.method, req.url ?? "");
     if (!isUpload) {
       const timer = setTimeout(() => {
         if (!req.complete) req.destroy();
@@ -739,6 +825,7 @@ export function createApp(deps: AppDeps): Server {
       if (err instanceof FieldErrors) return send(err.status, { errors: err.errors });
       if (err instanceof TripOpenExistsError) return send(409, { error: "trip_open_exists" });
       if (err instanceof TripClosedError) return send(409, { error: "trip_closed" });
+      if (err instanceof TooManyFilesError) return send(409, { error: "too_many_files" });
       if (err instanceof TripValidationError) return send(400, { error: err.code });
       if (err instanceof ValidationError) return send(400, { error: err.code });
       if (err instanceof DuplicateTypeError) return send(409, { error: "duplicate_type" });

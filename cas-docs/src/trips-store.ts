@@ -9,6 +9,8 @@ export const LIMITS = { notes: 500, number: 64, customer: 120, destination: 120,
 export class TripOpenExistsError extends Error {}
 export class TripClosedError extends Error {}
 export class TooManyFilesError extends Error {}
+/** The storage id is already linked to a remito file (a UUID collision or a replayed id). */
+export class DuplicateFileError extends Error {}
 
 export class TripValidationError extends Error {
   constructor(readonly code: "invalid_field" | "invalid_range" | "invalid_lines", message: string) {
@@ -474,11 +476,35 @@ export class TripsStore {
       const n = (this.db.prepare("SELECT COUNT(*) AS n FROM remito_files WHERE remito_id = ?").get(remitoId) as { n: number }).n;
       if (n >= MAX_REMITO_FILES) throw new TooManyFilesError();
       const at = now.toISOString();
-      this.db
-        .prepare("INSERT INTO remito_files(remito_id, file_id, name, mime, size, uploaded_at, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .run(remitoId, file.id, file.name, file.mime, file.size, at, userId);
+      try {
+        this.db
+          .prepare("INSERT INTO remito_files(remito_id, file_id, name, mime, size, uploaded_at, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
+          .run(remitoId, file.id, file.name, file.mime, file.size, at, userId);
+      } catch (err) {
+        if (/UNIQUE constraint failed: remito_files\.file_id/.test(String((err as Error).message))) throw new DuplicateFileError();
+        throw err;
+      }
       return { ...file, uploadedAt: at };
     });
+  }
+
+  /**
+   * Cheap pre-flight for an upload, so a refused one never writes bytes: false when the remito is gone, throws
+   * `TripClosedError` / `TooManyFilesError`. `addFile` re-checks inside its transaction (the answer can go stale).
+   */
+  checkAttachable(remitoId: number): boolean {
+    const cur = this.remitoRow(remitoId);
+    if (!cur) return false;
+    this.openTripRow(cur.trip_id);
+    const n = (this.db.prepare("SELECT COUNT(*) AS n FROM remito_files WHERE remito_id = ?").get(remitoId) as { n: number }).n;
+    if (n >= MAX_REMITO_FILES) throw new TooManyFilesError();
+    return true;
+  }
+
+  /** A file attached to this remito (closed trips included: proofs stay readable), or null. */
+  getFile(remitoId: number, fileId: string): RemitoFile | null {
+    const f = this.db.prepare("SELECT * FROM remito_files WHERE remito_id = ? AND file_id = ?").get(remitoId, fileId) as FileRow | undefined;
+    return f ? { id: f.file_id, name: f.name ?? "", mime: f.mime ?? "", size: f.size ?? 0, uploadedAt: f.uploaded_at } : null;
   }
 
   /** Unlinks a file; returns its id so the caller can drop it, or null if it was not attached to this remito. */
