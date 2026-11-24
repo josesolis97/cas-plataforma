@@ -47,6 +47,25 @@ describe('readStops', () => {
     expect(readStops({ stops: section }, 3)).toEqual({ legacy: false, section })
   })
 
+  it('drops null items from a v2 section and flags the view as partial instead of crashing', () => {
+    const view = readStops({ stops: { ...section, items: [null, section.items[0], 'x', 3] } }, 2)
+    expect(view).toEqual({ legacy: false, partial: true, section: { ...section, items: [section.items[0]] } })
+  })
+
+  it('drops items with a missing or mistyped field and flags the view as partial', () => {
+    const { name: _name, ...noName } = section.items[0]!
+    const noVisits = { ...section.items[0]!, visits: undefined }
+    const badStatus = { ...section.items[0]!, status: 5 }
+    const view = readStops({ stops: { ...section, items: [noName, noVisits, badStatus, section.items[0]] } }, 2)
+    expect(view).toEqual({ legacy: false, partial: true, section: { ...section, items: [section.items[0]] } })
+  })
+
+  it('does not flag partial when every item is well formed, and keeps an unknown status string', () => {
+    expect(readStops({ stops: section }, 2)).not.toHaveProperty('partial')
+    const odd = { ...section.items[0]!, status: 'something_new' }
+    expect(readStops({ stops: { ...section, items: [odd] } }, 2)).toEqual({ legacy: false, section: { ...section, items: [odd] } })
+  })
+
   it('has the Spanish text the UI shows for legacy trips', () => {
     expect(LEGACY_STOPS_TEXT).toBe('Sin paradas registradas')
   })

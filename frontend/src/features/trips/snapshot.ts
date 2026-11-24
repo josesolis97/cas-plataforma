@@ -50,16 +50,33 @@ export interface StopsSection {
   items: StopSnapshot[]
 }
 
-export type StopsView = { legacy: true } | { legacy: false; section: StopsSection }
+/** `partial` is set only when malformed items were dropped from an otherwise usable v2 section */
+export type StopsView = { legacy: true } | { legacy: false; section: StopsSection; partial?: true }
 
 export const LEGACY_STOPS_TEXT = 'Sin paradas registradas'
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
-/** Stops of a closed trip: v2 and later with a well-formed section is `{ legacy: false }`; everything else is legacy */
+/** Shape guard for one stored item: the fields the UI dereferences must be present and typed (unknown status strings are fine) */
+function isStopItem(v: unknown): v is StopSnapshot {
+  if (!isObject(v)) return false
+  return (
+    isNum(v.stopId) && isNum(v.position) && typeof v.name === 'string' && typeof v.status === 'string' &&
+    Array.isArray(v.visits) && Array.isArray(v.linkedRemitoIds) && (v.temp === null || isObject(v.temp))
+  )
+}
+
+/**
+ * Stops of a closed trip. v2+ with a section that has an items array is `{ legacy: false }`; everything else is legacy.
+ * Malformed items inside a usable section are DROPPED and the view carries `partial: true` (the rest stays visible;
+ * the section is never rebuilt from the plan or from positions).
+ */
 export function readStops(snapshot: unknown, version: number | null): StopsView {
   if (version === null || version < 2 || !isObject(snapshot)) return { legacy: true }
   const stops = snapshot.stops
   if (!isObject(stops) || !Array.isArray(stops.items)) return { legacy: true }
-  return { legacy: false, section: stops as unknown as StopsSection }
+  const items = stops.items.filter(isStopItem)
+  const section = { ...(stops as unknown as StopsSection), items }
+  return items.length === stops.items.length ? { legacy: false, section } : { legacy: false, section, partial: true }
 }

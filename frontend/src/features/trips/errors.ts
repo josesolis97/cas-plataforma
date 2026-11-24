@@ -35,6 +35,7 @@ const MESSAGES: Record<string, string> = {
   invalid_order: 'El orden de las paradas no es válido. Recargá y probá de nuevo.',
   unknown_geofence: 'La geocerca no existe o no tenés acceso a ella.',
   too_many_files: 'El remito ya tiene el máximo de 10 archivos.',
+  body_too_large: 'Los datos enviados son demasiado grandes. Reducí el contenido e intentá de nuevo.',
   file_too_large: 'El archivo supera el máximo de 10 MB.',
   unsupported_file: 'El archivo debe ser PDF, JPG o PNG y su contenido tiene que coincidir con ese formato.',
   content_type: 'El archivo debe ser PDF, JPG o PNG.',

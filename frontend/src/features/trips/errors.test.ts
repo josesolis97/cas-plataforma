@@ -54,6 +54,10 @@ describe('messageForCode', () => {
     expect(messageForCode('trip_too_long')).toContain('7 días')
   })
 
+  it('maps body_too_large (413 with a JSON body) to a Spanish message', () => {
+    expect(messageForCode('body_too_large')).toMatch(/demasiado grande|supera/i)
+  })
+
   it('falls back to a generic message for unknown invalid_* codes and to undefined otherwise', () => {
     expect(messageForCode('invalid_whatever')).toMatch(/no son válidos/i)
     expect(messageForCode('something_else')).toBeUndefined()
