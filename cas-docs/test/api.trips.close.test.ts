@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PositionsError } from "../src/positions";
+import { MAX_TRIP_MS, PositionsError, TOTAL_BUDGET_MS } from "../src/positions";
 import type { PositionInput } from "../src/tripsnapshot";
 import { COOKIES, NOW, deferred, withApp, type Harness } from "./helpers";
 
@@ -401,4 +403,149 @@ test("close logs never carry the cookie", async () => {
     assert.ok(closeLogs(h).length >= 4);
     assert.ok(!JSON.stringify(h.entries).includes("JSESSIONID"));
   });
+});
+
+const FILE_ID = "33333333-3333-4333-8333-333333333333";
+
+test("DELETE of the trip while its close is reading: the close is 404, no row and no orphan file is left", async () => {
+  await withApp(async (h) => {
+    const { trip, remito } = await openWith(h);
+    h.store.trips.addFile(remito.id, { id: FILE_ID, name: "a.pdf", mime: "application/pdf", size: 5 }, 1, NOW);
+    const dropped: string[] = [];
+    h.files.remove = async (id: string) => void dropped.push(id);
+    h.positions.window = series(5);
+    const gate = deferred();
+    h.positions.gate = gate.promise;
+    const pending = close(h, trip.id);
+    await h.positions.reached(1);
+    assert.equal((await h.call("DELETE", `${P}/trips/${trip.id}`, { cookie: w })).status, 204);
+    gate.resolve();
+    const res = await pending;
+    assert.equal(res.status, 404);
+    assert.equal(h.store.trips.get(trip.id), null);
+    assert.equal(h.store.trips.getRemito(remito.id), null);
+    assert.deepEqual(dropped, [FILE_ID]);
+    assert.deepEqual(h.store.trips.list(1), []);
+  });
+});
+
+test("a remito added while the close is reading counts at commit", async () => {
+  await withApp(async (h) => {
+    const { trip } = await openWith(h); // 2..8, compliant with 5 degrees
+    h.positions.window = series(5);
+    const gate = deferred();
+    h.positions.gate = gate.promise;
+    const pending = close(h, trip.id);
+    await h.positions.reached(1);
+    const added = await h.call("POST", `${P}/trips/${trip.id}/remitos`, { cookie: w, body: { number: "R-2", customer: "Beta", lines: [{ product: "Congelado", quantity: 1, tempMin: 10, tempMax: 14 }] } });
+    assert.equal(added.status, 201);
+    gate.resolve();
+    const res = await pending;
+    assert.equal(res.status, 200);
+    assert.equal(res.json.verdict, "deviation"); // 5 is outside the NEW line's 10..14
+    assert.deepEqual(res.json.snapshot.lines.map((l: { verdict: string }) => l.verdict).sort(), ["compliant", "deviation"]);
+  });
+});
+
+test("a remito deleted while the close is reading no longer counts at commit", async () => {
+  await withApp(async (h) => {
+    const { trip, remito } = await openWith(h, [{ product: "Frio", quantity: 1, tempMin: 20, tempMax: 30 }]); // 12 would deviate
+    h.store.trips.addRemito(trip.id, { number: "R-2", customer: "Beta", lines: [{ product: "Fresco", quantity: 1, tempMin: 10, tempMax: 14 }] }, 1, NOW);
+    h.positions.window = series(12);
+    const gate = deferred();
+    h.positions.gate = gate.promise;
+    const pending = close(h, trip.id);
+    await h.positions.reached(1);
+    assert.equal((await h.call("DELETE", `${P}/remitos/${remito.id}`, { cookie: w })).status, 204);
+    gate.resolve();
+    const res = await pending;
+    assert.equal(res.status, 200);
+    assert.equal(res.json.verdict, "compliant");
+    assert.equal(res.json.snapshot.lines.length, 1);
+  });
+});
+
+test("a zero-length trip (endedAt == startedAt) closes with finite numbers and a sane verdict", async () => {
+  await withApp(async (h) => {
+    const { trip } = await openWith(h);
+    h.positions.window = [{ id: 1, fixTime: START, latitude: -34, longitude: -58, attributes: { temp1: 5, totalDistance: 100_000 } }];
+    const res = await close(h, trip.id, { endedAt: START });
+    assert.equal(res.status, 200);
+    assert.equal(res.json.closedAt, START);
+    assert.equal(res.json.coverage, 0);
+    assert.equal(res.json.verdict, "insufficient_coverage");
+    assert.equal(res.json.distanceM, 0);
+    const t = res.json.snapshot.summary.temp;
+    assert.deepEqual([t.coveredMinutes, t.gapMinutes, t.coverage], [0, 0, 0]);
+    assert.ok(!JSON.stringify(res.json).includes("null,null,null") && Number.isFinite(res.json.coverage));
+    assert.equal(h.positions.calls[0]!.startedAt, h.positions.calls[0]!.endedAt);
+  });
+});
+
+test("a trip of exactly 7 days closes; one millisecond more is 422", async () => {
+  await withApp(async (h) => {
+    const exact = h.store.trips.open({ deviceId: 1, startedAt: new Date(NOW.getTime() - MAX_TRIP_MS).toISOString(), userId: 1 }, NOW);
+    h.positions.window = series(5);
+    assert.equal((await close(h, exact.id)).status, 200);
+  });
+  await withApp(async (h) => {
+    const over = h.store.trips.open({ deviceId: 1, startedAt: new Date(NOW.getTime() - MAX_TRIP_MS - 1).toISOString(), userId: 1 }, NOW);
+    const res = await close(h, over.id);
+    assert.equal(res.status, 422);
+    assert.deepEqual(res.json, { errors: [{ code: "trip_too_long", field: "endedAt" }] });
+    assert.equal(h.positions.calls.length, 0);
+  });
+});
+
+test("a trip without remitos closes as not_applicable with no line results", async () => {
+  await withApp(async (h) => {
+    const trip = (await h.call("POST", `${P}/devices/1/trips`, { cookie: w, body: { startedAt: START } })).json;
+    h.positions.window = series(5);
+    const res = await close(h, trip.id);
+    assert.equal(res.status, 200);
+    assert.equal(res.json.verdict, "not_applicable");
+    assert.deepEqual(res.json.snapshot.lines, []);
+    assert.ok(res.json.snapshot.summary.temp.buckets.length > 0);
+  });
+});
+
+test("an odometer that goes backwards stores distance_m as NULL and says why", async () => {
+  await withApp(async (h) => {
+    const { trip } = await openWith(h);
+    h.positions.window = series(5).map((p, i) => ({ ...p, attributes: { ...p.attributes, totalDistance: 100_000 - i * 100 } }));
+    const res = await close(h, trip.id);
+    assert.equal(res.status, 200);
+    assert.equal(res.json.distanceM, null);
+    assert.equal(res.json.snapshot.summary.km, null);
+    assert.equal(res.json.snapshot.summary.kmUnavailable, "distance_inconsistent");
+    assert.equal(h.store.trips.get(trip.id)!.distanceM, null);
+  });
+});
+
+test("an unexpected error while folding is 500, writes nothing and frees the slot", async () => {
+  await withApp(
+    async (h) => {
+      const { trip } = await openWith(h);
+      h.positions.error = new TypeError("fold blew up");
+      const res = await close(h, trip.id);
+      assert.equal(res.status, 500);
+      assert.deepEqual(res.json, { error: "internal" });
+      const after = h.store.trips.get(trip.id)!;
+      assert.deepEqual([after.closedAt, after.verdict, after.snapshot], [null, null, null]);
+      assert.ok(h.entries.some((e) => e.event === "docs.trip.close_failed" && e.fields?.kind === "internal" && e.level === "error"));
+      h.positions.error = null;
+      h.positions.window = series(5);
+      assert.equal((await close(h, trip.id)).status, 200);
+    },
+    { deps: { limits: { maxCloses: 1 } } },
+  );
+});
+
+test("the positions budget plus a margin stays below the proxy read timeout, or nginx would cut the close first", () => {
+  const conf = readFileSync(join(process.cwd(), "..", "frontend", "nginx.conf"), "utf8");
+  const block = /location \/docs-api\/ \{[^}]*\}/.exec(conf)?.[0] ?? "";
+  const seconds = Number(/proxy_read_timeout\s+(\d+)s;/.exec(block)?.[1]);
+  assert.ok(Number.isFinite(seconds), "docs-api proxy_read_timeout not found in frontend/nginx.conf");
+  const MARGIN_MS = 30_000; // folding, the write transaction and the network round trip after the last window
+  assert.ok(TOTAL_BUDGET_MS + MARGIN_MS < seconds * 1000, `${TOTAL_BUDGET_MS} ms + ${MARGIN_MS} ms must be < ${seconds * 1000} ms`);
 });

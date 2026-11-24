@@ -85,8 +85,8 @@ export function fakeUser(): FakeUser {
 export interface FakePositions extends PositionsReader {
   /** Positions handed to `fold` as ONE window. */
   window: PositionInput[];
-  /** When set, readTrip rejects with it (after `gate`). */
-  error: PositionsError | null;
+  /** When set, readTrip rejects with it (after `gate`); any Error, to simulate unexpected failures. */
+  error: Error | null;
   /** When set, readTrip waits for it before reading: lets a test interleave two closes. */
   gate: Promise<void> | null;
   calls: { cookie: string; deviceId: number; startedAt: string; endedAt: string }[];
