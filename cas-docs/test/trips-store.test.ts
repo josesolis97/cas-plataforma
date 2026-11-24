@@ -235,7 +235,7 @@ const framed = (verdict: "compliant" | "deviation" = "compliant") => ({
   verdict,
   distanceM: 12_500,
   coverage: 0.95,
-  snapshot: { summary: { positions: 3 }, lines: [] },
+  snapshot: { summaryJson: '{"positions":3}', lines: [] },
   snapshotVersion: 1,
 });
 

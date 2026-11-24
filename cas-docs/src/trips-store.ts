@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { LineResult } from "./tripsnapshot";
 
 /** Most proof files one remito can hold. */
 export const MAX_REMITO_FILES = 10;
@@ -102,13 +103,22 @@ export interface RemitoPatch {
   lines?: LineInput[];
 }
 
-/** What a close writes. `distanceM` null stores NULL; `snapshot` is serialized as JSON. */
+/**
+ * The frozen evidence of a close. The summary (with up to 2016 buckets) arrives ALREADY serialized so the write
+ * transaction only stringifies the small per-line results.
+ */
+export interface ClosedSnapshot {
+  summaryJson: string;
+  lines: LineResult[];
+}
+
+/** What a close writes. `distanceM` null stores NULL. */
 export interface CloseData {
   closedAt: string;
   verdict: TripVerdict;
   distanceM: number | null;
   coverage: number | null;
-  snapshot: unknown;
+  snapshot: ClosedSnapshot;
   snapshotVersion: number;
 }
 
@@ -223,6 +233,8 @@ function cleanLine(l: LineInput): CleanLine {
   }
   return { product, quantity: l.quantity, unit: text("unit", l.unit), lot: text("lot", l.lot), tempMin: min, tempMax: max };
 }
+
+const snapshotJson = (s: ClosedSnapshot): string => `{"summary":${s.summaryJson},"lines":${JSON.stringify(s.lines)}}`;
 
 /**
  * Trips, remitos, lines and proof files. Shares the connection of `DocsStore` (one file, one `VACUUM INTO` backup).
@@ -382,7 +394,7 @@ export class TripsStore {
         .prepare(
           "UPDATE trips SET closed_at = ?, closed_by = ?, verdict = ?, distance_m = ?, coverage = ?, snapshot = ?, snapshot_version = ? WHERE id = ? AND closed_at IS NULL",
         )
-        .run(data.closedAt, userId, data.verdict, data.distanceM, data.coverage, JSON.stringify(data.snapshot), data.snapshotVersion, id);
+        .run(data.closedAt, userId, data.verdict, data.distanceM, data.coverage, snapshotJson(data.snapshot), data.snapshotVersion, id);
       if (res.changes === 0) throw new TripClosedError();
       return this.get(id);
     });

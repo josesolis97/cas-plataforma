@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { COOKIES, NOW, withApp, type Harness } from "./helpers";
+import { COOKIES, NOW, closedData, withApp, type Harness } from "./helpers";
 
 const { w, r, x } = COOKIES;
 const P = "/docs-api";
@@ -172,7 +172,7 @@ test("PATCH /trips/:id edits notes of an open trip only", async () => {
     const bad = await h.call("PATCH", `${P}/trips/${trip.id}`, { cookie: w, body: {} });
     assert.equal(bad.status, 400);
     assert.deepEqual(bad.json, { errors: [{ code: "required", field: "notes" }] });
-    h.store.trips.close(trip.id, 1, () => ({ closedAt: NOW.toISOString(), verdict: "not_applicable", distanceM: null, coverage: null, snapshot: {}, snapshotVersion: 1 }));
+    h.store.trips.close(trip.id, 1, () => closedData());
     const closed = await h.call("PATCH", `${P}/trips/${trip.id}`, { cookie: w, body: { notes: "late" } });
     assert.equal(closed.status, 409);
     assert.deepEqual(closed.json, { error: "trip_closed" });
@@ -202,7 +202,7 @@ test("a closed trip cannot be deleted", async () => {
   await withApp(async (h) => {
     const trip = await openTrip(h);
     const rem = h.store.trips.addRemito(trip.id, { number: "1", customer: "C" }, 1, NOW)!;
-    h.store.trips.close(trip.id, 1, () => ({ closedAt: NOW.toISOString(), verdict: "not_applicable", distanceM: null, coverage: null, snapshot: { frozen: true }, snapshotVersion: 1 }));
+    h.store.trips.close(trip.id, 1, () => closedData({ snapshot: { summaryJson: '{"frozen":true}', lines: [] } }));
     const dropped: string[] = [];
     h.files.remove = async (id: string) => void dropped.push(id);
     const res = await h.call("DELETE", `${P}/trips/${trip.id}`, { cookie: w });
@@ -210,7 +210,7 @@ test("a closed trip cannot be deleted", async () => {
     assert.deepEqual(res.json, { error: "trip_closed" });
     // The closed trip is audit evidence: row, snapshot and remitos stay, and no file is dropped.
     const kept = h.store.trips.get(trip.id)!;
-    assert.deepEqual(kept.snapshot, { frozen: true });
+    assert.deepEqual(kept.snapshot, { summary: { frozen: true }, lines: [] });
     assert.equal(kept.remitos.length, 1);
     assert.equal(h.store.trips.getRemito(rem.id)!.number, "1");
     assert.deepEqual(dropped, []);
@@ -259,7 +259,7 @@ test("a closed trip rejects remito creation, edit and delete with 409", async ()
   await withApp(async (h) => {
     const trip = await openTrip(h);
     const rem = h.store.trips.addRemito(trip.id, { number: "1", customer: "C" }, 1, NOW)!;
-    h.store.trips.close(trip.id, 1, () => ({ closedAt: NOW.toISOString(), verdict: "not_applicable", distanceM: null, coverage: null, snapshot: {}, snapshotVersion: 1 }));
+    h.store.trips.close(trip.id, 1, () => closedData());
     for (const [m, p, body] of [
       ["POST", `/trips/${trip.id}/remitos`, { number: "2", customer: "C" }],
       ["PATCH", `/remitos/${rem.id}`, { notes: "x" }],

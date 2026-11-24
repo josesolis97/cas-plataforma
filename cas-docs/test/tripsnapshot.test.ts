@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildCloseData,
+  closeBuilder,
+  kmToMeters,
+  SNAPSHOT_VERSION,
   evaluateLines,
   finishAccumulator,
   foldWindow,
@@ -218,4 +222,49 @@ test("overall decrease still reports distance_inconsistent", () => {
   const f = run(20, [[pos(0, { totalDistance: 9000 }), pos(10, { totalDistance: 1000 })]]);
   assert.equal(f.summary.km, null);
   assert.equal(f.summary.kmUnavailable, "distance_inconsistent");
+});
+
+/** 13 readings 5 minutes apart over an hour (full coverage) with the odometer rising 3000 m. */
+const closeInput = () => run(60, [Array.from({ length: 13 }, (_, i) => temp(i * 5, 5, { totalDistance: 1000 + i * 250 }))]);
+const cold = (id: number, lo = 2, hi = 8) => ({ id, tempMin: lo, tempMax: hi });
+
+test("kmToMeters rounds to whole meters and keeps unknown distance unknown", () => {
+  assert.equal(kmToMeters(null), null);
+  assert.equal(kmToMeters(0), 0);
+  assert.equal(kmToMeters(6.0004), 6000);
+  assert.equal(kmToMeters(1.2345), 1235);
+});
+
+test("buildCloseData assembles the frozen record: verdict, distance, coverage, version and a typed snapshot", () => {
+  const f = closeInput();
+  const data = buildCloseData(f, iso(60), [cold(1)]);
+  assert.equal(data.closedAt, iso(60));
+  assert.equal(data.verdict, "compliant");
+  assert.equal(data.distanceM, 3000);
+  assert.equal(data.coverage, f.summary.temp.coverage);
+  assert.equal(data.snapshotVersion, SNAPSHOT_VERSION);
+  assert.deepEqual(JSON.parse(data.snapshot.summaryJson), JSON.parse(JSON.stringify(f.summary)));
+  assert.deepEqual(data.snapshot.lines.map((l) => l.lineId), [1]);
+  const none = buildCloseData(f, iso(60), []);
+  assert.equal(none.verdict, "not_applicable");
+  assert.deepEqual(none.snapshot.lines, []);
+});
+
+test("buildCloseData keeps an unknown distance as null", () => {
+  const f = run(60, [[temp(0, 5), temp(60, 5)]]);
+  assert.equal(buildCloseData(f, iso(60), []).distanceM, null);
+});
+
+test("closeBuilder reuses the pre-evaluated result when the lines did not change, and re-evaluates when they did", () => {
+  const f = closeInput();
+  const pre = [cold(1)];
+  const build = closeBuilder(f, iso(60), pre);
+  const same = build([cold(1)]);
+  assert.equal(same.verdict, "compliant");
+  assert.equal(same, build([cold(1)]), "unchanged lines return the same pre-built record");
+  const edited = build([cold(1, 10, 14)]);
+  assert.equal(edited.verdict, "deviation");
+  assert.equal(edited.snapshot.summaryJson, same.snapshot.summaryJson, "the summary is serialized once");
+  assert.equal(build([cold(1), cold(2)]).snapshot.lines.length, 2);
+  assert.equal(build([]).verdict, "not_applicable");
 });

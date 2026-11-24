@@ -110,7 +110,7 @@ test("a reader error writes nothing: the trip stays open and the error is mapped
     ["unauthorized", 401, { error: "unauthorized" }],
     ["not_found", 404, { error: "not_found" }],
     ["unavailable", 503, { error: "traccar_unavailable" }],
-    ["trip_too_long", 422, { error: "trip_too_long" }],
+    ["trip_too_long", 422, { errors: [{ code: "trip_too_long", field: "endedAt" }] }],
   ];
   for (const [kind, status, body] of cases) {
     await withApp(async (h) => {

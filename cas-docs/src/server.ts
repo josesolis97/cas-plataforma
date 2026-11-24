@@ -13,12 +13,12 @@ import {
 } from "./expiry";
 import { FileNameError, MAX_FILE_BYTES, UploadError, contentDisposition, isFileMime, parseFileName, type FileStorage } from "./files";
 import { localDate } from "./localdate";
-import { PositionsError, type PositionsReader } from "./positions";
+import { PositionsError, type PositionsErrorKind, type PositionsReader } from "./positions";
 import { log as defaultLog, type LogFn } from "./log";
 import { UpstreamError, type UserSession, type UserTraccar } from "./session";
 import { TripClosedError, TripOpenExistsError, TripValidationError } from "./trips-store";
 import { parseClose, parseNotesPatch, parseOpenTrip, parseRemito, parseRemitoPatch, type FieldError, type Parsed } from "./trips-validate";
-import { evaluateLines, finishAccumulator, foldWindow, initAccumulator } from "./tripsnapshot";
+import { closeBuilder, finishAccumulator, foldWindow, initAccumulator } from "./tripsnapshot";
 import { DuplicateTypeError, ValidationError, type DocFields, type DocRow, type DocsStore } from "./store";
 
 export interface AppDeps {
@@ -78,6 +78,24 @@ class FieldErrors extends Error {
 function must<T>(parsed: Parsed<T>): T {
   if (!parsed.ok) throw new FieldErrors(parsed.errors);
   return parsed.value;
+}
+
+/**
+ * HTTP answer for a failed positions read. 401 here means the caller's Traccar session expired while the close was in
+ * progress (the route itself already checked it). A trip over the cap answers like the validator does, so the client
+ * sees one `trip_too_long` shape whichever side noticed.
+ */
+function positionsAnswer(kind: PositionsErrorKind): { status: number; body: unknown } {
+  switch (kind) {
+    case "unauthorized":
+      return { status: 401, body: { error: "unauthorized" } };
+    case "not_found":
+      return { status: 404, body: { error: "not_found" } };
+    case "trip_too_long":
+      return { status: STATUS_UNPROCESSABLE, body: { errors: [{ code: "trip_too_long", field: "endedAt" }] } };
+    case "unavailable":
+      return { status: 503, body: { error: "traccar_unavailable" } };
+  }
 }
 
 type Send = (status: number, body: unknown) => void;
@@ -450,6 +468,7 @@ export function createApp(deps: AppDeps): Server {
     const head = trips.get(id);
     if (!head) throw NOT_FOUND;
     if (head.closedAt !== null) throw new TripClosedError();
+    const preLines = head.remitos.flatMap((r) => r.lines);
     const { endedAt } = must(parseClose(await readJson(ctx.req), head.startedAt, now()));
     if (!deps.positions) throw new UpstreamError("positions reader not configured");
 
@@ -462,19 +481,9 @@ export function createApp(deps: AppDeps): Server {
       throw err;
     }
 
-    const { summary } = finished;
-    const closed = trips.close(id, ctx.session.id, (lines) => {
-      const evaluated = evaluateLines(finished, lines);
-      return {
-        closedAt: endedAt,
-        verdict: evaluated.verdict,
-        distanceM: summary.km === null ? null : Math.round(summary.km * 1000),
-        coverage: summary.temp.coverage,
-        // Segments and distinct values only exist to evaluate lines; the buckets inside the summary are the audit evidence.
-        snapshot: { summary, lines: evaluated.lines },
-        snapshotVersion: 1,
-      };
-    });
+    // Heavy work (evaluation, summary serialization) happens here; the transaction only re-checks the lines.
+    const build = closeBuilder(finished, endedAt, preLines);
+    const closed = trips.close(id, ctx.session.id, build);
     if (!closed) throw NOT_FOUND;
     log("info", "docs.trip.closed", { tripId: id, deviceId, verdict: closed.verdict, userId: ctx.session.id });
     ctx.send(200, closed);
@@ -663,10 +672,8 @@ export function createApp(deps: AppDeps): Server {
         return send(err.status, { error: err.code });
       }
       if (err instanceof PositionsError) {
-        if (err.kind === "unauthorized") return send(401, { error: "unauthorized" });
-        if (err.kind === "not_found") return send(404, { error: "not_found" });
-        if (err.kind === "trip_too_long") return send(422, { error: "trip_too_long" });
-        return send(503, { error: "traccar_unavailable" });
+        const answer = positionsAnswer(err.kind);
+        return send(answer.status, answer.body);
       }
       if (err instanceof FieldErrors) return send(err.status, { errors: err.errors });
       if (err instanceof TripOpenExistsError) return send(409, { error: "trip_open_exists" });

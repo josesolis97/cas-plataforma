@@ -6,6 +6,7 @@ import { FileStorage } from "../src/files";
 import type { PositionsError, PositionsReader } from "../src/positions";
 import { createApp, type AppDeps } from "../src/server";
 import type { PositionInput } from "../src/tripsnapshot";
+import type { CloseData } from "../src/trips-store";
 import { DocsStore } from "../src/store";
 import { UpstreamError, type Fresh, type UserSession, type UserTraccar } from "../src/session";
 
@@ -175,3 +176,14 @@ export async function withApp(fn: (h: Harness) => Promise<void>, opts: { now?: D
     rmSync(dataDir, { recursive: true, force: true });
   }
 }
+
+/** A minimal valid close record for tests that only need a closed trip. */
+export const closedData = (over: Partial<CloseData> = {}): CloseData => ({
+  closedAt: NOW.toISOString(),
+  verdict: "not_applicable",
+  distanceM: null,
+  coverage: null,
+  snapshot: { summaryJson: "{}", lines: [] },
+  snapshotVersion: 1,
+  ...over,
+});
