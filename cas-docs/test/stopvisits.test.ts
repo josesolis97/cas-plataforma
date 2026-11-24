@@ -322,3 +322,28 @@ test("performance: a week of 60k fixes against 25 sixty-vertex polygons stays bo
   assert.equal(out.some((r) => r.status === "visited"), true);
   assert.ok(elapsed < 1500, `took ${elapsed.toFixed(0)} ms`);
 });
+
+test("a parked unit that stops reporting between two in-area fixes still counts as a visit with the full dwell", () => {
+  const r = one(circle(), 240, [inS(0), inS(180)]);
+  assert.equal(r.status, "visited");
+  assert.equal(r.totalDwellMs, 180 * MIN);
+  assert.equal(r.visits[0]!.arrival, iso(0));
+  assert.equal(r.visits[0]!.departure, iso(180));
+});
+
+test("a trip whose first fix is already inside the stop long after it started flags the arrival as clipped", () => {
+  const r = one(circle(), 120, [inS(15), inS(25), far(30)]);
+  assert.equal(r.status, "visited");
+  assert.equal(r.visits[0]!.arrival, iso(15));
+  assert.equal(r.visits[0]!.arrivalClipped, true);
+});
+
+test("two stops first reached at the same instant are not flagged out of sequence", () => {
+  const otherLat = S_LAT - 0.02;
+  const both: PositionInput[] = [fix(5, S_LAT), fix(5, otherLat, LON), fix(10, S_LAT), fix(10, otherLat, LON), far(20)];
+  const rs = run([stop(1, circle(), 1), stop(2, circle(otherLat), 2)], 30, [both]);
+  assert.equal(rs[0]!.status, "visited");
+  assert.equal(rs[1]!.status, "visited");
+  assert.equal(rs[0]!.firstArrival, rs[1]!.firstArrival);
+  assert.deepEqual(rs.map((r) => r.outOfSequence), [false, false]);
+});
