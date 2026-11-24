@@ -47,6 +47,7 @@ export function createPositionsReader(deps: PositionsDeps): PositionsReader {
 
   return {
     async readTrip(cookie, deviceId, startedAt, endedAt, initial, fold) {
+      if (!Number.isInteger(deviceId) || deviceId <= 0) throw new PositionsError("unavailable", "invalid device id");
       const from = Date.parse(startedAt);
       const to = Date.parse(endedAt);
       if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) throw new PositionsError("unavailable", "invalid trip interval");

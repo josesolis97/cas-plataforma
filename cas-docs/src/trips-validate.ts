@@ -12,7 +12,7 @@ const MAX_TRIP_MS = 7 * 24 * 3_600_000;
 const SKEW_MS = 60_000;
 
 export type FieldCode =
-  | "invalid_body" | "invalid_type" | "required" | "too_long" | "invalid_date" | "in_future" | "too_old" | "before_start"
+  | "invalid_body" | "invalid_type" | "required" | "too_long" | "trip_too_long" | "invalid_date" | "in_future" | "too_old" | "before_start"
   | "invalid_quantity" | "pair_required" | "out_of_range" | "invalid_range" | "too_many_lines" | "empty_patch";
 
 export interface FieldError {
@@ -89,7 +89,7 @@ export function parseClose(body: unknown, startedAt: string, now: Date): Parsed<
   }
   const startMs = Date.parse(startedAt);
   if (endMs < startMs) return fail("before_start", "endedAt");
-  if (endMs - startMs > MAX_TRIP_MS) return fail("too_long", "endedAt");
+  if (endMs - startMs > MAX_TRIP_MS) return fail("trip_too_long", "endedAt");
   return { ok: true, value: { endedAt: new Date(endMs).toISOString() } };
 }
 

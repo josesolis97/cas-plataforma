@@ -56,7 +56,7 @@ test("close: endedAt defaults to now, must be >= startedAt and within 7 days", (
   assert.deepEqual(errs(parseClose({ endedAt: iso(NOW.getTime() - 3 * H) }, started, NOW)), ["endedAt:before_start"]);
   assert.deepEqual(errs(parseClose({ endedAt: iso(NOW.getTime() + 10 * 60_000) }, started, NOW)), ["endedAt:in_future"]);
   assert.deepEqual(errs(parseClose({ endedAt: "nope" }, started, NOW)), ["endedAt:invalid_date"]);
-  assert.deepEqual(errs(parseClose({}, iso(NOW.getTime() - 7 * 24 * H - 1000), NOW)), ["endedAt:too_long"]);
+  assert.deepEqual(errs(parseClose({}, iso(NOW.getTime() - 7 * 24 * H - 1000), NOW)), ["endedAt:trip_too_long"]);
 });
 
 test("remito: number and customer are required, optional text is trimmed, blank becomes null", () => {

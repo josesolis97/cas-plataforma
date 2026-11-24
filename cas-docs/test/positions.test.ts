@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PositionsError, WINDOW_MS, createPositionsReader } from "../src/positions";
-import type { PositionInput } from "../src/tripsnapshot";
+import { finishAccumulator, foldWindow, initAccumulator, type PositionInput } from "../src/tripsnapshot";
 
 const H = 3_600_000;
 const T0 = Date.parse("2026-01-10T00:00:00.000Z");
@@ -126,4 +126,55 @@ test("positions are folded per window, never accumulated by the reader", async (
   const { reader } = setup((_c, n) => json([{ id: n * 2, fixTime: iso(T0) }, { id: n * 2 + 1, fixTime: iso(T0) }]));
   await reader.readTrip<number>("c", 1, iso(T0), iso(T0 + 13 * H), 0, (acc, w: readonly PositionInput[]) => { sizes.push(w.length); return acc + 1; });
   assert.deepEqual(sizes, [2, 2, 2]);
+});
+
+for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+  test(`device id ${bad} is unavailable and nothing is requested`, async () => {
+    const { calls, reader } = setup(() => json([]));
+    await assert.rejects(
+      reader.readTrip<number[]>("JSESSIONID=abc", bad, iso(T0), iso(T0 + H), [], (acc) => acc),
+      (e) => e instanceof PositionsError && e.kind === "unavailable",
+    );
+    assert.equal(calls.length, 0);
+  });
+}
+
+test("a fix on a window boundary returned by both windows is counted once through the real fold", async () => {
+  const boundary = T0 + WINDOW_MS;
+  const pos = (id: number, ms: number, dist: number) => ({ id, fixTime: iso(ms), attributes: { temp1: 5, totalDistance: dist } });
+  const { reader } = setup((c) => {
+    const from = Date.parse(c.url.searchParams.get("from")!);
+    return from === T0
+      ? json([pos(1, T0 + H, 0), pos(2, boundary, 1000)])
+      : json([pos(2, boundary, 1000), pos(3, boundary + H, 2000)]);
+  });
+  const end = T0 + 8 * H;
+  const acc = await reader.readTrip("JSESSIONID=abc", 7, iso(T0), iso(end), initAccumulator(iso(T0), iso(end)), foldWindow);
+  assert.equal(acc.positions, 3);
+  assert.equal(acc.count, 3);
+  const { summary } = finishAccumulator(acc);
+  assert.equal(summary.km, 2);
+});
+
+test("when a window fails, in-flight later windows are aborted", async () => {
+  const signals: AbortSignal[] = [];
+  const { reader } = setup((c, n) => {
+    signals.push(c.init!.signal!);
+    if (n === 0) return json({}, 500);
+    return new Promise<Response>(() => undefined);
+  });
+  await assert.rejects(collect(reader, T0 + 18 * H), (e) => e instanceof PositionsError && e.kind === "unavailable");
+  assert.equal(signals.length, 3);
+  assert.ok(signals[1]!.aborted && signals[2]!.aborted);
+});
+
+test("an earlier window's error wins over a later window's failure", async () => {
+  const resolvers: ((r: Response) => void)[] = [];
+  const { reader } = setup(() => new Promise<Response>((res) => resolvers.push(res)));
+  const p = collect(reader, T0 + 18 * H);
+  await new Promise((r) => setImmediate(r));
+  resolvers[2]!(json({}, 500));
+  await new Promise((r) => setImmediate(r));
+  resolvers[0]!(json({}, 401));
+  await assert.rejects(p, (e) => e instanceof PositionsError && e.kind === "unauthorized");
 });
