@@ -7,6 +7,9 @@ export const WINDOW_TIMEOUT_MS = 20_000;
 export const TOTAL_BUDGET_MS = 90_000;
 const DEFAULT_CONCURRENCY = 3;
 
+/** How many 6 h windows a trip interval is read in (at least one, even for a zero-length trip). */
+export const windowCount = (fromMs: number, toMs: number): number => Math.max(1, Math.ceil((toMs - fromMs) / WINDOW_MS));
+
 /**
  * unauthorized: Traccar rejected the caller's session (401). not_found: the device is not visible (403/404).
  * unavailable: Traccar failed, timed out or the budget ran out. trip_too_long: the interval exceeds 7 days.
@@ -64,7 +67,7 @@ export function createPositionsReader(deps: PositionsDeps): PositionsReader {
       const to = Date.parse(endedAt);
       if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) throw new PositionsError("unavailable", "invalid trip interval");
       if (to - from > MAX_TRIP_MS) throw new PositionsError("trip_too_long", "a trip cannot be longer than 7 days");
-      const count = Math.max(1, Math.ceil((to - from) / WINDOW_MS));
+      const count = windowCount(from, to);
       const deadline = now() + TOTAL_BUDGET_MS;
       const stop = new AbortController();
 

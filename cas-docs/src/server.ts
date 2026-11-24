@@ -13,12 +13,12 @@ import {
 } from "./expiry";
 import { FileNameError, MAX_FILE_BYTES, UploadError, contentDisposition, isFileMime, parseFileName, type FileStorage } from "./files";
 import { localDate } from "./localdate";
-import { PositionsError, type PositionsErrorKind, type PositionsReader } from "./positions";
+import { PositionsError, windowCount, type PositionsErrorKind, type PositionsReader } from "./positions";
 import { log as defaultLog, type LogFn } from "./log";
 import { UpstreamError, type UserSession, type UserTraccar } from "./session";
 import { TripClosedError, TripOpenExistsError, TripValidationError, type Trip } from "./trips-store";
 import { parseClose, parseNotesPatch, parseOpenTrip, parseRemito, parseRemitoPatch, type FieldError, type Parsed } from "./trips-validate";
-import { closeBuilder, finishAccumulator, foldWindow, initAccumulator } from "./tripsnapshot";
+import { closeBuilder, finishAccumulator, foldWindow, initAccumulator, type TripSummary } from "./tripsnapshot";
 import { DuplicateTypeError, ValidationError, type DocFields, type DocRow, type DocsStore } from "./store";
 
 export interface AppDeps {
@@ -102,6 +102,16 @@ function positionsAnswer(kind: PositionsErrorKind): { status: number; body: unkn
     case "aborted":
       return { status: STATUS_CLIENT_CLOSED, body: { error: "client_closed" } };
   }
+}
+
+/** Why a close failed, as `kind` (a stable code) and `status` (what the client got), for the close_failed log. */
+function closeFailure(err: unknown): { kind: string; status: number } {
+  if (err instanceof PositionsError) return { kind: err.kind, status: positionsAnswer(err.kind).status };
+  if (err instanceof HttpError) return { kind: err.code, status: err.status };
+  if (err instanceof FieldErrors) return { kind: err.errors[0]?.code ?? "invalid_fields", status: err.status };
+  if (err instanceof TripClosedError) return { kind: "trip_closed", status: 409 };
+  if (err instanceof UpstreamError) return { kind: "upstream_unavailable", status: 503 };
+  return { kind: "internal", status: 500 };
 }
 
 type Send = (status: number, body: unknown) => void;
@@ -468,12 +478,37 @@ export function createApp(deps: AppDeps): Server {
   }
 
   /**
-   * POST /trips/:id/close. Step 1 (async): read the positions with the caller's cookie and fold them; any reader error
-   * leaves the trip untouched. Step 2 (sync, one transaction): re-check the trip is open, read its CURRENT lines,
-   * evaluate them and write the frozen result. A concurrent close that won the race turns this one into 409.
+   * POST /trips/:id/close. Logs the attempt, its duration and its outcome (success or any failure path) and answers.
+   * The work itself is in `runClose`.
    */
   async function closeTrip(ctx: TripCtx, rawId: string): Promise<void> {
     const { id, deviceId } = await resolveTrip(ctx, rawId);
+    const startedAt = performance.now();
+    const durationMs = () => Math.round(performance.now() - startedAt);
+    const base = { tripId: id, userId: ctx.session.id };
+    log("info", "docs.trip.close_started", { ...base, deviceId });
+    try {
+      const done = await runClose(ctx, id, deviceId);
+      if (done === "client_gone") {
+        // Nobody is left to answer; nothing was written.
+        log("warn", "docs.trip.close_failed", { ...base, kind: "aborted", status: STATUS_CLIENT_CLOSED, durationMs: durationMs() });
+        return;
+      }
+      log("info", "docs.trip.closed", { ...base, deviceId, durationMs: durationMs(), windows: done.windows, buckets: done.buckets, verdict: done.trip.verdict });
+      ctx.send(200, done.trip);
+    } catch (err) {
+      const failure = closeFailure(err);
+      log(failure.status >= 500 && failure.kind === "internal" ? "error" : "warn", "docs.trip.close_failed", { ...base, ...failure, durationMs: durationMs() });
+      throw err;
+    }
+  }
+
+  /**
+   * Step 1 (async): read the positions with the caller's cookie and fold them; any reader error leaves the trip
+   * untouched. Step 2 (sync, one transaction): re-check the trip is open, read its CURRENT lines and write the frozen
+   * result, re-evaluating only if the lines changed since they were read here.
+   */
+  async function runClose(ctx: TripCtx, id: number, deviceId: number): Promise<{ trip: Trip; windows: number; buckets: number } | "client_gone"> {
     const trips = store.trips;
     const head = trips.get(id);
     if (!head) throw NOT_FOUND;
@@ -494,19 +529,17 @@ export function createApp(deps: AppDeps): Server {
     ctx.res.once("close", onClose);
     if (ctx.res.destroyed) onClose(); // it went away while the body was being read; "close" already fired
     let closed: Trip | null;
+    let summary: TripSummary;
     try {
       let finished: ReturnType<typeof finishAccumulator>;
       try {
         const acc = await deps.positions.readTrip(ctx.cookie, deviceId, head.startedAt, endedAt, initAccumulator(head.startedAt, endedAt), foldWindow, gone.signal);
         finished = finishAccumulator(acc);
       } catch (err) {
-        if (err instanceof PositionsError) {
-          log("warn", "docs.trip.close_failed", { tripId: id, kind: err.kind });
-          // An aborted read has no one to answer: write nothing, send nothing.
-          if (err.kind === "aborted") return;
-        }
+        if (err instanceof PositionsError && err.kind === "aborted") return "client_gone";
         throw err;
       }
+      summary = finished.summary;
       // Heavy work (evaluation, summary serialization) happens here; the transaction only re-checks the lines.
       closed = trips.close(id, ctx.session.id, closeBuilder(finished, endedAt, preLines));
     } finally {
@@ -514,8 +547,7 @@ export function createApp(deps: AppDeps): Server {
       closing.delete(id);
     }
     if (!closed) throw NOT_FOUND;
-    log("info", "docs.trip.closed", { tripId: id, deviceId, verdict: closed.verdict, userId: ctx.session.id });
-    ctx.send(200, closed);
+    return { trip: closed, windows: windowCount(Date.parse(head.startedAt), Date.parse(endedAt)), buckets: summary.temp.buckets.length };
   }
 
   async function patchRemito(ctx: TripCtx, rawId: string): Promise<void> {

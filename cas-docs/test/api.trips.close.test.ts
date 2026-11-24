@@ -296,3 +296,109 @@ test("closing needs fresh device visibility", async () => {
     assert.ok(h.user.calls.some((c) => c.fn === "canSeeDevice" && c.deviceId === 1 && c.fresh));
   });
 });
+
+const closeLogs = (h: Harness) => h.entries.filter((e) => e.event.startsWith("docs.trip.close"));
+
+test("a successful close logs close_started then closed with duration, windows, buckets and verdict", async () => {
+  await withApp(async (h) => {
+    const { trip } = await openWith(h);
+    h.positions.window = series(5);
+    assert.equal((await close(h, trip.id)).status, 200);
+    const logs = closeLogs(h);
+    assert.deepEqual(logs.map((l) => l.event), ["docs.trip.close_started", "docs.trip.closed"]);
+    assert.deepEqual(logs[0]!.fields, { tripId: trip.id, deviceId: 1, userId: 10 });
+    const done = logs[1]!;
+    assert.equal(done.level, "info");
+    assert.equal(done.fields?.verdict, "compliant");
+    assert.equal(done.fields?.windows, 1);
+    assert.ok((done.fields?.buckets as number) > 0);
+    assert.ok(typeof done.fields?.durationMs === "number" && (done.fields.durationMs as number) >= 0);
+  });
+});
+
+test("every failure path logs close_failed with kind, status and duration", async () => {
+  const failed = (h: Harness) => closeLogs(h).filter((l) => l.event === "docs.trip.close_failed");
+  const expectFailure = (h: Harness, kind: string, status: number) => {
+    const f = failed(h);
+    assert.equal(f.length, 1, kind);
+    assert.equal(f[0]!.fields?.kind, kind);
+    assert.equal(f[0]!.fields?.status, status);
+    assert.ok(typeof f[0]!.fields?.durationMs === "number", kind);
+  };
+  await withApp(async (h) => {
+    const { trip } = await openWith(h);
+    h.positions.error = new PositionsError("unavailable", "boom");
+    await close(h, trip.id);
+    expectFailure(h, "unavailable", 503);
+  });
+  await withApp(async (h) => {
+    const { trip } = await openWith(h);
+    h.positions.error = new PositionsError("unauthorized", "boom");
+    await close(h, trip.id);
+    expectFailure(h, "unauthorized", 401);
+  });
+  await withApp(async (h) => {
+    const { trip } = await openWith(h);
+    h.positions.window = series(5);
+    await close(h, trip.id);
+    h.entries.length = 0;
+    await close(h, trip.id);
+    expectFailure(h, "trip_closed", 409);
+  });
+  await withApp(async (h) => {
+    const { trip } = await openWith(h);
+    await close(h, trip.id, { endedAt: "2026-10-28T09:00:00Z" });
+    expectFailure(h, "before_start", 400);
+  });
+  await withApp(async (h) => {
+    const old = h.store.trips.open({ deviceId: 1, startedAt: "2026-10-10T10:00:00.000Z", userId: 1 }, NOW);
+    await close(h, old.id);
+    expectFailure(h, "trip_too_long", 422);
+  });
+  await withApp(
+    async (h) => {
+      const { trip } = await openWith(h);
+      await close(h, trip.id);
+      expectFailure(h, "upstream_unavailable", 503);
+    },
+    { deps: { positions: undefined } },
+  );
+  await withApp(async (h) => {
+    const { trip } = await openWith(h);
+    const gate = deferred();
+    h.positions.gate = gate.promise;
+    const first = close(h, trip.id);
+    await h.positions.reached(1);
+    await close(h, trip.id);
+    expectFailure(h, "close_in_progress", 409);
+    gate.resolve();
+    await first;
+  });
+  await withApp(
+    async (h) => {
+      const a = (await openWith(h)).trip;
+      const b = (await h.call("POST", `${P}/devices/2/trips`, { cookie: w, body: { startedAt: START } })).json;
+      const gate = deferred();
+      h.positions.gate = gate.promise;
+      const first = close(h, a.id);
+      await h.positions.reached(1);
+      await close(h, b.id);
+      expectFailure(h, "close_busy", 503);
+      gate.resolve();
+      await first;
+    },
+    { deps: { limits: { maxCloses: 1 } } },
+  );
+});
+
+test("close logs never carry the cookie", async () => {
+  await withApp(async (h) => {
+    const { trip } = await openWith(h);
+    h.positions.error = new PositionsError("unavailable", "boom");
+    await close(h, trip.id);
+    h.positions.error = null;
+    await close(h, trip.id);
+    assert.ok(closeLogs(h).length >= 4);
+    assert.ok(!JSON.stringify(h.entries).includes("JSESSIONID"));
+  });
+});
