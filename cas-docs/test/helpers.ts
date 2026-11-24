@@ -3,7 +3,9 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileStorage } from "../src/files";
+import type { PositionsError, PositionsReader } from "../src/positions";
 import { createApp, type AppDeps } from "../src/server";
+import type { PositionInput } from "../src/tripsnapshot";
 import { DocsStore } from "../src/store";
 import { UpstreamError, type Fresh, type UserSession, type UserTraccar } from "../src/session";
 
@@ -78,6 +80,32 @@ export function fakeUser(): FakeUser {
   return user;
 }
 
+export interface FakePositions extends PositionsReader {
+  /** Positions handed to `fold` as ONE window. */
+  window: PositionInput[];
+  /** When set, readTrip rejects with it (after `gate`). */
+  error: PositionsError | null;
+  /** When set, readTrip waits for it before reading: lets a test interleave two closes. */
+  gate: Promise<void> | null;
+  calls: { cookie: string; deviceId: number; startedAt: string; endedAt: string }[];
+}
+
+export function fakePositions(): FakePositions {
+  const reader: FakePositions = {
+    window: [],
+    error: null,
+    gate: null,
+    calls: [],
+    async readTrip(cookie, deviceId, startedAt, endedAt, initial, fold) {
+      reader.calls.push({ cookie, deviceId, startedAt, endedAt });
+      if (reader.gate) await reader.gate;
+      if (reader.error) throw reader.error;
+      return fold(initial, reader.window);
+    },
+  };
+  return reader;
+}
+
 export interface Reply {
   status: number;
   headers: Headers;
@@ -93,6 +121,7 @@ export interface Harness {
   /** Base URL of the listening app, for requests the `call` helper cannot express (streamed bodies). */
   base: string;
   user: FakeUser;
+  positions: FakePositions;
   logs: { level: string; event: string }[];
   /** Raw request against the app; `body` objects are JSON-encoded, strings and Buffers are sent as-is. */
   call(method: string, path: string, opts?: { cookie?: string; body?: unknown; headers?: Record<string, string>; json?: boolean }): Promise<Reply>;
@@ -100,6 +129,7 @@ export interface Harness {
 
 export async function withApp(fn: (h: Harness) => Promise<void>, opts: { now?: Date; deps?: Partial<AppDeps> } = {}): Promise<void> {
   const user = fakeUser();
+  const positions = fakePositions();
   const logs: Harness["logs"] = [];
   const store = new DocsStore(":memory:", (level, event) => void logs.push({ level, event }));
   const dataDir = mkdtempSync(join(tmpdir(), "cas-docs-test-"));
@@ -109,6 +139,7 @@ export async function withApp(fn: (h: Harness) => Promise<void>, opts: { now?: D
     store,
     files,
     user,
+    positions,
     publicUrl: PUBLIC_URL,
     tz: "America/Argentina/Buenos_Aires",
     now: () => opts.now ?? NOW,
@@ -133,7 +164,7 @@ export async function withApp(fn: (h: Harness) => Promise<void>, opts: { now?: D
     return { status: res.status, headers: res.headers, json: isJson && bytes.length ? JSON.parse(bytes.toString("utf8")) : null, bytes };
   };
   try {
-    await fn({ store, files, dataDir, base, user, logs, call });
+    await fn({ store, files, dataDir, base, user, positions, logs, call });
   } finally {
     await new Promise((r) => app.close(r));
     try {

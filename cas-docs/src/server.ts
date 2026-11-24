@@ -13,8 +13,11 @@ import {
 } from "./expiry";
 import { FileNameError, MAX_FILE_BYTES, UploadError, contentDisposition, isFileMime, parseFileName, type FileStorage } from "./files";
 import { localDate } from "./localdate";
+import type { PositionsReader } from "./positions";
 import { log as defaultLog, type LogFn } from "./log";
 import { UpstreamError, type UserSession, type UserTraccar } from "./session";
+import { TripClosedError, TripOpenExistsError, TripValidationError, type Trip } from "./trips-store";
+import { parseNotesPatch, parseOpenTrip, parseRemito, parseRemitoPatch, type FieldError, type Parsed } from "./trips-validate";
 import { DuplicateTypeError, ValidationError, type DocFields, type DocRow, type DocsStore } from "./store";
 
 export interface AppDeps {
@@ -23,6 +26,8 @@ export interface AppDeps {
   files: FileStorage;
   /** Calls made with the USER's cookie (session and device access). */
   user: UserTraccar;
+  /** Reads a trip's positions from Traccar for the close step. Without it closing a trip answers 503. */
+  positions?: PositionsReader;
   /** Public site URL; browsers must send an Origin/Referer that matches it on writes. */
   publicUrl: string;
   /** IANA zone that defines a "day". */
@@ -37,6 +42,8 @@ export interface AppDeps {
 
 export const PREFIX = "/docs-api";
 const MAX_BODY_BYTES = 8 * 1024;
+/** Remito bodies carry their lines, so they get a larger limit. */
+const MAX_REMITO_BODY_BYTES = 32 * 1024;
 const REQUEST_TIMEOUT_MS = 30_000;
 const UPLOAD_TIMEOUT_MS = 180_000;
 const MAX_CONCURRENT_UPLOADS = 4;
@@ -60,14 +67,14 @@ const firstHeader = (v: string | string[] | undefined): string | undefined => (A
  * Reads a small JSON body. Past the limit it stops buffering, keeps discarding the rest (bounded by the server's
  * requestTimeout) so the 413 can still be delivered, and fails.
  */
-function readJson(req: IncomingMessage): Promise<unknown> {
+function readJson(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     let tooLarge = false;
     req.on("data", (chunk: Buffer) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
+      if (size > limit) {
         if (!tooLarge) reject(new HttpError(413, "body_too_large"));
         tooLarge = true;
         chunks.length = 0;
@@ -86,6 +93,22 @@ function readJson(req: IncomingMessage): Promise<unknown> {
       }
     });
   });
+}
+
+/** Request-body validation failures, answered as `{ errors: [{ code, field }] }`. */
+class FieldErrors extends Error {
+  constructor(readonly errors: FieldError[]) {
+    super("invalid fields");
+  }
+  /** A trip longer than the 7-day cap is semantically unprocessable (422); everything else is a plain 400. */
+  get status(): number {
+    return this.errors.some((e) => e.code === "trip_too_long") ? 422 : 400;
+  }
+}
+
+function must<T>(parsed: Parsed<T>): T {
+  if (!parsed.ok) throw new FieldErrors(parsed.errors);
+  return parsed.value;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -205,7 +228,15 @@ export function createApp(deps: AppDeps): Server {
     const deviceDocs = /^\/devices\/([^/]+)\/documents$/.exec(rest);
     const docById = /^\/documents\/([^/]+)$/.exec(rest);
     const docFile = /^\/documents\/([^/]+)\/file$/.exec(rest);
+    const deviceTrips = /^\/devices\/([^/]+)\/trips$/.exec(rest);
+    const tripById = /^\/trips\/([^/]+)$/.exec(rest);
+    const tripRemitos = /^\/trips\/([^/]+)\/remitos$/.exec(rest);
+    const remitoById = /^\/remitos\/([^/]+)$/.exec(rest);
     const known =
+      (deviceTrips && (method === "POST" || method === "GET")) ||
+      (tripById && (method === "GET" || method === "PATCH" || method === "DELETE")) ||
+      (tripRemitos && method === "POST") ||
+      (remitoById && (method === "PATCH" || method === "DELETE")) ||
       (deviceDocs && (method === "POST" || method === "GET")) ||
       (docById && (method === "PATCH" || method === "DELETE")) ||
       (docFile && (method === "PUT" || method === "DELETE" || method === "GET")) ||
@@ -236,6 +267,10 @@ export function createApp(deps: AppDeps): Server {
         alertCount: items.filter((i) => isAlert(i.status)).length,
         items,
       });
+    }
+
+    if (deviceTrips || tripById || tripRemitos || remitoById) {
+      return tripRoute(req, method, cookie, session, fresh, { deviceTrips, tripById, tripRemitos, remitoById }, send);
     }
 
     if (deviceDocs) {
@@ -280,6 +315,100 @@ export function createApp(deps: AppDeps): Server {
     const updated = store.update(id, parseFields(body, []), session.id, now());
     if (!updated) throw NOT_FOUND;
     return send(200, docView(updated, today));
+  }
+
+  /** 404 unless the device exists in our data and the caller can see it; same answer for both so ids cannot be probed. */
+  async function assertVisible(cookie: string, deviceId: number | null, fresh: { fresh: boolean }): Promise<number> {
+    if (deviceId === null || !(await user.canSeeDevice(cookie, deviceId, fresh))) throw NOT_FOUND;
+    return deviceId;
+  }
+
+  /** Best-effort removal of remito files after their rows are gone; a failure only leaves an orphan for the startup sweep. */
+  async function dropRemitoFiles(fileIds: string[], ctx: { tripId?: number; remitoId?: number }): Promise<void> {
+    for (const fileId of fileIds) {
+      try {
+        await files.remove(fileId);
+      } catch (error) {
+        log("warn", "docs.remito_file.remove_failed", { ...ctx, fileId, error });
+      }
+    }
+  }
+
+  interface TripMatches {
+    deviceTrips: RegExpExecArray | null;
+    tripById: RegExpExecArray | null;
+    tripRemitos: RegExpExecArray | null;
+    remitoById: RegExpExecArray | null;
+  }
+
+  /** Trip and remito routes. Session, readonly and CSRF were already checked by the caller. */
+  async function tripRoute(
+    req: IncomingMessage,
+    method: string,
+    cookie: string,
+    session: UserSession,
+    fresh: { fresh: boolean },
+    m: TripMatches,
+    send: Send,
+  ): Promise<void> {
+    const trips = store.trips;
+    const canEdit = canWrite(session);
+
+    if (m.deviceTrips) {
+      const deviceId = parseId(m.deviceTrips[1]!);
+      await assertVisible(cookie, deviceId, fresh);
+      if (method === "GET") return send(200, { canEdit, trips: trips.list(deviceId) });
+      const body = must(parseOpenTrip((await readJson(req)) ?? {}, now()));
+      const trip = trips.open({ deviceId, startedAt: body.startedAt, notes: body.notes, userId: session.id }, now());
+      log("info", "docs.trip.opened", { tripId: trip.id, deviceId, userId: session.id });
+      return send(201, trip);
+    }
+
+    if (m.tripRemitos) {
+      const tripId = parseId(m.tripRemitos[1]!);
+      await assertVisible(cookie, trips.deviceIdOf(tripId), fresh);
+      const input = must(parseRemito(await readJson(req, MAX_REMITO_BODY_BYTES)));
+      const remito = trips.addRemito(tripId, input, session.id, now());
+      if (!remito) throw NOT_FOUND;
+      log("info", "docs.remito.created", { tripId, remitoId: remito.id, userId: session.id });
+      return send(201, remito);
+    }
+
+    if (m.remitoById) {
+      const remitoId = parseId(m.remitoById[1]!);
+      await assertVisible(cookie, trips.deviceIdOfRemito(remitoId), fresh);
+      if (method === "DELETE") {
+        const removed = trips.removeRemito(remitoId);
+        if (!removed) throw NOT_FOUND;
+        await dropRemitoFiles(removed.fileIds, { remitoId });
+        log("info", "docs.remito.deleted", { remitoId, userId: session.id });
+        return send(204, null);
+      }
+      const patch = must(parseRemitoPatch(await readJson(req, MAX_REMITO_BODY_BYTES)));
+      const remito = trips.updateRemito(remitoId, patch, session.id, now());
+      if (!remito) throw NOT_FOUND;
+      return send(200, remito);
+    }
+
+    // GET / PATCH / DELETE /trips/:id
+    const id = parseId(m.tripById![1]!);
+    const deviceId = await assertVisible(cookie, trips.deviceIdOf(id), fresh);
+    if (method === "GET") {
+      const trip: Trip | null = trips.get(id);
+      if (!trip) throw NOT_FOUND;
+      return send(200, { canEdit, trip });
+    }
+    if (method === "DELETE") {
+      const removed = trips.remove(id);
+      if (!removed) throw NOT_FOUND;
+      await dropRemitoFiles(removed.fileIds, { tripId: id });
+      log("info", "docs.trip.deleted", { tripId: id, deviceId, userId: session.id });
+      return send(204, null);
+    }
+    const { notes } = must(parseNotesPatch(await readJson(req)));
+    const trip = trips.patchNotes(id, notes, session.id, now());
+    if (!trip) throw NOT_FOUND;
+    return send(200, trip);
   }
 
   /** Best-effort removal of a file no row points at any more; a failure only leaves an orphan for the next startup sweep. */
@@ -447,6 +576,10 @@ export function createApp(deps: AppDeps): Server {
         res.setHeader("connection", "close");
         return send(err.status, { error: err.code });
       }
+      if (err instanceof FieldErrors) return send(err.status, { errors: err.errors });
+      if (err instanceof TripOpenExistsError) return send(409, { error: "trip_open_exists" });
+      if (err instanceof TripClosedError) return send(409, { error: "trip_closed" });
+      if (err instanceof TripValidationError) return send(400, { error: err.code });
       if (err instanceof ValidationError) return send(400, { error: err.code });
       if (err instanceof DuplicateTypeError) return send(409, { error: "duplicate_type" });
       if (err instanceof UpstreamError) return send(503, { error: "traccar_unavailable" });
