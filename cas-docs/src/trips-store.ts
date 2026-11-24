@@ -102,6 +102,16 @@ export interface RemitoPatch {
   lines?: LineInput[];
 }
 
+/** What a close writes. `distanceM` null stores NULL; `snapshot` is serialized as JSON. */
+export interface CloseData {
+  closedAt: string;
+  verdict: TripVerdict;
+  distanceM: number | null;
+  coverage: number | null;
+  snapshot: unknown;
+  snapshotVersion: number;
+}
+
 export interface OpenInput {
   deviceId: number;
   startedAt: string;
@@ -350,8 +360,32 @@ export class TripsStore {
   patchNotes(id: number, notes: string | null, userId: number | null, now: Date): Trip | null {
     if (!this.openTripRow(id)) return null;
     const clean = text("notes", notes);
-    this.db.prepare("UPDATE trips SET notes = ?, updated_at = ?, updated_by = ? WHERE id = ?").run(clean, now.toISOString(), userId, id);
+    // The guard in the WHERE keeps a concurrent close from being overwritten, whatever happened since the check above.
+    const res = this.db
+      .prepare("UPDATE trips SET notes = ?, updated_at = ?, updated_by = ? WHERE id = ? AND closed_at IS NULL")
+      .run(clean, now.toISOString(), userId, id);
+    if (res.changes === 0) throw new TripClosedError();
     return this.get(id);
+  }
+
+  /**
+   * Freezes an open trip. `build` runs inside the write transaction with the trip's CURRENT lines (so lines edited while the
+   * caller was reading positions are evaluated as stored) and must be synchronous and pure. Returns null if the trip is
+   * gone, throws `TripClosedError` if it was closed meanwhile (e.g. by a concurrent close); nothing is written then.
+   */
+  close(id: number, userId: number | null, build: (lines: RemitoLine[]) => CloseData): Trip | null {
+    return this.tx(() => {
+      if (!this.openTripRow(id)) return null;
+      const lines = (this.db.prepare("SELECT id FROM remitos WHERE trip_id = ? ORDER BY id").all(id) as { id: number }[]).flatMap((r) => this.remitoFrom(this.remitoRow(r.id)!).lines);
+      const data = build(lines);
+      const res = this.db
+        .prepare(
+          "UPDATE trips SET closed_at = ?, closed_by = ?, verdict = ?, distance_m = ?, coverage = ?, snapshot = ?, snapshot_version = ? WHERE id = ? AND closed_at IS NULL",
+        )
+        .run(data.closedAt, userId, data.verdict, data.distanceM, data.coverage, JSON.stringify(data.snapshot), data.snapshotVersion, id);
+      if (res.changes === 0) throw new TripClosedError();
+      return this.get(id);
+    });
   }
 
   /** Discards an open trip with everything under it. Returns the file ids to drop, or null if the trip is gone. */
