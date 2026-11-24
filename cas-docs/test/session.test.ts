@@ -276,6 +276,8 @@ test("geofences: cached alongside the session, fresh bypasses and replaces, copi
   const n = () => calls.filter((c) => c.url.includes("geofences")).length;
   (await user.visibleGeofences("c"))[0]!.name = "mutated";
   assert.equal((await user.geofence("c", 2))?.name, "Client");
+  (await user.geofence("c", 2))!.name = "mutated";
+  assert.equal((await user.geofence("c", 2))?.name, "Client", "geofence() returns a copy, not the cached object");
   assert.equal(n(), 1);
   body = [{ id: 2, name: "Renamed", area: "" }];
   assert.equal((await user.geofence("c", 2, { fresh: true }))?.name, "Renamed");
