@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  admitWindow,
   buildCloseData,
   closeBuilder,
   kmToMeters,
@@ -267,4 +268,23 @@ test("closeBuilder reuses the pre-evaluated result when the lines did not change
   assert.equal(edited.snapshot.summaryJson, same.snapshot.summaryJson, "the summary is serialized once");
   assert.equal(build([cold(1), cold(2)]).snapshot.lines.length, 2);
   assert.equal(build([]).verdict, "not_applicable");
+});
+
+test("admitWindow keeps in-range fixes sorted by time then id", () => {
+  const start = T0;
+  const end = T0 + 60 * MIN;
+  const cursor = { lastFixMs: null, lastIds: [] as number[] };
+  const out = admitWindow(start, end, cursor, [pos(5, {}, 3), pos(1, {}, 2), pos(5, {}, 1), pos(-1, {}, 9), pos(61, {}, 8), { id: 7, fixTime: "junk" }]);
+  assert.deepEqual(out.admitted.map((a) => a.p.id), [2, 1, 3]);
+  assert.deepEqual(out.admitted.map((a) => a.ms), [T0 + MIN, T0 + 5 * MIN, T0 + 5 * MIN]);
+  assert.equal(out.cursor.lastFixMs, T0 + 5 * MIN);
+  assert.deepEqual(out.cursor.lastIds, [1, 3]);
+});
+
+test("admitWindow drops out-of-order fixes and duplicate ids across windows, without mutating the cursor", () => {
+  const cursor = { lastFixMs: T0 + 10 * MIN, lastIds: [4] };
+  const out = admitWindow(T0, T0 + 60 * MIN, cursor, [pos(9, {}, 1), pos(10, {}, 4), pos(10, {}, 5), pos(11, {}, 6)]);
+  assert.deepEqual(out.admitted.map((a) => a.p.id), [5, 6]);
+  assert.deepEqual(out.cursor, { lastFixMs: T0 + 11 * MIN, lastIds: [6] });
+  assert.deepEqual(cursor, { lastFixMs: T0 + 10 * MIN, lastIds: [4] });
 });

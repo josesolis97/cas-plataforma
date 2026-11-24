@@ -107,6 +107,37 @@ function holdUntil(segments: HoldSegment[], prev: { t: number; v: number }, unti
   else segments.push({ fromMs: prev.t, toMs: to, value: prev.v });
 }
 
+export interface WindowCursor {
+  readonly lastFixMs: number | null;
+  readonly lastIds: readonly number[];
+}
+
+export interface AdmittedFix {
+  p: PositionInput;
+  ms: number;
+}
+
+/**
+ * Shared window admission for every accumulator folded in the same pass: keeps fixes inside [startMs, endMs] with a
+ * parseable time, orders them by time then id, and drops out-of-order fixes and duplicates (same time and id) relative
+ * to the cursor left by earlier windows. Pure: returns the admitted fixes and the advanced cursor.
+ */
+export function admitWindow(startMs: number, endMs: number, cursor: WindowCursor, window: readonly PositionInput[]): { admitted: AdmittedFix[]; cursor: WindowCursor } {
+  let { lastFixMs, lastIds } = cursor;
+  const sorted = window
+    .map((p) => ({ p, ms: Date.parse(p.fixTime) }))
+    .filter((x) => Number.isFinite(x.ms) && x.ms >= startMs && x.ms <= endMs)
+    .sort((a, b) => a.ms - b.ms || a.p.id - b.p.id);
+  const admitted: AdmittedFix[] = [];
+  for (const x of sorted) {
+    if (lastFixMs !== null && (x.ms < lastFixMs || (x.ms === lastFixMs && lastIds.includes(x.p.id)))) continue;
+    lastIds = x.ms === lastFixMs ? [...lastIds, x.p.id] : [x.p.id];
+    lastFixMs = x.ms;
+    admitted.push(x);
+  }
+  return { admitted, cursor: { lastFixMs, lastIds } };
+}
+
 /** Folds one window of positions into a NEW accumulator; the input is not modified. */
 export function foldWindow(acc: Accumulator, window: readonly PositionInput[]): Accumulator {
   let { lastFixMs, lastIds, first, last, firstDistance, lastDistance, distanceReset, battery, prev, count, mean, m2, positions } = acc;
@@ -115,15 +146,8 @@ export function foldWindow(acc: Accumulator, window: readonly PositionInput[]): 
   const buckets = new Map(acc.buckets);
   const distinct = new Set(acc.distinct);
 
-  const sorted = window
-    .map((p) => ({ p, ms: Date.parse(p.fixTime) }))
-    .filter((x) => Number.isFinite(x.ms) && x.ms >= acc.startMs && x.ms <= acc.endMs)
-    .sort((a, b) => a.ms - b.ms || a.p.id - b.p.id);
-
-  for (const { p, ms } of sorted) {
-    if (lastFixMs !== null && (ms < lastFixMs || (ms === lastFixMs && lastIds.includes(p.id)))) continue;
-    lastIds = ms === lastFixMs ? [...lastIds, p.id] : [p.id];
-    lastFixMs = ms;
+  const admittedWindow = admitWindow(acc.startMs, acc.endMs, { lastFixMs, lastIds }, window);
+  for (const { p, ms } of admittedWindow.admitted) {
     positions++;
     const point = { fixTime: p.fixTime, latitude: num(p.latitude), longitude: num(p.longitude) };
     first ??= point;
@@ -157,6 +181,7 @@ export function foldWindow(acc: Accumulator, window: readonly PositionInput[]): 
       buckets.set(idx, b ? { min: Math.min(b.min, t.value), max: Math.max(b.max, t.value) } : { min: t.value, max: t.value });
     }
   }
+  ({ lastFixMs, lastIds } = admittedWindow.cursor);
   return { ...acc, lastFixMs, lastIds, first, last, firstDistance, lastDistance, distanceReset, battery, rejected, prev, segments, buckets, distinct, count, mean, m2, positions };
 }
 
