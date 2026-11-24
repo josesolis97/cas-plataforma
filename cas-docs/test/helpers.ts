@@ -9,7 +9,7 @@ import { createApp, type AppDeps } from "../src/server";
 import type { PositionInput } from "../src/tripsnapshot";
 import type { CloseData } from "../src/trips-store";
 import { DocsStore } from "../src/store";
-import { UpstreamError, type Fresh, type UserSession, type UserTraccar } from "../src/session";
+import { UpstreamError, type Fresh, type Geofence, type UserSession, type UserTraccar } from "../src/session";
 
 export const PUBLIC_URL = "https://gps.test";
 /** 12:00 in Buenos Aires on 2026-10-28; the next local midnight is 2026-10-29T03:00:00.000Z. */
@@ -40,7 +40,9 @@ export interface FakeUser extends UserTraccar {
   down: boolean;
   /** When set, every call fails with this unexpected error. */
   crash: Error | null;
-  calls: { fn: "session" | "canSeeDevice" | "visibleDevices"; deviceId?: number; fresh: boolean }[];
+  /** Geofences each cookie can see; empty by default. */
+  geofences: Record<string, Geofence[]>;
+  calls: { fn: "session" | "canSeeDevice" | "visibleDevices" | "visibleGeofences" | "geofence"; deviceId?: number; fresh: boolean }[];
 }
 
 export function fakeUser(): FakeUser {
@@ -69,6 +71,7 @@ export function fakeUser(): FakeUser {
   const user: FakeUser = {
     down: false,
     crash: null,
+    geofences: {},
     calls: [],
     async session(cookie: string | undefined, opts?: Fresh) {
       user.calls.push({ fn: "session", fresh: opts?.fresh === true });
@@ -84,6 +87,17 @@ export function fakeUser(): FakeUser {
       user.calls.push({ fn: "visibleDevices", fresh: false });
       guard(user);
       return visible[cookie] ?? [];
+    },
+    async visibleGeofences(cookie: string, opts?: Fresh) {
+      user.calls.push({ fn: "visibleGeofences", fresh: opts?.fresh === true });
+      guard(user);
+      return (user.geofences[cookie] ?? []).map((g) => ({ ...g }));
+    },
+    async geofence(cookie: string, geofenceId: number, opts?: Fresh) {
+      user.calls.push({ fn: "geofence", fresh: opts?.fresh === true });
+      guard(user);
+      const g = (user.geofences[cookie] ?? []).find((x) => x.id === geofenceId);
+      return g ? { ...g } : null;
     },
   };
   return user;
