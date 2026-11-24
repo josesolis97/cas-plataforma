@@ -34,7 +34,7 @@ export const MIGRATIONS: string[] = [
     started_at TEXT NOT NULL,
     closed_at TEXT,
     notes TEXT,
-    verdict TEXT CHECK (verdict IS NULL OR verdict IN ('compliant', 'deviation', 'no_data', 'not_applicable')),
+    verdict TEXT CHECK (verdict IS NULL OR verdict IN ('compliant', 'deviation', 'no_data', 'not_applicable', 'insufficient_coverage')),
     distance_m REAL,
     coverage REAL,
     snapshot TEXT,

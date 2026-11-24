@@ -193,3 +193,11 @@ test("a closed trip is immutable: every write is rejected and nothing changes", 
   assert.deepEqual(after.files.map((f) => f.id), [uuid(1)]);
   assert.equal(t.get(trip.id)!.remitos.length, 1);
 });
+
+test("a trip can persist the insufficient_coverage verdict and the store reads it back", () => {
+  const { t, db } = mk();
+  const trip = open(t);
+  db.prepare("UPDATE trips SET verdict = ? WHERE id = ?").run("insufficient_coverage", trip.id);
+  assert.equal(t.get(trip.id)!.verdict, "insufficient_coverage");
+  assert.throws(() => db.prepare("UPDATE trips SET verdict = ? WHERE id = ?").run("bogus", trip.id));
+});

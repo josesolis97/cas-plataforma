@@ -51,7 +51,7 @@ export interface Remito {
   updatedBy: number | null;
 }
 
-export type TripVerdict = "compliant" | "deviation" | "no_data" | "not_applicable";
+export type TripVerdict = "compliant" | "deviation" | "no_data" | "not_applicable" | "insufficient_coverage";
 
 export interface TripHeader {
   id: number;
