@@ -441,3 +441,29 @@ test("multi-unit list returns at most 500 rows and flags truncated", async () =>
     assert.equal(exact.json.truncated, false);
   });
 });
+
+test("a close that starts while the geofence is being read still refuses the stop write (checked again right before the store)", async () => {
+  await withApp(async (h) => {
+    seed(h);
+    const trip = await openTrip(h);
+    h.positions.window = [] as PositionInput[];
+    const gate = deferred();
+    h.positions.gate = gate.promise;
+    const realGeofence = h.user.geofence.bind(h.user);
+    let pending: Promise<unknown> | undefined;
+    h.user.geofence = async (cookie, id, opts) => {
+      const found = await realGeofence(cookie, id, opts);
+      pending = h.call("POST", `${P}/trips/${trip.id}/close`, { cookie: w, body: {} });
+      await h.positions.reached(1); // the close is now reading positions, while this stop request is mid-flight
+      return found;
+    };
+    try {
+      const res = await addStop(h, trip.id, 1);
+      assert.deepEqual([res.status, res.json], [409, { error: "close_in_progress" }]);
+      assert.equal(h.store.trips.listStops(trip.id).length, 0);
+    } finally {
+      gate.resolve();
+      await pending;
+    }
+  });
+});
