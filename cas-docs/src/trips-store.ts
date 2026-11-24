@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { samePlan, type StopPlan, type StopsSection } from "./stopsnapshot";
 import type { LineResult } from "./tripsnapshot";
 
 /** Most proof files one remito can hold. */
@@ -28,6 +29,8 @@ export class InvalidStopError extends Error {}
 export class StopHasRemitosError extends Error {}
 /** The submitted order is not exactly the trip's stops (`invalid_order`). */
 export class InvalidOrderError extends Error {}
+/** The stops or remito-stop links changed between the close reading them and committing; nothing was written. */
+export class StopsChangedError extends Error {}
 
 export class TripValidationError extends Error {
   constructor(readonly code: "invalid_field" | "invalid_range" | "invalid_lines", message: string) {
@@ -168,6 +171,8 @@ export interface RemitoPatch {
 export interface ClosedSnapshot {
   summaryJson: string;
   lines: LineResult[];
+  /** Always present in v2 snapshots; absent only in records built by code that predates stops. */
+  stops?: StopsSection;
 }
 
 /** What a close writes. `distanceM` null stores NULL. */
@@ -316,7 +321,8 @@ function cleanLine(l: LineInput): CleanLine {
   return { product, quantity: l.quantity, unit: text("unit", l.unit), lot: text("lot", l.lot), tempMin: min, tempMax: max };
 }
 
-const snapshotJson = (s: ClosedSnapshot): string => `{"summary":${s.summaryJson},"lines":${JSON.stringify(s.lines)}}`;
+const snapshotJson = (s: ClosedSnapshot): string =>
+  `{"summary":${s.summaryJson},"lines":${JSON.stringify(s.lines)}${s.stops ? `,"stops":${JSON.stringify(s.stops)}` : ""}}`;
 
 /**
  * Trips, remitos, lines and proof files. Shares the connection of `DocsStore` (one file, one `VACUUM INTO` backup).
@@ -604,10 +610,13 @@ export class TripsStore {
    * Freezes an open trip. `build` runs inside the write transaction with the trip's CURRENT lines (so lines edited while the
    * caller was reading positions are evaluated as stored) and must be synchronous and pure. Returns null if the trip is
    * gone, throws `TripClosedError` if it was closed meanwhile (e.g. by a concurrent close); nothing is written then.
+   * With `expected` (the stops and links the caller evaluated) it also throws `StopsChangedError`, before `build`, when
+   * the stored plan differs.
    */
-  close(id: number, userId: number | null, build: (lines: RemitoLine[]) => CloseData): Trip | null {
+  close(id: number, userId: number | null, build: (lines: RemitoLine[]) => CloseData, expected?: StopPlan): Trip | null {
     return this.tx(() => {
       if (!this.openTripRow(id)) return null;
+      if (expected && !samePlan(expected, { stops: this.listStops(id), links: this.remitoLinks(id) })) throw new StopsChangedError();
       const lines = (this.db.prepare("SELECT id FROM remitos WHERE trip_id = ? ORDER BY id").all(id) as { id: number }[]).flatMap((r) => this.remitoFrom(this.remitoRow(r.id)!).lines);
       const data = build(lines);
       const res = this.db

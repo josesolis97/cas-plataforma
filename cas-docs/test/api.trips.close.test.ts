@@ -61,7 +61,7 @@ test("close happy path: reads with the caller's cookie, stores verdict, distance
     assert.equal(t.verdict, "compliant");
     assert.equal(t.distanceM, 6000); // 60 steps of 100 m
     assert.ok(t.coverage > 0.95);
-    assert.equal(t.snapshotVersion, 1);
+    assert.equal(t.snapshotVersion, 2);
     assert.equal(t.snapshot.summary.positions, 61);
     assert.equal(t.snapshot.summary.km, 6);
     assert.ok(t.snapshot.summary.temp.buckets.length > 0);
@@ -548,4 +548,146 @@ test("the positions budget plus a margin stays below the proxy read timeout, or 
   assert.ok(Number.isFinite(seconds), "docs-api proxy_read_timeout not found in frontend/nginx.conf");
   const MARGIN_MS = 30_000; // folding, the write transaction and the network round trip after the last window
   assert.ok(TOTAL_BUDGET_MS + MARGIN_MS < seconds * 1000, `${TOTAL_BUDGET_MS} ms + ${MARGIN_MS} ms must be < ${seconds * 1000} ms`);
+});
+
+// --- trip stops at close ---
+const stopIn = (n: number) => ({ geofenceId: n, name: `Inside ${n}`, area: "CIRCLE (-34 -58, 200)", shape: "circle" as const });
+const stopFar = (n: number) => ({ geofenceId: n, name: `Far ${n}`, area: "CIRCLE (-30 -50, 100)", shape: "circle" as const });
+const stopLine = (n: number) => ({ geofenceId: n, name: `Line ${n}`, area: "LINESTRING (-34 -58, -34.1 -58.1)", shape: null });
+
+test("close composes the stops fold in the same pass: v2 snapshot with a stops section, no extra Traccar call", async () => {
+  await withApp(async (h) => {
+    const { trip, remito } = await openWith(h);
+    const t = h.store.trips;
+    const a = t.addStop(trip.id, stopIn(1), 10, NOW)!;
+    t.addStop(trip.id, stopFar(2), 10, NOW);
+    t.addStop(trip.id, stopLine(3), 10, NOW);
+    t.setRemitoStop(remito.id, a.id);
+    h.positions.window = series(5);
+    const res = await close(h, trip.id);
+    assert.equal(res.status, 200);
+    assert.equal(h.positions.calls.length, 1);
+    assert.equal(res.json.snapshotVersion, 2);
+    assert.equal(res.json.verdict, "compliant", "stop results never change the trip verdict");
+    const s = res.json.snapshot.stops;
+    assert.equal(s.minDwellMinutes, 2);
+    assert.equal(s.mergeGapMinutes, 10);
+    assert.deepEqual(s.items.map((i: any) => [i.name, i.status]), [["Inside 1", "visited"], ["Far 2", "not_visited"], ["Line 3", "unsupported_geometry"]]);
+    const first = s.items[0];
+    assert.equal(first.stopId, a.id);
+    assert.equal(first.visitCount, 1);
+    assert.equal(first.totalDwellMinutes, 300);
+    assert.equal(first.firstArrival, START);
+    assert.equal(first.temp.min, 5);
+    assert.deepEqual(first.linkedRemitoIds, [remito.id]);
+    assert.equal(res.json.snapshot.summary.positions, 61);
+    await h.logged("docs.trip.closed");
+    const logged = h.entries.find((l) => l.event === "docs.trip.closed")!;
+    assert.deepEqual(logged.fields?.stops, { visited: 1, not_visited: 1, insufficient_data: 0, unsupported_geometry: 1 });
+  });
+});
+
+test("a trip without stops closes as v2 with an empty stops section", async () => {
+  await withApp(async (h) => {
+    const { trip } = await openWith(h);
+    h.positions.window = series(5);
+    const res = await close(h, trip.id);
+    assert.equal(res.json.snapshotVersion, 2);
+    assert.deepEqual(res.json.snapshot.stops, { minDwellMinutes: 2, mergeGapMinutes: 10, outOfSequence: [], items: [] });
+  });
+});
+
+test("zero positions: stops are insufficient_data (unsupported stays unsupported) and the close still succeeds", async () => {
+  await withApp(async (h) => {
+    const { trip } = await openWith(h);
+    h.store.trips.addStop(trip.id, stopIn(1), 10, NOW);
+    h.store.trips.addStop(trip.id, stopLine(2), 10, NOW);
+    h.positions.window = [];
+    const res = await close(h, trip.id);
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.json.snapshot.stops.items.map((i: any) => i.status), ["insufficient_data", "unsupported_geometry"]);
+    assert.equal(res.json.verdict, "no_data");
+  });
+});
+
+test("the minimum dwell comes from the configured value", async () => {
+  await withApp(
+    async (h) => {
+      const { trip } = await openWith(h);
+      h.store.trips.addStop(trip.id, stopIn(1), 10, NOW);
+      h.positions.window = series(5);
+      const res = await close(h, trip.id);
+      assert.equal(res.json.snapshot.stops.minDwellMinutes, 30);
+      assert.equal(res.json.snapshot.stops.items[0].status, "visited");
+    },
+    { deps: { stopMinDwellMs: 30 * 60_000 } },
+  );
+});
+
+test("stops_changed: a stop added, removed or reordered, or a link changed, while positions are read refuses the close and a retry works", async () => {
+  const cases: [string, (h: Harness, tripId: number, remitoId: number, stopIds: number[]) => void][] = [
+    ["added", (h, t) => void h.store.trips.addStop(t, stopFar(9), 10, NOW)],
+    ["removed", (h, t, _r, s) => void h.store.trips.removeStop(t, s[1]!)],
+    ["reordered", (h, t, _r, s) => void h.store.trips.reorderStops(t, [s[1]!, s[0]!])],
+    ["link changed", (h, _t, r, s) => void h.store.trips.setRemitoStop(r, s[1]!)],
+    ["link cleared", (h, _t, r) => void h.store.trips.setRemitoStop(r, null)],
+  ];
+  for (const [name, mutate] of cases) {
+    await withApp(async (h) => {
+      const { trip, remito } = await openWith(h);
+      const a = h.store.trips.addStop(trip.id, stopIn(1), 10, NOW)!;
+      const b = h.store.trips.addStop(trip.id, stopFar(2), 10, NOW)!;
+      h.store.trips.setRemitoStop(remito.id, a.id);
+      h.positions.window = series(5);
+      const gate = deferred();
+      h.positions.gate = gate.promise;
+      const pending = close(h, trip.id);
+      await h.positions.reached(1);
+      mutate(h, trip.id, remito.id, [a.id, b.id]);
+      gate.resolve();
+      const res = await pending;
+      assert.equal(res.status, 409, name);
+      assert.deepEqual(res.json, { error: "stops_changed" }, name);
+      const after = h.store.trips.get(trip.id)!;
+      assert.equal(after.closedAt, null, name);
+      assert.equal(after.snapshot, null, name);
+      h.positions.gate = null;
+      assert.equal((await close(h, trip.id)).status, 200, `${name}: retry`);
+    });
+  }
+});
+
+test("a failure computing stops leaves the trip open", async () => {
+  await withApp(async (h) => {
+    const { trip } = await openWith(h);
+    h.store.trips.addStop(trip.id, stopIn(1), 10, NOW);
+    h.positions.window = series(5);
+    h.positions.error = new Error("boom");
+    assert.equal((await close(h, trip.id)).status, 500);
+    assert.equal(h.store.trips.get(trip.id)!.closedAt, null);
+  });
+});
+
+test("while a close is in flight, deleting a remito linked to a stop is 409 close_in_progress; an unlinked one is unaffected", async () => {
+  await withApp(async (h) => {
+    const { trip, remito } = await openWith(h);
+    const free = (await h.call("POST", `${P}/trips/${trip.id}/remitos`, { cookie: w, body: { number: "R-2", customer: "ACME" } })).json;
+    const a = h.store.trips.addStop(trip.id, stopIn(1), 10, NOW)!;
+    h.store.trips.setRemitoStop(remito.id, a.id);
+    h.positions.window = series(5);
+    const gate = deferred();
+    h.positions.gate = gate.promise;
+    const pending = close(h, trip.id);
+    await h.positions.reached(1);
+    try {
+      const refused = await h.call("DELETE", `${P}/remitos/${remito.id}`, { cookie: w });
+      assert.equal(refused.status, 409);
+      assert.deepEqual(refused.json, { error: "close_in_progress" });
+      assert.notEqual(h.store.trips.getRemito(remito.id), null);
+      assert.equal((await h.call("DELETE", `${P}/remitos/${free.id}`, { cookie: w })).status, 204);
+    } finally {
+      gate.resolve();
+    }
+    assert.equal((await pending).status, 200);
+  });
 });

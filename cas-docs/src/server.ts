@@ -17,9 +17,12 @@ import { localDate } from "./localdate";
 import { PositionsError, windowCount, type PositionsErrorKind, type PositionsReader } from "./positions";
 import { log as defaultLog, type LogFn } from "./log";
 import { UpstreamError, type UserSession, type UserTraccar } from "./session";
-import { DuplicateFileError, TooManyFilesError, TripClosedError, TripOpenExistsError, TripValidationError, type RemitoFile, type Trip } from "./trips-store";
+import { DuplicateFileError, StopsChangedError, TooManyFilesError, TripClosedError, TripOpenExistsError, TripValidationError, type RemitoFile, type Trip } from "./trips-store";
 import { parseClose, parseNotesPatch, parseOpenTrip, parseRemito, parseRemitoPatch, type FieldError, type Parsed } from "./trips-validate";
-import { closeBuilder, finishAccumulator, foldWindow, initAccumulator, type TripSummary } from "./tripsnapshot";
+import { buildStopsSection } from "./stopsnapshot";
+import { evaluateStops, foldStops, initStops, type PlannedStop, type StopStatus } from "./stopvisits";
+import { closeBuilder, finishAccumulator, foldWindow, initAccumulator, type PositionInput, type TripSummary } from "./tripsnapshot";
+import { parseWkt } from "./wkt";
 import { DuplicateTypeError, ValidationError, type DocFields, type DocRow, type DocsStore } from "./store";
 
 export interface AppDeps {
@@ -35,6 +38,8 @@ export interface AppDeps {
   /** IANA zone that defines a "day". */
   tz: string;
   now?: () => Date;
+  /** Minimum stay (ms) for a stop visit; defaults to the stop-visit default. */
+  stopMinDwellMs?: number;
   log?: LogFn;
   /** Time allowed to receive a request; uploads get the longer one (slow mobile links), everything else the short one. */
   timeouts?: { requestMs?: number; uploadMs?: number };
@@ -111,6 +116,7 @@ function closeFailure(err: unknown): { kind: string; status: number } {
   if (err instanceof HttpError) return { kind: err.code, status: err.status };
   if (err instanceof FieldErrors) return { kind: err.errors[0]?.code ?? "invalid_fields", status: err.status };
   if (err instanceof TripClosedError) return { kind: "trip_closed", status: 409 };
+  if (err instanceof StopsChangedError) return { kind: "stops_changed", status: 409 };
   if (err instanceof UpstreamError) return { kind: "upstream_unavailable", status: 503 };
   return { kind: "internal", status: 500 };
 }
@@ -245,6 +251,13 @@ export function createApp(deps: AppDeps): Server {
   let uploading = 0;
   /** Trips whose close is reading positions right now. */
   const closing = new Set<number>();
+  /**
+   * Stop writes and remito-stop link writes of a trip must not slip in while its close is reading positions: the close
+   * evaluates the stops and links it read first. Call before such a write; the close itself re-checks at commit.
+   */
+  function refuseWhileClosing(tripId: number): void {
+    if (closing.has(tripId)) throw new HttpError(409, "close_in_progress");
+  }
   const publicOrigin = new URL(deps.publicUrl).origin;
   const NOT_FOUND = new HttpError(404, "not_found");
 
@@ -517,7 +530,7 @@ export function createApp(deps: AppDeps): Server {
         log("warn", "docs.trip.close_failed", { ...base, kind: "aborted", status: STATUS_CLIENT_CLOSED, durationMs: durationMs() });
         return;
       }
-      log("info", "docs.trip.closed", { ...base, deviceId, durationMs: durationMs(), windows: done.windows, buckets: done.buckets, verdict: done.trip.verdict });
+      log("info", "docs.trip.closed", { ...base, deviceId, durationMs: durationMs(), windows: done.windows, buckets: done.buckets, verdict: done.trip.verdict, stops: done.stops });
       ctx.send(200, done.trip);
     } catch (err) {
       const failure = closeFailure(err);
@@ -531,12 +544,18 @@ export function createApp(deps: AppDeps): Server {
    * untouched. Step 2 (sync, one transaction): re-check the trip is open, read its CURRENT lines and write the frozen
    * result, re-evaluating only if the lines changed since they were read here.
    */
-  async function runClose(ctx: TripCtx, id: number, deviceId: number): Promise<{ trip: Trip; windows: number; buckets: number } | "client_gone"> {
+  async function runClose(ctx: TripCtx, id: number, deviceId: number): Promise<{ trip: Trip; windows: number; buckets: number; stops: Record<StopStatus, number> } | "client_gone"> {
     const trips = store.trips;
     const head = trips.get(id);
     if (!head) throw NOT_FOUND;
     if (head.closedAt !== null) throw new TripClosedError();
     const preLines = head.remitos.flatMap((r) => r.lines);
+    // The plan the close evaluates. It is re-read inside the write transaction and the close is refused if it moved.
+    const plan = { stops: trips.listStops(id), links: trips.remitoLinks(id) };
+    const planned: PlannedStop[] = plan.stops.map((s) => {
+      const parsed = parseWkt(s.area);
+      return { id: s.id, position: s.position, area: parsed.ok ? parsed.area : null };
+    });
     const { endedAt } = must(parseClose(await readJson(ctx.req), head.startedAt, now()));
     if (!deps.positions) throw new UpstreamError("positions reader not configured");
 
@@ -553,24 +572,34 @@ export function createApp(deps: AppDeps): Server {
     if (ctx.res.destroyed) onClose(); // it went away while the body was being read; "close" already fired
     let closed: Trip | null;
     let summary: TripSummary;
+    let counts: Record<StopStatus, number>;
     try {
       let finished: ReturnType<typeof finishAccumulator>;
+      let stopsFinished: ReturnType<typeof evaluateStops>;
       try {
-        const acc = await deps.positions.readTrip(ctx.cookie, deviceId, head.startedAt, endedAt, initAccumulator(head.startedAt, endedAt), foldWindow, gone.signal);
-        finished = finishAccumulator(acc);
+        // One pass over the positions feeds both accumulators; they share admitWindow, so both see the same fixes.
+        const initial = { trip: initAccumulator(head.startedAt, endedAt), stops: initStops(planned, head.startedAt, endedAt, deps.stopMinDwellMs === undefined ? {} : { minDwellMs: deps.stopMinDwellMs }) };
+        type Fold = typeof initial;
+        const fold = (acc: Fold, window: readonly PositionInput[]): Fold => ({ trip: foldWindow(acc.trip, window), stops: foldStops(acc.stops, window) });
+        const acc = await deps.positions.readTrip(ctx.cookie, deviceId, head.startedAt, endedAt, initial, fold, gone.signal);
+        finished = finishAccumulator(acc.trip);
+        stopsFinished = evaluateStops(acc.stops, finished.segments);
       } catch (err) {
         if (err instanceof PositionsError && err.kind === "aborted") return "client_gone";
         throw err;
       }
       summary = finished.summary;
-      // Heavy work (evaluation, summary serialization) happens here; the transaction only re-checks the lines.
-      closed = trips.close(id, ctx.session.id, closeBuilder(finished, endedAt, preLines));
+      const section = buildStopsSection(stopsFinished, plan.stops, plan.links);
+      counts = { visited: 0, not_visited: 0, insufficient_data: 0, unsupported_geometry: 0 };
+      for (const item of section.items) counts[item.status]++;
+      // Heavy work (evaluation, summary serialization) happens here; the transaction only re-checks lines and plan.
+      closed = trips.close(id, ctx.session.id, closeBuilder(finished, endedAt, preLines, section), plan);
     } finally {
       ctx.res.off("close", onClose);
       closing.delete(id);
     }
     if (!closed) throw NOT_FOUND;
-    return { trip: closed, windows: windowCount(Date.parse(head.startedAt), Date.parse(endedAt)), buckets: summary.temp.buckets.length };
+    return { trip: closed, windows: windowCount(Date.parse(head.startedAt), Date.parse(endedAt)), buckets: summary.temp.buckets.length, stops: counts };
   }
 
   async function patchRemito(ctx: TripCtx, rawId: string): Promise<void> {
@@ -583,6 +612,9 @@ export function createApp(deps: AppDeps): Server {
 
   async function deleteRemito(ctx: TripCtx, rawId: string): Promise<void> {
     const { id } = await resolveRemito(ctx, rawId);
+    // Deleting a linked remito changes the remito-stop links an in-flight close has already evaluated.
+    const tripId = store.trips.getRemito(id)?.tripId;
+    if (tripId !== undefined && store.trips.remitoLinks(tripId).some((l) => l.remitoId === id)) refuseWhileClosing(tripId);
     const removed = store.trips.removeRemito(id);
     if (!removed) throw NOT_FOUND;
     await dropRemitoFiles(removed.fileIds, { remitoId: id });
@@ -829,6 +861,7 @@ export function createApp(deps: AppDeps): Server {
       if (err instanceof FieldErrors) return send(err.status, { errors: err.errors });
       if (err instanceof TripOpenExistsError) return send(409, { error: "trip_open_exists" });
       if (err instanceof TripClosedError) return send(409, { error: "trip_closed" });
+      if (err instanceof StopsChangedError) return send(409, { error: "stops_changed" });
       if (err instanceof TooManyFilesError) return send(409, { error: "too_many_files" });
       if (err instanceof TripValidationError) return send(400, { error: err.code });
       if (err instanceof ValidationError) return send(400, { error: err.code });

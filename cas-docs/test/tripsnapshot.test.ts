@@ -227,6 +227,7 @@ test("overall decrease still reports distance_inconsistent", () => {
 
 /** 13 readings 5 minutes apart over an hour (full coverage) with the odometer rising 3000 m. */
 const closeInput = () => run(60, [Array.from({ length: 13 }, (_, i) => temp(i * 5, 5, { totalDistance: 1000 + i * 250 }))]);
+const NO_STOPS = { minDwellMinutes: 2, mergeGapMinutes: 10, outOfSequence: [], items: [] };
 const cold = (id: number, lo = 2, hi = 8) => ({ id, tempMin: lo, tempMax: hi });
 
 test("kmToMeters rounds to whole meters and keeps unknown distance unknown", () => {
@@ -238,7 +239,7 @@ test("kmToMeters rounds to whole meters and keeps unknown distance unknown", () 
 
 test("buildCloseData assembles the frozen record: verdict, distance, coverage, version and a typed snapshot", () => {
   const f = closeInput();
-  const data = buildCloseData(f, iso(60), [cold(1)]);
+  const data = buildCloseData(f, iso(60), [cold(1)], NO_STOPS);
   assert.equal(data.closedAt, iso(60));
   assert.equal(data.verdict, "compliant");
   assert.equal(data.distanceM, 3000);
@@ -246,20 +247,20 @@ test("buildCloseData assembles the frozen record: verdict, distance, coverage, v
   assert.equal(data.snapshotVersion, SNAPSHOT_VERSION);
   assert.deepEqual(JSON.parse(data.snapshot.summaryJson), JSON.parse(JSON.stringify(f.summary)));
   assert.deepEqual(data.snapshot.lines.map((l) => l.lineId), [1]);
-  const none = buildCloseData(f, iso(60), []);
+  const none = buildCloseData(f, iso(60), [], NO_STOPS);
   assert.equal(none.verdict, "not_applicable");
   assert.deepEqual(none.snapshot.lines, []);
 });
 
 test("buildCloseData keeps an unknown distance as null", () => {
   const f = run(60, [[temp(0, 5), temp(60, 5)]]);
-  assert.equal(buildCloseData(f, iso(60), []).distanceM, null);
+  assert.equal(buildCloseData(f, iso(60), [], NO_STOPS).distanceM, null);
 });
 
 test("closeBuilder reuses the pre-evaluated result when the lines did not change, and re-evaluates when they did", () => {
   const f = closeInput();
   const pre = [cold(1)];
-  const build = closeBuilder(f, iso(60), pre);
+  const build = closeBuilder(f, iso(60), pre, NO_STOPS);
   const same = build([cold(1)]);
   assert.equal(same.verdict, "compliant");
   assert.equal(same, build([cold(1)]), "unchanged lines return the same pre-built record");
@@ -287,4 +288,20 @@ test("admitWindow drops out-of-order fixes and duplicate ids across windows, wit
   assert.deepEqual(out.admitted.map((a) => a.p.id), [5, 6]);
   assert.deepEqual(out.cursor, { lastFixMs: T0 + 11 * MIN, lastIds: [6] });
   assert.deepEqual(cursor, { lastFixMs: T0 + 10 * MIN, lastIds: [4] });
+});
+
+test("SNAPSHOT_VERSION is 2 and buildCloseData writes the stops section it is given, empty or not", () => {
+  assert.equal(SNAPSHOT_VERSION, 2);
+  const f = closeInput();
+  const data = buildCloseData(f, iso(60), [], NO_STOPS);
+  assert.equal(data.snapshotVersion, 2);
+  assert.deepEqual(data.snapshot.stops, NO_STOPS);
+});
+
+test("closeBuilder keeps the stops section and re-evaluates only the lines", () => {
+  const f = closeInput();
+  const section = { minDwellMinutes: 5, mergeGapMinutes: 10, outOfSequence: [], items: [] };
+  const build = closeBuilder(f, iso(60), [cold(1)], section);
+  assert.equal(build([cold(1, 10, 14)]).snapshot.stops, section);
+  assert.equal(build([cold(1)]).snapshot.stops, section);
 });

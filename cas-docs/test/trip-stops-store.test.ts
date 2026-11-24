@@ -8,6 +8,7 @@ import {
   MAX_STOPS,
   StopDuplicateError,
   StopHasRemitosError,
+  StopsChangedError,
   TooManyStopsError,
   TripClosedError,
   type StopInput,
@@ -281,4 +282,57 @@ test("the trigger keeps a linked stop on its trip: moving it is refused, an unli
   move(free.id);
   assert.deepEqual(t.listStops(a.id).map((s) => s.id), [linked.id]);
   assert.deepEqual(t.listStops(b.id).map((s) => s.id), [free.id]);
+});
+
+const data = (over: Partial<import("../src/trips-store").CloseData> = {}): import("../src/trips-store").CloseData => ({
+  closedAt: "2026-10-28T18:00:00.000Z",
+  verdict: "not_applicable",
+  distanceM: null,
+  coverage: null,
+  snapshot: { summaryJson: "{}", lines: [], stops: { minDwellMinutes: 2, mergeGapMinutes: 10, outOfSequence: [], items: [] } },
+  snapshotVersion: 2,
+  ...over,
+});
+
+test("close persists the stops section inside the snapshot", () => {
+  const { t } = mk();
+  const trip = open(t);
+  const done = t.close(trip.id, 9, () => data())!;
+  assert.deepEqual(done.snapshot, { summary: {}, lines: [], stops: { minDwellMinutes: 2, mergeGapMinutes: 10, outOfSequence: [], items: [] } });
+  assert.equal(done.snapshotVersion, 2);
+});
+
+test("close with an expected plan: same plan commits, any difference is stops_changed and writes nothing", () => {
+  const { t } = mk();
+  const trip = open(t);
+  const a = t.addStop(trip.id, stop(1), 9, NOW)!;
+  const b = t.addStop(trip.id, stop(2), 9, NOW)!;
+  const r = remito(t, trip.id);
+  t.setRemitoStop(r.id, a.id);
+  const plan = () => ({ stops: t.listStops(trip.id), links: t.remitoLinks(trip.id) });
+  const before = plan();
+
+  t.addStop(trip.id, stop(3), 9, NOW);
+  assert.throws(() => t.close(trip.id, 9, () => data(), before), StopsChangedError);
+  t.removeStop(trip.id, t.listStops(trip.id)[2]!.id);
+  t.reorderStops(trip.id, [b.id, a.id]);
+  assert.throws(() => t.close(trip.id, 9, () => data(), before), StopsChangedError);
+  t.reorderStops(trip.id, [a.id, b.id]);
+  t.setRemitoStop(r.id, b.id);
+  assert.throws(() => t.close(trip.id, 9, () => data(), before), StopsChangedError);
+  t.setRemitoStop(r.id, a.id);
+  assert.equal(t.get(trip.id)!.closedAt, null, "nothing written by the refused closes");
+
+  assert.ok(t.close(trip.id, 9, () => data(), plan()));
+  assert.notEqual(t.get(trip.id)!.closedAt, null);
+});
+
+test("close builds inside the transaction: a build that throws leaves the trip open, and the plan check runs before build", () => {
+  const { t } = mk();
+  const trip = open(t);
+  const before = { stops: t.listStops(trip.id), links: t.remitoLinks(trip.id) };
+  t.addStop(trip.id, stop(1), 9, NOW);
+  let built = false;
+  assert.throws(() => t.close(trip.id, 9, () => ((built = true), data()), before), StopsChangedError);
+  assert.equal(built, false);
 });
