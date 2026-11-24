@@ -1,4 +1,4 @@
-import { ClipboardList, FileClock, History, Hourglass, Link2, MoreHorizontal, Radio, ShieldCheck, Users, WifiOff } from 'lucide-react'
+import { ClipboardList, FileClock, History, Hourglass, Link2, MoreHorizontal, Radio, Route, ShieldCheck, Users, WifiOff } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { isUnreachable } from '@/api'
@@ -35,6 +35,7 @@ const NAV_ICONS: Record<NavPath, React.ReactNode> = {
   '/history': <History />,
   '/reports': <ClipboardList />,
   '/fleet': <Users />,
+  '/trips': <Route />,
   '/shared': <Link2 />,
   '/expiries': <FileClock />,
   '/esperando': <Hourglass />,
@@ -46,7 +47,7 @@ export function AppShell() {
   const user = useSession().data
   const initial = useLiveConnection()
   usePushRefresh()
-  const { inline, more } = navLayout(NAV, !!user?.admin)
+  const { inline, more } = navLayout(NAV, { isAdmin: !!user?.admin, casTrips: !!user?.casTrips })
   const { pinned, spill } = splitForPhone(inline, PHONE_INLINE)
   useAlertSound()
 
