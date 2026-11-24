@@ -1,0 +1,448 @@
+import type { DatabaseSync } from "node:sqlite";
+
+/** Most proof files one remito can hold. */
+export const MAX_REMITO_FILES = 10;
+
+const LIMITS = { notes: 500, number: 64, customer: 120, destination: 120, product: 120, unit: 16, lot: 64 } as const;
+
+export class TripOpenExistsError extends Error {}
+export class TripClosedError extends Error {}
+export class TooManyFilesError extends Error {}
+
+export class TripValidationError extends Error {
+  constructor(readonly code: "invalid_field" | "invalid_range" | "invalid_lines", message: string) {
+    super(message);
+  }
+}
+
+export interface RemitoFile {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  uploadedAt: string;
+}
+
+export interface RemitoLine {
+  id: number;
+  position: number;
+  product: string;
+  quantity: number;
+  unit: string | null;
+  lot: string | null;
+  tempMin: number | null;
+  tempMax: number | null;
+  /** A line with a required range is cold-chain. */
+  coldChain: boolean;
+}
+
+export interface Remito {
+  id: number;
+  tripId: number;
+  number: string;
+  customer: string;
+  destination: string | null;
+  notes: string | null;
+  lines: RemitoLine[];
+  files: RemitoFile[];
+  createdAt: string;
+  createdBy: number | null;
+  updatedAt: string | null;
+  updatedBy: number | null;
+}
+
+export type TripVerdict = "compliant" | "deviation" | "no_data" | "not_applicable";
+
+export interface TripHeader {
+  id: number;
+  deviceId: number;
+  startedAt: string;
+  closedAt: string | null;
+  notes: string | null;
+  verdict: TripVerdict | null;
+  distanceM: number | null;
+  coverage: number | null;
+  snapshotVersion: number | null;
+  createdAt: string;
+  createdBy: number | null;
+  closedBy: number | null;
+  updatedAt: string | null;
+  updatedBy: number | null;
+}
+
+export interface Trip extends TripHeader {
+  /** Frozen evidence written at close; `null` while the trip is open. */
+  snapshot: unknown;
+  remitos: Remito[];
+}
+
+export interface LineInput {
+  product: string;
+  quantity: number;
+  unit?: string | null;
+  lot?: string | null;
+  tempMin?: number | null;
+  tempMax?: number | null;
+}
+
+export interface RemitoInput {
+  number: string;
+  customer: string;
+  destination?: string | null;
+  notes?: string | null;
+  lines?: LineInput[];
+}
+
+export interface RemitoPatch {
+  number?: string;
+  customer?: string;
+  destination?: string | null;
+  notes?: string | null;
+  /** `undefined` keeps the lines, an array replaces them all. */
+  lines?: LineInput[];
+}
+
+export interface OpenInput {
+  deviceId: number;
+  startedAt: string;
+  userId: number | null;
+  notes?: string | null;
+}
+
+interface TripRow {
+  id: number;
+  device_id: number;
+  started_at: string;
+  closed_at: string | null;
+  notes: string | null;
+  verdict: TripVerdict | null;
+  distance_m: number | null;
+  coverage: number | null;
+  snapshot: string | null;
+  snapshot_version: number | null;
+  created_at: string;
+  created_by: number | null;
+  closed_by: number | null;
+  updated_at: string | null;
+  updated_by: number | null;
+}
+
+interface RemitoRow {
+  id: number;
+  trip_id: number;
+  number: string;
+  customer: string;
+  destination: string | null;
+  notes: string | null;
+  created_at: string;
+  created_by: number | null;
+  updated_at: string | null;
+  updated_by: number | null;
+}
+
+interface LineRow {
+  id: number;
+  position: number;
+  product: string;
+  quantity: number;
+  unit: string | null;
+  lot: string | null;
+  temp_min: number | null;
+  temp_max: number | null;
+}
+
+interface FileRow {
+  file_id: string;
+  name: string | null;
+  mime: string | null;
+  size: number | null;
+  uploaded_at: string;
+}
+
+function toHeader(r: TripRow): TripHeader {
+  return {
+    id: r.id,
+    deviceId: r.device_id,
+    startedAt: r.started_at,
+    closedAt: r.closed_at,
+    notes: r.notes,
+    verdict: r.verdict,
+    distanceM: r.distance_m,
+    coverage: r.coverage,
+    snapshotVersion: r.snapshot_version,
+    createdAt: r.created_at,
+    createdBy: r.created_by,
+    closedBy: r.closed_by,
+    updatedAt: r.updated_at,
+    updatedBy: r.updated_by,
+  };
+}
+
+/** Trims and bounds a free-text field; blank becomes null, or a ValidationError when the field is required. */
+function text(field: keyof typeof LIMITS, value: unknown, required = false): string | null {
+  if (value !== null && value !== undefined && typeof value !== "string") throw new TripValidationError("invalid_field", `${field} must be a string`);
+  const v = (value ?? "").trim();
+  if (v === "") {
+    if (required) throw new TripValidationError("invalid_field", `${field} is required`);
+    return null;
+  }
+  if ([...v].length > LIMITS[field]) throw new TripValidationError("invalid_field", `${field} is longer than ${LIMITS[field]} characters`);
+  return v;
+}
+
+interface CleanLine {
+  product: string;
+  quantity: number;
+  unit: string | null;
+  lot: string | null;
+  tempMin: number | null;
+  tempMax: number | null;
+}
+
+function cleanLine(l: LineInput): CleanLine {
+  const bad = (m: string) => new TripValidationError("invalid_lines", m);
+  const product = text("product", l.product, false);
+  if (product === null) throw bad("product is required");
+  if (typeof l.quantity !== "number" || !Number.isFinite(l.quantity) || l.quantity <= 0) throw bad("quantity must be a number greater than 0");
+  const min = l.tempMin ?? null;
+  const max = l.tempMax ?? null;
+  if ((min === null) !== (max === null)) throw bad("tempMin and tempMax must be given together");
+  if (min !== null && max !== null) {
+    if (typeof min !== "number" || typeof max !== "number" || !Number.isFinite(min) || !Number.isFinite(max)) throw bad("the range must be numeric");
+    if (min > max) throw new TripValidationError("invalid_range", "tempMin must be less than or equal to tempMax");
+  }
+  return { product, quantity: l.quantity, unit: text("unit", l.unit), lot: text("lot", l.lot), tempMin: min, tempMax: max };
+}
+
+/**
+ * Trips, remitos, lines and proof files. Shares the connection of `DocsStore` (one file, one `VACUUM INTO` backup).
+ * Children are deleted explicitly inside a transaction, never through cascades, so callers get the file ids to drop.
+ * Every write to a closed trip throws `TripClosedError`.
+ */
+export class TripsStore {
+  constructor(private readonly db: DatabaseSync) {}
+
+  private tx<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const out = fn();
+      this.db.exec("COMMIT");
+      return out;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // keep the original error
+      }
+      throw err;
+    }
+  }
+
+  private tripRow(id: number): TripRow | undefined {
+    return this.db.prepare("SELECT * FROM trips WHERE id = ?").get(id) as TripRow | undefined;
+  }
+
+  /** The trip row, or throws when it is closed. Null when it does not exist. */
+  private openTripRow(id: number): TripRow | null {
+    const r = this.tripRow(id);
+    if (!r) return null;
+    if (r.closed_at !== null) throw new TripClosedError();
+    return r;
+  }
+
+  private remitoRow(id: number): RemitoRow | undefined {
+    return this.db.prepare("SELECT * FROM remitos WHERE id = ?").get(id) as RemitoRow | undefined;
+  }
+
+  private remitoFrom(r: RemitoRow): Remito {
+    const lines = this.db.prepare("SELECT * FROM remito_lines WHERE remito_id = ? ORDER BY position, id").all(r.id) as unknown as LineRow[];
+    const files = this.db.prepare("SELECT * FROM remito_files WHERE remito_id = ? ORDER BY id").all(r.id) as unknown as FileRow[];
+    return {
+      id: r.id,
+      tripId: r.trip_id,
+      number: r.number,
+      customer: r.customer,
+      destination: r.destination,
+      notes: r.notes,
+      lines: lines.map((l) => ({
+        id: l.id,
+        position: l.position,
+        product: l.product,
+        quantity: l.quantity,
+        unit: l.unit,
+        lot: l.lot,
+        tempMin: l.temp_min,
+        tempMax: l.temp_max,
+        coldChain: l.temp_min !== null,
+      })),
+      files: files.map((f) => ({ id: f.file_id, name: f.name ?? "", mime: f.mime ?? "", size: f.size ?? 0, uploadedAt: f.uploaded_at })),
+      createdAt: r.created_at,
+      createdBy: r.created_by,
+      updatedAt: r.updated_at,
+      updatedBy: r.updated_by,
+    };
+  }
+
+  private insertLines(remitoId: number, lines: CleanLine[]): void {
+    const ins = this.db.prepare(
+      "INSERT INTO remito_lines(remito_id, position, product, quantity, unit, lot, temp_min, temp_max) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    );
+    lines.forEach((l, i) => ins.run(remitoId, i, l.product, l.quantity, l.unit, l.lot, l.tempMin, l.tempMax));
+  }
+
+  private fileIdsOfRemito(remitoId: number): string[] {
+    return (this.db.prepare("SELECT file_id FROM remito_files WHERE remito_id = ? ORDER BY id").all(remitoId) as { file_id: string }[]).map((r) => r.file_id);
+  }
+
+  /** Deletes a remito's lines, files and row; returns the file ids so the caller can drop them from disk. */
+  private deleteRemito(remitoId: number): string[] {
+    const fileIds = this.fileIdsOfRemito(remitoId);
+    this.db.prepare("DELETE FROM remito_files WHERE remito_id = ?").run(remitoId);
+    this.db.prepare("DELETE FROM remito_lines WHERE remito_id = ?").run(remitoId);
+    this.db.prepare("DELETE FROM remitos WHERE id = ?").run(remitoId);
+    return fileIds;
+  }
+
+  open(input: OpenInput, now: Date): Trip {
+    const notes = text("notes", input.notes);
+    try {
+      const res = this.db
+        .prepare("INSERT INTO trips(device_id, started_at, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?)")
+        .run(input.deviceId, input.startedAt, notes, now.toISOString(), input.userId);
+      return this.get(Number(res.lastInsertRowid))!;
+    } catch (err) {
+      if (/UNIQUE constraint failed: trips\.device_id/.test(String((err as Error).message))) throw new TripOpenExistsError();
+      throw err;
+    }
+  }
+
+  get(id: number): Trip | null {
+    const r = this.tripRow(id);
+    if (!r) return null;
+    const remitos = (this.db.prepare("SELECT * FROM remitos WHERE trip_id = ? ORDER BY id").all(id) as unknown as RemitoRow[]).map((x) => this.remitoFrom(x));
+    return { ...toHeader(r), snapshot: r.snapshot === null ? null : JSON.parse(r.snapshot), remitos };
+  }
+
+  /** Device of a trip, for the visibility check. Null when the trip does not exist. */
+  deviceIdOf(id: number): number | null {
+    return this.tripRow(id)?.device_id ?? null;
+  }
+
+  /** Device of the trip a remito belongs to. */
+  deviceIdOfRemito(remitoId: number): number | null {
+    const r = this.db.prepare("SELECT t.device_id FROM remitos r JOIN trips t ON t.id = r.trip_id WHERE r.id = ?").get(remitoId) as
+      | { device_id: number }
+      | undefined;
+    return r?.device_id ?? null;
+  }
+
+  /** Newest first; headers only (no snapshot, no remito detail). */
+  list(deviceId: number): (TripHeader & { remitoCount: number })[] {
+    const rows = this.db
+      .prepare(
+        "SELECT t.*, (SELECT COUNT(*) FROM remitos r WHERE r.trip_id = t.id) AS remito_count FROM trips t WHERE t.device_id = ? ORDER BY t.started_at DESC, t.id DESC",
+      )
+      .all(deviceId) as unknown as (TripRow & { remito_count: number })[];
+    return rows.map((r) => ({ ...toHeader(r), remitoCount: r.remito_count }));
+  }
+
+  /** Open trips only. `null` clears the notes. */
+  patchNotes(id: number, notes: string | null, userId: number | null, now: Date): Trip | null {
+    if (!this.openTripRow(id)) return null;
+    const clean = text("notes", notes);
+    this.db.prepare("UPDATE trips SET notes = ?, updated_at = ?, updated_by = ? WHERE id = ?").run(clean, now.toISOString(), userId, id);
+    return this.get(id);
+  }
+
+  /** Discards an open trip with everything under it. Returns the file ids to drop, or null if the trip is gone. */
+  remove(id: number): { fileIds: string[] } | null {
+    return this.tx(() => {
+      if (!this.openTripRow(id)) return null;
+      const fileIds: string[] = [];
+      for (const r of this.db.prepare("SELECT id FROM remitos WHERE trip_id = ?").all(id) as { id: number }[]) fileIds.push(...this.deleteRemito(r.id));
+      this.db.prepare("DELETE FROM trips WHERE id = ?").run(id);
+      return { fileIds };
+    });
+  }
+
+  getRemito(id: number): Remito | null {
+    const r = this.remitoRow(id);
+    return r ? this.remitoFrom(r) : null;
+  }
+
+  addRemito(tripId: number, input: RemitoInput, userId: number | null, now: Date): Remito | null {
+    return this.tx(() => {
+      if (!this.openTripRow(tripId)) return null;
+      const number = text("number", input.number, true)!;
+      const customer = text("customer", input.customer, true)!;
+      const destination = text("destination", input.destination);
+      const notes = text("notes", input.notes);
+      const lines = (input.lines ?? []).map(cleanLine);
+      const res = this.db
+        .prepare("INSERT INTO remitos(trip_id, number, customer, destination, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(tripId, number, customer, destination, notes, now.toISOString(), userId);
+      const id = Number(res.lastInsertRowid);
+      this.insertLines(id, lines);
+      return this.getRemito(id);
+    });
+  }
+
+  /** `undefined` keeps a field, `null` clears an optional one; `lines` replaces the whole set atomically. */
+  updateRemito(id: number, patch: RemitoPatch, userId: number | null, now: Date): Remito | null {
+    return this.tx(() => {
+      const cur = this.remitoRow(id);
+      if (!cur) return null;
+      this.openTripRow(cur.trip_id);
+      const number = patch.number === undefined ? cur.number : text("number", patch.number, true)!;
+      const customer = patch.customer === undefined ? cur.customer : text("customer", patch.customer, true)!;
+      const destination = patch.destination === undefined ? cur.destination : text("destination", patch.destination);
+      const notes = patch.notes === undefined ? cur.notes : text("notes", patch.notes);
+      const lines = patch.lines === undefined ? undefined : patch.lines.map(cleanLine);
+      this.db
+        .prepare("UPDATE remitos SET number = ?, customer = ?, destination = ?, notes = ?, updated_at = ?, updated_by = ? WHERE id = ?")
+        .run(number, customer, destination, notes, now.toISOString(), userId, id);
+      if (lines) {
+        this.db.prepare("DELETE FROM remito_lines WHERE remito_id = ?").run(id);
+        this.insertLines(id, lines);
+      }
+      return this.getRemito(id);
+    });
+  }
+
+  /** Returns the file ids to drop, or null if the remito is gone. */
+  removeRemito(id: number): { fileIds: string[] } | null {
+    return this.tx(() => {
+      const cur = this.remitoRow(id);
+      if (!cur) return null;
+      this.openTripRow(cur.trip_id);
+      return { fileIds: this.deleteRemito(id) };
+    });
+  }
+
+  /** Links an already stored file. Null when the remito is gone. */
+  addFile(remitoId: number, file: Omit<RemitoFile, "uploadedAt">, userId: number | null, now: Date): RemitoFile | null {
+    return this.tx(() => {
+      const cur = this.remitoRow(remitoId);
+      if (!cur) return null;
+      this.openTripRow(cur.trip_id);
+      const n = (this.db.prepare("SELECT COUNT(*) AS n FROM remito_files WHERE remito_id = ?").get(remitoId) as { n: number }).n;
+      if (n >= MAX_REMITO_FILES) throw new TooManyFilesError();
+      const at = now.toISOString();
+      this.db
+        .prepare("INSERT INTO remito_files(remito_id, file_id, name, mime, size, uploaded_at, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(remitoId, file.id, file.name, file.mime, file.size, at, userId);
+      return { ...file, uploadedAt: at };
+    });
+  }
+
+  /** Unlinks a file; returns its id so the caller can drop it, or null if it was not attached to this remito. */
+  removeFile(remitoId: number, fileId: string): string | null {
+    return this.tx(() => {
+      const cur = this.remitoRow(remitoId);
+      if (!cur) return null;
+      this.openTripRow(cur.trip_id);
+      const res = this.db.prepare("DELETE FROM remito_files WHERE remito_id = ? AND file_id = ?").run(remitoId, fileId);
+      return res.changes > 0 ? fileId : null;
+    });
+  }
+}
