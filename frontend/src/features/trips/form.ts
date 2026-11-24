@@ -54,6 +54,23 @@ export function validateOpenTrip(form: OpenTripForm, now: Date): FormErrors {
   return errors
 }
 
+export interface OpenTripDialogValues {
+  /** Selected unit id as typed in the select, '' when none */
+  deviceId: string
+  /** Raw datetime-local value, '' for "now" */
+  startedAtLocal: string
+  notes: string
+  stopIds: number[]
+}
+
+/** Everything the open-trip dialog checks before sending. Unsupported geofences are NOT an error: they only warn. */
+export function validateOpenTripDialog(v: OpenTripDialogValues, now: Date): FormErrors {
+  const errors = validateOpenTrip({ startedAt: localInputToIso(v.startedAtLocal) ?? '', stopIds: v.stopIds }, now)
+  if (v.deviceId === '') errors.deviceId = 'Elegí una unidad.'
+  if (length(v.notes) > LIMITS.notes) errors.notes = `Máximo ${LIMITS.notes} caracteres.`
+  return errors
+}
+
 export interface LineForm {
   product: string
   quantity: string

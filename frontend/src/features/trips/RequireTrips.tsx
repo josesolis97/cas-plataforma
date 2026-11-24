@@ -22,7 +22,7 @@ function NoTripsAccess() {
 }
 
 /** Renders `children` only for a user with casTrips; nothing below it mounts (so no trip request is made) otherwise */
-export function TripsGate({ user, children }: { user: Pick<User, 'casTrips'> | undefined; children: ReactNode }) {
+export function TripsGate({ user, children }: { user: Pick<User, 'casTrips'> | null | undefined; children: ReactNode }) {
   if (!user?.casTrips) return <NoTripsAccess />
   return children
 }

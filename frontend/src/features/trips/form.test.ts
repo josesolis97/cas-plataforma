@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  emptyLine, emptyRemitoForm, moveItem, LIMITS, localInputToIso, MAX_LINES, MAX_QUANTITY, MAX_STOPS, parseDecimal, toRemitoInput, validateOpenTrip, validateRemito,
+  emptyLine, emptyRemitoForm, moveItem, LIMITS, localInputToIso, MAX_LINES, MAX_QUANTITY, MAX_STOPS, parseDecimal, toRemitoInput, validateOpenTrip, validateOpenTripDialog, validateRemito,
   type LineForm, type RemitoForm,
 } from './form'
 
@@ -152,5 +152,29 @@ describe('moveItem', () => {
     expect(moveItem([1, 2, 3], 1, 1)).toEqual([1, 2, 3])
     expect(moveItem([1, 2, 3], -1, 1)).toEqual([1, 2, 3])
     expect(moveItem([1, 2, 3], 0, 3)).toEqual([1, 2, 3])
+  })
+})
+
+describe('validateOpenTripDialog', () => {
+  const ok = { deviceId: '7', startedAtLocal: '', notes: '', stopIds: [] as number[] }
+
+  it('accepts a unit with everything else left blank', () => {
+    expect(validateOpenTripDialog(ok, NOW)).toEqual({})
+  })
+
+  it('asks for the unit', () => {
+    expect(validateOpenTripDialog({ ...ok, deviceId: '' }, NOW)).toEqual({ deviceId: 'Elegí una unidad.' })
+  })
+
+  it('reuses the start and stops rules with the same messages', () => {
+    const future = new Date(NOW.getTime() + 2 * H)
+    const local = `${future.getFullYear()}-${String(future.getMonth() + 1).padStart(2, '0')}-${String(future.getDate()).padStart(2, '0')}T${String(future.getHours()).padStart(2, '0')}:${String(future.getMinutes()).padStart(2, '0')}`
+    expect(validateOpenTripDialog({ ...ok, startedAtLocal: local }, NOW).startedAt).toMatch(/futuro/)
+    expect(validateOpenTripDialog({ ...ok, stopIds: [1, 1] }, NOW).stops).toMatch(/repetidas/)
+  })
+
+  it('limits the notes in characters', () => {
+    expect(validateOpenTripDialog({ ...ok, notes: 'x'.repeat(LIMITS.notes) }, NOW)).toEqual({})
+    expect(validateOpenTripDialog({ ...ok, notes: 'x'.repeat(LIMITS.notes + 1) }, NOW).notes).toMatch(/500/)
   })
 })
