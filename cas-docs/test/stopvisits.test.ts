@@ -347,3 +347,64 @@ test("two stops first reached at the same instant are not flagged out of sequenc
   assert.equal(rs[0]!.firstArrival, rs[1]!.firstArrival);
   assert.deepEqual(rs.map((r) => r.outOfSequence), [false, false]);
 });
+
+// --- accumulator purity and proximity box ---
+
+const M_PER_DEG = (6378137 * Math.PI) / 180;
+const dLatOf = (m: number) => m / M_PER_DEG;
+const dLonOf = (m: number, lat: number) => m / (M_PER_DEG * Math.cos((lat * Math.PI) / 180));
+const square = (lat: number, lon: number, halfM: number): Area => ({
+  shape: "polygon",
+  ring: [
+    { lat: lat - dLatOf(halfM), lon: lon - dLonOf(halfM, lat) },
+    { lat: lat - dLatOf(halfM), lon: lon + dLonOf(halfM, lat) },
+    { lat: lat + dLatOf(halfM), lon: lon + dLonOf(halfM, lat) },
+    { lat: lat + dLatOf(halfM), lon: lon - dLonOf(halfM, lat) },
+    { lat: lat - dLatOf(halfM), lon: lon - dLonOf(halfM, lat) },
+  ],
+});
+
+test("foldStops is pure: the input accumulator is untouched and results share no state with it", () => {
+  const acc0 = foldStops(initStops([stop(1, circle())], iso(0), iso(60)), [far(0), inS(5), inS(10)]);
+  assert.equal(acc0.states[0]!.visits.length, 1);
+  const snap = structuredClone(acc0);
+  const win = [inS(12), inS(14)];
+  const more = foldStops(acc0, win);
+  const gone = foldStops(acc0, [far(20)]);
+  assert.deepEqual(acc0, snap);
+  for (const r of [more, gone]) {
+    assert.notEqual(r.states, acc0.states);
+    assert.notEqual(r.states[0], acc0.states[0]);
+    assert.notEqual(r.states[0]!.visits, acc0.states[0]!.visits);
+  }
+  assert.deepEqual(foldStops(acc0, win), more);
+  assert.deepEqual(acc0, snap);
+});
+
+for (const lat of [S_LAT, -38]) {
+  test(`polygon proximity box at lat ${lat}: a gap ending 150 m and 199 m beyond the edge is insufficient, 260 m is not`, () => {
+    const lon = LON;
+    const poly = square(lat, lon, 50);
+    const topEdge = lat + dLatOf(50); // north: the side away from the (south) pole
+    const status = (edgeDistM: number) => {
+      const b = topEdge + dLatOf(edgeDistM);
+      const a = topEdge + dLatOf(5000);
+      const fixes = [fix(0, a, lon), fix(15, b, lon), fix(20, a, lon), fix(25, a, lon), fix(30, a, lon)];
+      return one(poly, 30, fixes).status;
+    };
+    assert.equal(status(150), "insufficient_data");
+    assert.equal(status(199), "insufficient_data");
+    assert.equal(status(260), "not_visited");
+  });
+}
+
+test("circle proximity box on the longitude axis: a gap ending 150 m due east of the edge is insufficient", () => {
+  const lat = -38;
+  const c = circle(lat, LON, 100);
+  const east = (m: number) => LON + dLonOf(m, lat);
+  const a = east(5000);
+  const near = one(c, 30, [fix(0, lat, a), fix(15, lat, east(250)), fix(20, lat, a), fix(25, lat, a), fix(30, lat, a)]);
+  assert.equal(near.status, "insufficient_data");
+  const farOff = one(c, 30, [fix(0, lat, a), fix(15, lat, east(100 + 260)), fix(20, lat, a), fix(25, lat, a), fix(30, lat, a)]);
+  assert.equal(farOff.status, "not_visited");
+});
