@@ -268,7 +268,7 @@ test("stop temperature summarizes the stay window from the trip segments", () =>
   assert.ok(result.temp);
   assert.equal(result.temp.min, 3);
   assert.equal(result.temp.max, 5);
-  assert.equal(result.temp.samples > 0, true);
+  assert.equal(result.temp.segments > 0, true);
   assert.equal(result.temp.avg !== null && result.temp.avg > 3.9 && result.temp.avg < 4.2, true);
   assert.equal(result.temp.gapMinutes, 0);
 });
@@ -276,7 +276,7 @@ test("stop temperature summarizes the stay window from the trip segments", () =>
 test("stop temperature with only junk readings has no data", () => {
   const { result } = withTemps(["0000", "0000", "0000"]);
   assert.equal(result.status, "visited");
-  assert.deepEqual(result.temp, { samples: 0, min: null, max: null, avg: null, gapMinutes: result.temp!.gapMinutes });
+  assert.deepEqual(result.temp, { segments: 0, min: null, max: null, avg: null, gapMinutes: result.temp!.gapMinutes });
   assert.equal(result.temp!.gapMinutes > 0, true);
 });
 
@@ -289,4 +289,36 @@ test("unvisited stops carry no temperature", () => {
   const trip = initAccumulator(iso(0), iso(30));
   const st = foldStops(initStops([stop(1, circle())], iso(0), iso(30)), [far(0), far(5)]);
   assert.equal(evaluateStops(st, finishAccumulator(trip).segments).stops[0]!.temp, null);
+});
+
+test("performance: a week of 60k fixes against 25 sixty-vertex polygons stays bounded", () => {
+  const WEEK_MS = 7 * 24 * 60 * MIN;
+  const N = 60_000;
+  const base = { lat: -34.6, lon: -58.4 };
+  const stops: PlannedStop[] = [];
+  for (let k = 0; k < 25; k++) {
+    const cLat = base.lat + (Math.floor(k / 5) - 2) * 0.01;
+    const cLon = base.lon + ((k % 5) - 2) * 0.012;
+    const ring = Array.from({ length: 60 }, (_, v) => {
+      const ang = (2 * Math.PI * v) / 60;
+      const r = 0.0012 * (1 + 0.2 * Math.sin(5 * ang));
+      return { lat: cLat + r * Math.sin(ang), lon: cLon + r * Math.cos(ang) };
+    });
+    stops.push(stop(k + 1, { shape: "polygon", ring }));
+  }
+  const fixes: PositionInput[] = Array.from({ length: N }, (_, i) => ({
+    id: 1_000_000 + i,
+    fixTime: new Date(T0 + Math.floor((i * WEEK_MS) / N)).toISOString(),
+    latitude: base.lat + 0.03 * Math.sin(i / 700),
+    longitude: base.lon + 0.04 * Math.sin(i / 530),
+  }));
+  const started = performance.now();
+  let acc = initStops(stops, iso(0), new Date(T0 + WEEK_MS).toISOString());
+  for (let i = 0; i < N; i += 1000) acc = foldStops(acc, fixes.slice(i, i + 1000));
+  const out = finishStops(acc).stops;
+  const elapsed = performance.now() - started;
+  console.log(`stopvisits perf: ${elapsed.toFixed(0)} ms`);
+  assert.equal(out.length, 25);
+  assert.equal(out.some((r) => r.status === "visited"), true);
+  assert.ok(elapsed < 1500, `took ${elapsed.toFixed(0)} ms`);
 });

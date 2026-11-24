@@ -2,7 +2,7 @@
 // out-of-sequence flags and an informational temperature summary. No I/O; composable with the trip accumulator in the
 // same pass (both share admitWindow, so both see the same admitted fixes).
 
-import { distanceToAreaMeters, pointToSegmentMeters } from "./geo";
+import { contains, distanceToAreaMeters, pointToSegmentMeters } from "./geo";
 import { admitWindow, type PositionInput, type WindowCursor } from "./tripsnapshot";
 import type { Area } from "./wkt";
 
@@ -39,11 +39,11 @@ export interface StopVisit {
 }
 
 export interface StopTemp {
-  /** Held-value segments overlapping the stay windows; 0 means no valid reading ("Sin datos"). */
-  samples: number;
+  /** Held-value segments overlapping the stay windows (not raw readings); 0 means no valid reading ("Sin datos"). */
+  segments: number;
   min: number | null;
   max: number | null;
-  /** Time-weighted average over the covered part of the stay windows. */
+  /** Time-weighted average (each held value weighted by the time it was held) over the covered part of the stay windows. */
   avg: number | null;
   gapMinutes: number;
 }
@@ -73,14 +73,56 @@ interface RawVisit {
   arrivalClipped: boolean;
 }
 
+/** Lat/lon bounding box. */
+interface Box {
+  minLat: number;
+  maxLat: number;
+  minLon: number;
+  maxLon: number;
+}
+
 interface StopState {
   readonly stop: PlannedStop;
+  /** The area expanded by PROXIMITY_M; a fix outside it is definitively outside and far. Null without an area. */
+  readonly box: Box | null;
   readonly visits: readonly RawVisit[];
   /** The previous usable fix was inside the area. */
   readonly inside: boolean;
   /** Some gap could have hidden a stay at this stop. */
   readonly gapNear: boolean;
 }
+
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+type MutableState = Omit<Mutable<StopState>, "visits"> & { visits: RawVisit[] };
+
+const M_PER_DEG_LAT = (EARTH_RADIUS_M * Math.PI) / 180;
+/** Safety factor so the planar degree conversion never under-covers the exact (haversine/planar) distances. */
+const BOX_MARGIN = 1.05;
+
+/** Bounding box of the area expanded by PROXIMITY_M (conservative: wider than the exact proximity region). */
+function expandedBox(area: Area): Box {
+  let minLat: number, maxLat: number, minLon: number, maxLon: number, pad: number;
+  if (area.shape === "circle") {
+    pad = area.radiusM + PROXIMITY_M;
+    minLat = maxLat = area.lat;
+    minLon = maxLon = area.lon;
+  } else {
+    pad = PROXIMITY_M;
+    minLat = Math.min(...area.ring.map((v) => v.lat));
+    maxLat = Math.max(...area.ring.map((v) => v.lat));
+    minLon = Math.min(...area.ring.map((v) => v.lon));
+    maxLon = Math.max(...area.ring.map((v) => v.lon));
+  }
+  const dLat = (pad * BOX_MARGIN) / M_PER_DEG_LAT;
+  // Longitude degrees shrink with latitude: use the box edge nearest a pole (smallest cos) to stay conservative.
+  const cos = Math.cos(toRad(Math.min(89, Math.max(Math.abs(minLat), Math.abs(maxLat)) + dLat)));
+  const dLon = (pad * BOX_MARGIN) / (M_PER_DEG_LAT * cos);
+  return { minLat: minLat - dLat, maxLat: maxLat + dLat, minLon: minLon - dLon, maxLon: maxLon + dLon };
+}
+
+const inBox = (b: Box, lat: number, lon: number): boolean => lat >= b.minLat && lat <= b.maxLat && lon >= b.minLon && lon <= b.maxLon;
+const segmentTouchesBox = (b: Box, p: Fix, q: Fix): boolean =>
+  Math.max(p.lat, q.lat) >= b.minLat && Math.min(p.lat, q.lat) <= b.maxLat && Math.max(p.lon, q.lon) >= b.minLon && Math.min(p.lon, q.lon) <= b.maxLon;
 
 interface Fix {
   ms: number;
@@ -111,7 +153,7 @@ export function initStops(stops: readonly PlannedStop[], startedAt: string, ende
     minDwellMs: opts.minDwellMs ?? DEFAULT_MIN_DWELL_MS,
     cursor: { lastFixMs: null, lastIds: [] },
     prev: null,
-    states: stops.map((stop) => ({ stop, visits: [], inside: false, gapNear: false })),
+    states: stops.map((stop) => ({ stop, box: stop.area ? expandedBox(stop.area) : null, visits: [], inside: false, gapNear: false })),
   };
 }
 
@@ -149,38 +191,45 @@ function segmentNearArea(area: Area, a: Fix, b: Fix): boolean {
 }
 
 /** Could a gap between fixes a and b (a === b for a window edge) have hidden a stay at the area? */
-function gapCouldHide(area: Area, a: Fix, b: Fix): boolean {
-  return distanceToAreaMeters(area, a.lat, a.lon) <= PROXIMITY_M || distanceToAreaMeters(area, b.lat, b.lon) <= PROXIMITY_M || segmentNearArea(area, a, b);
+function gapCouldHide(area: Area, box: Box, a: Fix, b: Fix): boolean {
+  if (!segmentTouchesBox(box, a, b)) return false; // the whole segment, endpoints included, is far from the area
+  return (
+    (inBox(box, a.lat, a.lon) && distanceToAreaMeters(area, a.lat, a.lon) <= PROXIMITY_M) ||
+    (inBox(box, b.lat, b.lon) && distanceToAreaMeters(area, b.lat, b.lon) <= PROXIMITY_M) ||
+    segmentNearArea(area, a, b)
+  );
 }
 
-function advance(s: StopState, fix: Fix, prev: Fix | null, startMs: number, firstFix: boolean): StopState {
+/** Updates the (cloned) state in place for one usable fix. */
+function advance(s: MutableState, fix: Fix, prev: Fix | null, startMs: number, firstFix: boolean): void {
   const area = s.stop.area;
-  if (!area) return s;
-  let gapNear = s.gapNear;
-  if (!gapNear) {
-    if (prev && fix.ms - prev.ms > GAP_THRESHOLD_MS) gapNear = gapCouldHide(area, prev, fix);
-    else if (!prev && firstFix && fix.ms - startMs > GAP_THRESHOLD_MS) gapNear = gapCouldHide(area, fix, fix);
+  const box = s.box;
+  if (!area || !box) return;
+  if (!s.gapNear) {
+    if (prev && fix.ms - prev.ms > GAP_THRESHOLD_MS) s.gapNear = gapCouldHide(area, box, prev, fix);
+    else if (!prev && firstFix && fix.ms - startMs > GAP_THRESHOLD_MS) s.gapNear = gapCouldHide(area, box, fix, fix);
   }
-  const inside = distanceToAreaMeters(area, fix.lat, fix.lon) === 0;
-  let visits = s.visits;
+  // Outside the expanded box the fix is definitively outside and far; inside it, the cheap containment test decides.
+  const inside = inBox(box, fix.lat, fix.lon) && contains(area, fix.lat, fix.lon);
   if (inside) {
+    const visits = s.visits;
     const tail = visits[visits.length - 1];
-    if (tail && (s.inside || fix.ms - tail.departureMs <= MERGE_GAP_MS)) visits = [...visits.slice(0, -1), { ...tail, departureMs: fix.ms }];
-    else visits = [...visits, { arrivalMs: fix.ms, departureMs: fix.ms, arrivalClipped: firstFix }];
+    if (tail && (s.inside || fix.ms - tail.departureMs <= MERGE_GAP_MS)) visits[visits.length - 1] = { ...tail, departureMs: fix.ms };
+    else visits.push({ arrivalMs: fix.ms, departureMs: fix.ms, arrivalClipped: firstFix });
   }
-  return { stop: s.stop, visits, inside, gapNear };
+  s.inside = inside;
 }
 
-/** Folds one window into a NEW accumulator; the input is not modified. */
+/** Folds one window into a NEW accumulator; the input is not modified (states are cloned once per call). */
 export function foldStops(acc: StopsAccumulator, window: readonly PositionInput[]): StopsAccumulator {
   const { admitted, cursor } = admitWindow(acc.startMs, acc.endMs, acc.cursor, window);
-  let states = acc.states;
+  const states: MutableState[] = acc.states.map((s) => ({ ...s, visits: s.visits.slice() }));
   let prev = acc.prev;
   for (const { p, ms } of admitted) {
     if (!usable(p)) continue; // missing data, not evidence: it neither shortens a gap nor proves absence
     const fix: Fix = { ms, lat: p.latitude, lon: p.longitude };
     const firstFix = prev === null;
-    states = states.map((s) => advance(s, fix, prev, acc.startMs, firstFix));
+    for (const s of states) advance(s, fix, prev, acc.startMs, firstFix);
     prev = fix;
   }
   return { ...acc, cursor, prev, states };
@@ -218,7 +267,7 @@ export function finishStops(acc: StopsAccumulator): StopsFinished {
         visits,
       };
     }
-    const endGap = acc.endMs - prev.ms > GAP_THRESHOLD_MS && gapCouldHide(area, prev, prev);
+    const endGap = acc.endMs - prev.ms > GAP_THRESHOLD_MS && gapCouldHide(area, s.box!, prev, prev);
     return { ...base, ...empty, status: s.gapNear || endGap ? ("insufficient_data" as const) : ("not_visited" as const) };
   });
 
@@ -239,7 +288,7 @@ interface HeldSegment {
 
 function stopTemp(visits: readonly StopVisit[], segments: readonly HeldSegment[]): StopTemp {
   const windows = visits.map((v) => ({ from: Date.parse(v.arrival), to: Date.parse(v.departure) }));
-  let samples = 0;
+  let count = 0;
   let min = Infinity;
   let max = -Infinity;
   let weighted = 0;
@@ -249,7 +298,7 @@ function stopTemp(visits: readonly StopVisit[], segments: readonly HeldSegment[]
       const from = Math.max(w.from, g.fromMs);
       const to = Math.min(w.to, g.toMs);
       if (to <= from) continue;
-      samples++;
+      count++;
       min = Math.min(min, g.value);
       max = Math.max(max, g.value);
       weighted += g.value * (to - from);
@@ -258,9 +307,9 @@ function stopTemp(visits: readonly StopVisit[], segments: readonly HeldSegment[]
   }
   const stayMs = windows.reduce((sum, w) => sum + (w.to - w.from), 0);
   return {
-    samples,
-    min: samples ? min : null,
-    max: samples ? max : null,
+    segments: count,
+    min: count ? min : null,
+    max: count ? max : null,
     avg: coveredMs > 0 ? weighted / coveredMs : null,
     gapMinutes: round2((stayMs - coveredMs) / MINUTE),
   };
