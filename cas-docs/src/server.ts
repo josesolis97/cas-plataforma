@@ -17,12 +17,28 @@ import { localDate } from "./localdate";
 import { PositionsError, windowCount, type PositionsErrorKind, type PositionsReader } from "./positions";
 import { log as defaultLog, type LogFn } from "./log";
 import { UpstreamError, type UserSession, type UserTraccar } from "./session";
-import { DuplicateFileError, StopsChangedError, TooManyFilesError, TripClosedError, TripOpenExistsError, TripValidationError, type RemitoFile, type Trip } from "./trips-store";
-import { parseClose, parseNotesPatch, parseOpenTrip, parseRemito, parseRemitoPatch, type FieldError, type Parsed } from "./trips-validate";
+import {
+  DuplicateFileError,
+  InvalidOrderError,
+  InvalidStopError,
+  MAX_STOPS,
+  StopDuplicateError,
+  StopHasRemitosError,
+  StopsChangedError,
+  TooManyFilesError,
+  TooManyStopsError,
+  TripClosedError,
+  TripOpenExistsError,
+  TripValidationError,
+  type RemitoFile,
+  type StopInput,
+  type Trip,
+} from "./trips-store";
+import { parseClose, parseNotesPatch, parseOpenTrip, parseRemito, parseRemitoPatch, parseStopBody, parseStopIds, parseStopLink, parseStopOrder, parseTripListQuery, type FieldError, type Parsed } from "./trips-validate";
 import { buildStopsSection } from "./stopsnapshot";
 import { evaluateStops, foldStops, initStops, type PlannedStop, type StopStatus } from "./stopvisits";
 import { closeBuilder, finishAccumulator, foldWindow, initAccumulator, type PositionInput, type TripSummary } from "./tripsnapshot";
-import { parseWkt } from "./wkt";
+import { classifyArea, parseWkt } from "./wkt";
 import { DuplicateTypeError, ValidationError, type DocFields, type DocRow, type DocsStore } from "./store";
 
 export interface AppDeps {
@@ -298,6 +314,11 @@ export function createApp(deps: AppDeps): Server {
     const remitoById = /^\/remitos\/([^/]+)$/.exec(rest);
     const remitoFiles = /^\/remitos\/([^/]+)\/files$/.exec(rest);
     const remitoFile = /^\/remitos\/([^/]+)\/files\/([^/]+)$/.exec(rest);
+    const tripStops = /^\/trips\/([^/]+)\/stops$/.exec(rest);
+    const tripStopsOrder = /^\/trips\/([^/]+)\/stops\/order$/.exec(rest);
+    const tripStop = /^\/trips\/([^/]+)\/stops\/([^/]+)$/.exec(rest);
+    const tripsList = rest === "/trips";
+    const geofences = rest === "/geofences";
     const known =
       (deviceTrips && (method === "POST" || method === "GET")) ||
       (tripById && (method === "GET" || method === "PATCH" || method === "DELETE")) ||
@@ -306,6 +327,11 @@ export function createApp(deps: AppDeps): Server {
       (remitoById && (method === "PATCH" || method === "DELETE")) ||
       (remitoFiles && method === "POST") ||
       (remitoFile && (method === "GET" || method === "DELETE")) ||
+      (tripStops && method === "POST") ||
+      (tripStopsOrder && method === "PUT") ||
+      (tripStop && !tripStopsOrder && method === "DELETE") ||
+      (tripsList && method === "GET") ||
+      (geofences && method === "GET") ||
       (deviceDocs && (method === "POST" || method === "GET")) ||
       (docById && (method === "PATCH" || method === "DELETE")) ||
       (docFile && (method === "PUT" || method === "DELETE" || method === "GET")) ||
@@ -323,7 +349,7 @@ export function createApp(deps: AppDeps): Server {
     if (!session || !cookie) return send(401, { error: "unauthorized" });
     // Trips are gated per user by the Traccar attribute `casTrips` (no admin bypass), before readonly and before any lookup,
     // so a refused caller learns nothing about which trips, remitos or devices exist. Document routes are unaffected.
-    const tripsRoute = deviceTrips || tripById || tripRemitos || tripClose || remitoById || remitoFiles || remitoFile;
+    const tripsRoute = deviceTrips || tripById || tripRemitos || tripClose || remitoById || remitoFiles || remitoFile || tripStops || tripStopsOrder || tripStop || tripsList || geofences;
     if (tripsRoute && !session.casTrips) return send(403, { error: "trips_forbidden" });
     // Read-only callers are refused before anything reveals whether the target exists or is visible.
     if (write && !canWrite(session)) return send(403, { error: "readonly" });
@@ -342,8 +368,11 @@ export function createApp(deps: AppDeps): Server {
       });
     }
 
-    if (deviceTrips || tripById || tripRemitos || tripClose || remitoById || remitoFiles || remitoFile) {
-      return tripRoute({ req, res, cookie, session, fresh, send }, method, { deviceTrips, tripById, tripRemitos, tripClose, remitoById, remitoFiles, remitoFile });
+    if (tripsRoute) {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      return tripRoute({ req, res, cookie, session, fresh, send, query: url.searchParams }, method, {
+        deviceTrips, tripById, tripRemitos, tripClose, remitoById, remitoFiles, remitoFile, tripStops, tripStopsOrder, tripStop, tripsList: tripsList || null, geofences: geofences || null,
+      });
     }
 
     if (deviceDocs) {
@@ -427,6 +456,7 @@ export function createApp(deps: AppDeps): Server {
     session: UserSession;
     fresh: { fresh: boolean };
     send: Send;
+    query: URLSearchParams;
   }
 
   interface TripMatches {
@@ -437,6 +467,11 @@ export function createApp(deps: AppDeps): Server {
     remitoById: RegExpExecArray | null;
     remitoFiles: RegExpExecArray | null;
     remitoFile: RegExpExecArray | null;
+    tripStops: RegExpExecArray | null;
+    tripStopsOrder: RegExpExecArray | null;
+    tripStop: RegExpExecArray | null;
+    tripsList: true | null;
+    geofences: true | null;
   }
 
   /** Explicit method dispatch: a method a route does not list is a 404, never a fall-through into another handler. */
@@ -460,6 +495,16 @@ export function createApp(deps: AppDeps): Server {
     } else if (m.remitoFile) {
       if (method === "GET") return downloadRemitoFile(ctx, m.remitoFile[1]!, m.remitoFile[2]!);
       if (method === "DELETE") return deleteRemitoFile(ctx, m.remitoFile[1]!, m.remitoFile[2]!);
+    } else if (m.tripStops) {
+      if (method === "POST") return addTripStop(ctx, m.tripStops[1]!);
+    } else if (m.tripStopsOrder) {
+      if (method === "PUT") return reorderTripStops(ctx, m.tripStopsOrder[1]!);
+    } else if (m.tripStop) {
+      if (method === "DELETE") return removeTripStop(ctx, m.tripStop[1]!, m.tripStop[2]!);
+    } else if (m.tripsList) {
+      if (method === "GET") return listAllTrips(ctx);
+    } else if (m.geofences) {
+      if (method === "GET") return listGeofences(ctx);
     }
     throw NOT_FOUND;
   }
@@ -473,10 +518,89 @@ export function createApp(deps: AppDeps): Server {
   async function openTrip(ctx: TripCtx, rawDeviceId: string): Promise<void> {
     const deviceId = parseId(rawDeviceId);
     await assertVisible(ctx.cookie, deviceId, ctx.fresh);
-    const body = must(parseOpenTrip((await readJson(ctx.req)) ?? {}, now()));
-    const trip = store.trips.open({ deviceId, startedAt: body.startedAt, notes: body.notes, userId: ctx.session.id }, now());
-    log("info", "docs.trip.opened", { tripId: trip.id, deviceId, userId: ctx.session.id });
-    ctx.send(201, trip);
+    const raw = (await readJson(ctx.req)) ?? {};
+    const body = must(parseOpenTrip(raw, now()));
+    const ids = parseStopIds(isObject(raw) ? raw.stops : undefined);
+    if (ids === null) throw new HttpError(400, "invalid_stop");
+    if (ids.length > MAX_STOPS) throw new TooManyStopsError();
+    const stops = ids.length ? await freezeGeofences(ctx, ids) : [];
+    const trip = store.trips.open({ deviceId, startedAt: body.startedAt, notes: body.notes, userId: ctx.session.id, stops }, now());
+    log("info", "docs.trip.opened", { tripId: trip.id, deviceId, userId: ctx.session.id, stops: stops.length });
+    const warnings = unsupportedWarnings(stops);
+    ctx.send(201, warnings.length ? { ...trip, warnings } : trip);
+  }
+
+  /** What a stop is frozen from: the geofence as the caller sees it in Traccar right now (never trusting the client). */
+  const toStopInput = (g: { id: number; name: string; area: string }): StopInput => ({ geofenceId: g.id, name: g.name, area: g.area, shape: classifyArea(g.area) });
+  const unsupportedWarnings = (stops: readonly StopInput[]): string[] => (stops.some((s) => s.shape === null) ? ["unsupported_geometry"] : []);
+
+  /** The geofences behind `ids`, in that order, read fresh with the caller's cookie. Any one they cannot see is `unknown_geofence`. */
+  async function freezeGeofences(ctx: TripCtx, ids: number[]): Promise<StopInput[]> {
+    const visible = new Map((await user.visibleGeofences(ctx.cookie, { fresh: true })).map((g) => [g.id, g]));
+    return ids.map((id) => {
+      const g = visible.get(id);
+      if (!g) throw new HttpError(400, "unknown_geofence");
+      return toStopInput(g);
+    });
+  }
+
+  /** GET /geofences: the caller's visible geofences with a flag for the shapes close cannot evaluate. The WKT stays server-side. */
+  async function listGeofences(ctx: TripCtx): Promise<void> {
+    const list = await user.visibleGeofences(ctx.cookie);
+    ctx.send(200, {
+      geofences: list.map((g) => {
+        const shape = classifyArea(g.area);
+        return shape ? { id: g.id, name: g.name, shape, supported: true } : { id: g.id, name: g.name, shape: null, supported: false, reason: "unsupported_geometry" };
+      }),
+    });
+  }
+
+  async function addTripStop(ctx: TripCtx, rawTripId: string): Promise<void> {
+    const { id: tripId } = await resolveTrip(ctx, rawTripId);
+    const geofenceId = parseStopBody(await readJson(ctx.req));
+    if (geofenceId === null) throw new HttpError(400, "invalid_stop");
+    refuseWhileClosing(tripId);
+    const g = await user.geofence(ctx.cookie, geofenceId, { fresh: true });
+    if (!g) throw new HttpError(400, "unknown_geofence");
+    const input = toStopInput(g);
+    // The geofence read above awaited: look again right before the write, which is synchronous.
+    refuseWhileClosing(tripId);
+    const stop = store.trips.addStop(tripId, input, ctx.session.id, now());
+    if (!stop) throw NOT_FOUND;
+    log("info", "docs.trip_stop.added", { tripId, stopId: stop.id, geofenceId, userId: ctx.session.id });
+    ctx.send(201, { stop, warnings: unsupportedWarnings([input]) });
+  }
+
+  async function removeTripStop(ctx: TripCtx, rawTripId: string, rawStopId: string): Promise<void> {
+    const { id: tripId } = await resolveTrip(ctx, rawTripId);
+    const stopId = parseId(rawStopId);
+    refuseWhileClosing(tripId);
+    if (!store.trips.removeStop(tripId, stopId)) throw NOT_FOUND;
+    log("info", "docs.trip_stop.removed", { tripId, stopId, userId: ctx.session.id });
+    ctx.send(204, null);
+  }
+
+  async function reorderTripStops(ctx: TripCtx, rawTripId: string): Promise<void> {
+    const { id: tripId } = await resolveTrip(ctx, rawTripId);
+    const order = parseStopOrder(await readJson(ctx.req));
+    if (order === null) throw new HttpError(400, "invalid_order");
+    refuseWhileClosing(tripId);
+    const stops = store.trips.reorderStops(tripId, order);
+    if (!stops) throw NOT_FOUND;
+    ctx.send(200, { stops });
+  }
+
+  /**
+   * GET /trips: trips across the caller's visible devices. The device list ALWAYS comes from Traccar visibility (never an
+   * admin flag, never "all devices"): `deviceIds` in the query can only narrow it.
+   */
+  async function listAllTrips(ctx: TripCtx): Promise<void> {
+    const query = must(parseTripListQuery(ctx.query));
+    const visible = await user.visibleDevices(ctx.cookie, { fresh: true });
+    const names = new Map(visible.map((d) => [d.id, d.name]));
+    const wanted = query.deviceIds ? query.deviceIds.filter((id) => names.has(id)) : [...names.keys()];
+    const { trips, truncated } = store.trips.listTrips({ status: query.status, deviceIds: wanted, from: query.from, to: query.to });
+    ctx.send(200, { trips: trips.map((t) => ({ ...t, deviceName: names.get(t.deviceId) ?? "" })), truncated });
   }
 
   async function getTrip(ctx: TripCtx, rawId: string): Promise<void> {
@@ -506,8 +630,13 @@ export function createApp(deps: AppDeps): Server {
 
   async function addRemito(ctx: TripCtx, rawTripId: string): Promise<void> {
     const { id: tripId } = await resolveTrip(ctx, rawTripId);
-    const input = must(parseRemito(await readJson(ctx.req, MAX_REMITO_BODY_BYTES)));
-    const remito = store.trips.addRemito(tripId, input, ctx.session.id, now());
+    const raw = await readJson(ctx.req, MAX_REMITO_BODY_BYTES);
+    const link = parseStopLink(raw);
+    if (!link.ok) throw new HttpError(400, "invalid_stop");
+    const input = must(parseRemito(raw));
+    // Creating a remito AT a stop is a link write; trip-level remitos are not.
+    if (link.value !== null) refuseWhileClosing(tripId);
+    const remito = store.trips.addRemito(tripId, { ...input, stopId: link.value }, ctx.session.id, now());
     if (!remito) throw NOT_FOUND;
     log("info", "docs.remito.created", { tripId, remitoId: remito.id, userId: ctx.session.id });
     ctx.send(201, remito);
@@ -604,8 +733,19 @@ export function createApp(deps: AppDeps): Server {
 
   async function patchRemito(ctx: TripCtx, rawId: string): Promise<void> {
     const { id } = await resolveRemito(ctx, rawId);
-    const patch = must(parseRemitoPatch(await readJson(ctx.req, MAX_REMITO_BODY_BYTES)));
-    const remito = store.trips.updateRemito(id, patch, ctx.session.id, now());
+    const raw = await readJson(ctx.req, MAX_REMITO_BODY_BYTES);
+    const link = parseStopLink(raw);
+    if (!link.ok) throw new HttpError(400, "invalid_stop");
+    // `stopId` alone is a valid patch; any other key goes through the regular validator, which still rejects an empty one.
+    const { stopId: _link, ...rest } = isObject(raw) ? raw : ({} as Record<string, unknown>);
+    const others = isObject(raw) ? rest : raw;
+    const patch = link.present && Object.keys(rest).length === 0 ? {} : must(parseRemitoPatch(others));
+    // Any stopId in the patch (including null) rewrites the link an in-flight close may already have evaluated.
+    if (link.present) {
+      const tripId = store.trips.getRemito(id)?.tripId;
+      if (tripId !== undefined) refuseWhileClosing(tripId);
+    }
+    const remito = store.trips.updateRemito(id, link.present ? { ...patch, stopId: link.value } : patch, ctx.session.id, now());
     if (!remito) throw NOT_FOUND;
     ctx.send(200, remito);
   }
@@ -862,6 +1002,11 @@ export function createApp(deps: AppDeps): Server {
       if (err instanceof TripOpenExistsError) return send(409, { error: "trip_open_exists" });
       if (err instanceof TripClosedError) return send(409, { error: "trip_closed" });
       if (err instanceof StopsChangedError) return send(409, { error: "stops_changed" });
+      if (err instanceof StopDuplicateError) return send(409, { error: "stop_duplicate" });
+      if (err instanceof TooManyStopsError) return send(409, { error: "too_many_stops" });
+      if (err instanceof StopHasRemitosError) return send(409, { error: "stop_has_remitos" });
+      if (err instanceof InvalidStopError) return send(400, { error: "invalid_stop" });
+      if (err instanceof InvalidOrderError) return send(400, { error: "invalid_order" });
       if (err instanceof TooManyFilesError) return send(409, { error: "too_many_files" });
       if (err instanceof TripValidationError) return send(400, { error: err.code });
       if (err instanceof ValidationError) return send(400, { error: err.code });
