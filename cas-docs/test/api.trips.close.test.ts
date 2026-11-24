@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PositionsError } from "../src/positions";
 import type { PositionInput } from "../src/tripsnapshot";
-import { COOKIES, NOW, withApp, type Harness } from "./helpers";
+import { COOKIES, NOW, deferred, withApp, type Harness } from "./helpers";
 
 const { w, r, x } = COOKIES;
 const P = "/docs-api";
@@ -23,10 +23,6 @@ async function openWith(h: Harness, lines: unknown[] = [cold]) {
   const trip = (await h.call("POST", `${P}/devices/1/trips`, { cookie: w, body: { startedAt: START } })).json;
   const remito = (await h.call("POST", `${P}/trips/${trip.id}/remitos`, { cookie: w, body: { number: "R-1", customer: "ACME", lines } })).json;
   return { trip, remito };
-}
-async function until(cond: () => boolean): Promise<void> {
-  for (let i = 0; i < 200 && !cond(); i++) await new Promise((res) => setTimeout(res, 5));
-  assert.ok(cond(), "condition not reached in time");
 }
 const close = (h: Harness, id: number, body: unknown = {}, cookie: string = w) => h.call("POST", `${P}/trips/${id}/close`, { cookie, body });
 
@@ -155,21 +151,93 @@ test("closing twice: the second is 409 trip_closed and never reads Traccar", asy
   });
 });
 
-test("two concurrent closes: exactly one succeeds, the other gets 409", async () => {
+test("a second close of the same trip while one is reading is 409 close_in_progress and never reads Traccar", async () => {
   await withApp(async (h) => {
     const { trip } = await openWith(h);
     h.positions.window = series(5);
-    let release!: () => void;
-    h.positions.gate = new Promise<void>((res) => (release = res));
-    const a = close(h, trip.id);
-    const b = close(h, trip.id);
-    await until(() => h.positions.calls.length >= 2);
-    release();
-    const statuses = [(await a).status, (await b).status].sort();
-    assert.deepEqual(statuses, [200, 409]);
-    const loser = [await a, await b].find((x) => x.status === 409)!;
-    assert.deepEqual(loser.json, { error: "trip_closed" });
+    const gate = deferred();
+    h.positions.gate = gate.promise;
+    const first = close(h, trip.id);
+    await h.positions.reached(1);
+    const second = await close(h, trip.id);
+    assert.equal(second.status, 409);
+    assert.deepEqual(second.json, { error: "close_in_progress" });
+    assert.equal(h.positions.calls.length, 1);
+    gate.resolve();
+    assert.equal((await first).status, 200);
     assert.equal(h.store.trips.get(trip.id)!.verdict, "compliant");
+    // Released: the trip is closed now, so a third attempt is the plain 409.
+    assert.deepEqual((await close(h, trip.id)).json, { error: "trip_closed" });
+  });
+});
+
+test("too many closes at once: the extra one is 503 close_busy without reading Traccar, and capacity is released", async () => {
+  await withApp(
+    async (h) => {
+      const a = (await openWith(h)).trip;
+      const b = (await h.call("POST", `${P}/devices/2/trips`, { cookie: w, body: { startedAt: START } })).json;
+      h.positions.window = series(5);
+      const gate = deferred();
+      h.positions.gate = gate.promise;
+      const first = close(h, a.id);
+      await h.positions.reached(1);
+      const busy = await close(h, b.id);
+      assert.equal(busy.status, 503);
+      assert.deepEqual(busy.json, { error: "close_busy" });
+      assert.equal(h.positions.calls.length, 1);
+      assert.equal(h.store.trips.get(b.id)!.closedAt, null);
+      gate.resolve();
+      assert.equal((await first).status, 200);
+      h.positions.gate = null;
+      assert.equal((await close(h, b.id)).status, 200);
+    },
+    { deps: { limits: { maxCloses: 1 } } },
+  );
+});
+
+test("a failed close releases its slot: the same trip can be closed again", async () => {
+  await withApp(
+    async (h) => {
+      const { trip } = await openWith(h);
+      h.positions.error = new PositionsError("unavailable", "boom");
+      assert.equal((await close(h, trip.id)).status, 503);
+      h.positions.error = null;
+      h.positions.window = series(5);
+      assert.equal((await close(h, trip.id)).status, 200);
+    },
+    { deps: { limits: { maxCloses: 1 } } },
+  );
+});
+
+test("a client that disconnects mid-read aborts the read, writes nothing and frees the slot", async () => {
+  await withApp(async (h) => {
+    const { trip } = await openWith(h);
+    h.positions.window = series(5);
+    const gate = deferred();
+    h.positions.gate = gate.promise;
+    const ctrl = new AbortController();
+    const sent = fetch(`${h.base}${P}/trips/${trip.id}/close`, {
+      method: "POST",
+      headers: { origin: "https://gps.test", cookie: w, "content-type": "application/json" },
+      body: "{}",
+      signal: ctrl.signal,
+    }).catch(() => "aborted");
+    await h.positions.reached(1);
+    assert.equal(h.positions.signals[0]!.aborted, false);
+    ctrl.abort();
+    assert.equal(await sent, "aborted");
+    await h.positions.settled(1);
+    assert.equal(h.positions.signals[0]!.aborted, true);
+    assert.deepEqual(h.positions.outcomes, ["aborted"]);
+    await h.logged("docs.trip.close_failed");
+    const failure = h.entries.find((l) => l.event === "docs.trip.close_failed")!;
+    assert.equal(failure.fields?.kind, "aborted");
+    const after = h.store.trips.get(trip.id)!;
+    assert.equal(after.closedAt, null);
+    assert.equal(after.snapshot, null);
+    // The slot is free again.
+    gate.resolve();
+    assert.equal((await close(h, trip.id)).status, 200);
   });
 });
 
@@ -177,13 +245,13 @@ test("lines edited while positions are being read are evaluated as stored at com
   await withApp(async (h) => {
     const { trip, remito } = await openWith(h); // range 2..8
     h.positions.window = series(12);
-    let release!: () => void;
-    h.positions.gate = new Promise<void>((res) => (release = res));
+    const gate = deferred();
+    h.positions.gate = gate.promise;
     const pending = close(h, trip.id);
-    await until(() => h.positions.calls.length >= 1);
+    await h.positions.reached(1);
     const patch = await h.call("PATCH", `${P}/remitos/${remito.id}`, { cookie: w, body: { lines: [{ product: "Congelado", quantity: 1, tempMin: 10, tempMax: 14 }] } });
     assert.equal(patch.status, 200);
-    release();
+    gate.resolve();
     const res = await pending;
     assert.equal(res.status, 200);
     assert.equal(res.json.verdict, "compliant"); // 12 is inside the NEW range

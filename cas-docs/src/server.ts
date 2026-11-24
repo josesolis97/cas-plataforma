@@ -16,7 +16,7 @@ import { localDate } from "./localdate";
 import { PositionsError, type PositionsErrorKind, type PositionsReader } from "./positions";
 import { log as defaultLog, type LogFn } from "./log";
 import { UpstreamError, type UserSession, type UserTraccar } from "./session";
-import { TripClosedError, TripOpenExistsError, TripValidationError } from "./trips-store";
+import { TripClosedError, TripOpenExistsError, TripValidationError, type Trip } from "./trips-store";
 import { parseClose, parseNotesPatch, parseOpenTrip, parseRemito, parseRemitoPatch, type FieldError, type Parsed } from "./trips-validate";
 import { closeBuilder, finishAccumulator, foldWindow, initAccumulator } from "./tripsnapshot";
 import { DuplicateTypeError, ValidationError, type DocFields, type DocRow, type DocsStore } from "./store";
@@ -38,7 +38,7 @@ export interface AppDeps {
   /** Time allowed to receive a request; uploads get the longer one (slow mobile links), everything else the short one. */
   timeouts?: { requestMs?: number; uploadMs?: number };
   /** Upload admission: concurrent uploads, and the free space the volume must keep. */
-  limits?: { maxUploads?: number; minFreeBytes?: number };
+  limits?: { maxUploads?: number; minFreeBytes?: number; /** Trip closes reading Traccar at the same time. */ maxCloses?: number };
 }
 
 export const PREFIX = "/docs-api";
@@ -49,6 +49,8 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const UPLOAD_TIMEOUT_MS = 180_000;
 const MAX_CONCURRENT_UPLOADS = 4;
 const MIN_FREE_BYTES = 100 * 1024 * 1024;
+/** A close holds a Traccar read for up to the positions budget, so only a few may run at once. */
+const MAX_CONCURRENT_CLOSES = 4;
 const HEADERS_TIMEOUT_MS = 15_000;
 
 class HttpError extends Error {
@@ -62,6 +64,8 @@ class HttpError extends Error {
 
 const STATUS_BAD_REQUEST = 400;
 const STATUS_UNPROCESSABLE = 422;
+/** nginx's code for "client closed the request"; only ever logged, since nobody is left to receive it. */
+const STATUS_CLIENT_CLOSED = 499;
 
 /** Request-body validation failures, answered as `{ errors: [{ code, field }] }`. */
 class FieldErrors extends Error {
@@ -95,6 +99,8 @@ function positionsAnswer(kind: PositionsErrorKind): { status: number; body: unkn
       return { status: STATUS_UNPROCESSABLE, body: { errors: [{ code: "trip_too_long", field: "endedAt" }] } };
     case "unavailable":
       return { status: 503, body: { error: "traccar_unavailable" } };
+    case "aborted":
+      return { status: STATUS_CLIENT_CLOSED, body: { error: "client_closed" } };
   }
 }
 
@@ -217,7 +223,10 @@ export function createApp(deps: AppDeps): Server {
   const uploadMs = Math.max(deps.timeouts?.uploadMs ?? UPLOAD_TIMEOUT_MS, requestMs);
   const maxUploads = deps.limits?.maxUploads ?? MAX_CONCURRENT_UPLOADS;
   const minFreeBytes = deps.limits?.minFreeBytes ?? MIN_FREE_BYTES;
+  const maxCloses = deps.limits?.maxCloses ?? MAX_CONCURRENT_CLOSES;
   let uploading = 0;
+  /** Trips whose close is reading positions right now. */
+  const closing = new Set<number>();
   const publicOrigin = new URL(deps.publicUrl).origin;
   const NOT_FOUND = new HttpError(404, "not_found");
 
@@ -295,7 +304,7 @@ export function createApp(deps: AppDeps): Server {
     }
 
     if (deviceTrips || tripById || tripRemitos || tripClose || remitoById) {
-      return tripRoute({ req, cookie, session, fresh, send }, method, { deviceTrips, tripById, tripRemitos, tripClose, remitoById });
+      return tripRoute({ req, res, cookie, session, fresh, send }, method, { deviceTrips, tripById, tripRemitos, tripClose, remitoById });
     }
 
     if (deviceDocs) {
@@ -374,6 +383,7 @@ export function createApp(deps: AppDeps): Server {
   /** What every trip/remito handler needs; session, readonly and CSRF were already checked by `route`. */
   interface TripCtx {
     req: IncomingMessage;
+    res: ServerResponse;
     cookie: string;
     session: UserSession;
     fresh: { fresh: boolean };
@@ -472,18 +482,37 @@ export function createApp(deps: AppDeps): Server {
     const { endedAt } = must(parseClose(await readJson(ctx.req), head.startedAt, now()));
     if (!deps.positions) throw new UpstreamError("positions reader not configured");
 
-    let finished: ReturnType<typeof finishAccumulator>;
+    // One read per trip and a global cap: each holds Traccar sockets for up to the positions budget.
+    if (closing.has(id)) throw new HttpError(409, "close_in_progress");
+    if (closing.size >= maxCloses) throw new HttpError(503, "close_busy");
+    closing.add(id);
+    // The read is abandoned when the client goes away before the answer is written (the proxy gave up, the tab closed).
+    const gone = new AbortController();
+    const onClose = () => {
+      if (!ctx.res.writableFinished) gone.abort();
+    };
+    ctx.res.once("close", onClose);
+    if (ctx.res.destroyed) onClose(); // it went away while the body was being read; "close" already fired
+    let closed: Trip | null;
     try {
-      const acc = await deps.positions.readTrip(ctx.cookie, deviceId, head.startedAt, endedAt, initAccumulator(head.startedAt, endedAt), foldWindow);
-      finished = finishAccumulator(acc);
-    } catch (err) {
-      if (err instanceof PositionsError) log("warn", "docs.trip.close_read_failed", { tripId: id, kind: err.kind });
-      throw err;
+      let finished: ReturnType<typeof finishAccumulator>;
+      try {
+        const acc = await deps.positions.readTrip(ctx.cookie, deviceId, head.startedAt, endedAt, initAccumulator(head.startedAt, endedAt), foldWindow, gone.signal);
+        finished = finishAccumulator(acc);
+      } catch (err) {
+        if (err instanceof PositionsError) {
+          log("warn", "docs.trip.close_failed", { tripId: id, kind: err.kind });
+          // An aborted read has no one to answer: write nothing, send nothing.
+          if (err.kind === "aborted") return;
+        }
+        throw err;
+      }
+      // Heavy work (evaluation, summary serialization) happens here; the transaction only re-checks the lines.
+      closed = trips.close(id, ctx.session.id, closeBuilder(finished, endedAt, preLines));
+    } finally {
+      ctx.res.off("close", onClose);
+      closing.delete(id);
     }
-
-    // Heavy work (evaluation, summary serialization) happens here; the transaction only re-checks the lines.
-    const build = closeBuilder(finished, endedAt, preLines);
-    const closed = trips.close(id, ctx.session.id, build);
     if (!closed) throw NOT_FOUND;
     log("info", "docs.trip.closed", { tripId: id, deviceId, verdict: closed.verdict, userId: ctx.session.id });
     ctx.send(200, closed);

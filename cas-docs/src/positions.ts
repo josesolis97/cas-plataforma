@@ -10,8 +10,9 @@ const DEFAULT_CONCURRENCY = 3;
 /**
  * unauthorized: Traccar rejected the caller's session (401). not_found: the device is not visible (403/404).
  * unavailable: Traccar failed, timed out or the budget ran out. trip_too_long: the interval exceeds 7 days.
+ * aborted: the caller's own signal fired (the client went away); nobody is left to answer.
  */
-export type PositionsErrorKind = "unauthorized" | "not_found" | "unavailable" | "trip_too_long";
+export type PositionsErrorKind = "unauthorized" | "not_found" | "unavailable" | "trip_too_long" | "aborted";
 
 export class PositionsError extends Error {
   constructor(readonly kind: PositionsErrorKind, message: string) {
@@ -34,9 +35,18 @@ export interface PositionsReader {
   /**
    * Reads the device's positions in 6 h windows with the CALLER's cookie (GET /api/positions only). Windows may be
    * fetched concurrently but `fold` always receives them in ascending time order and each window is dropped right
-   * after it is folded. Any failure rejects with a PositionsError and no partial result is returned.
+   * after it is folded. Any failure rejects with a PositionsError and no partial result is returned. `signal` (optional)
+   * cancels the whole read from outside, e.g. when the client disconnects: it rejects with kind "aborted".
    */
-  readTrip<T>(cookie: string, deviceId: number, startedAt: string, endedAt: string, initial: T, fold: (acc: T, window: readonly PositionInput[]) => T): Promise<T>;
+  readTrip<T>(
+    cookie: string,
+    deviceId: number,
+    startedAt: string,
+    endedAt: string,
+    initial: T,
+    fold: (acc: T, window: readonly PositionInput[]) => T,
+    signal?: AbortSignal,
+  ): Promise<T>;
 }
 
 export function createPositionsReader(deps: PositionsDeps): PositionsReader {
@@ -46,7 +56,9 @@ export function createPositionsReader(deps: PositionsDeps): PositionsReader {
   const concurrency = Math.max(1, deps.concurrency ?? DEFAULT_CONCURRENCY);
 
   return {
-    async readTrip(cookie, deviceId, startedAt, endedAt, initial, fold) {
+    async readTrip(cookie, deviceId, startedAt, endedAt, initial, fold, external) {
+      const abortedError = () => new PositionsError("aborted", "read cancelled by the caller");
+      if (external?.aborted) throw abortedError();
       if (!Number.isInteger(deviceId) || deviceId <= 0) throw new PositionsError("unavailable", "invalid device id");
       const from = Date.parse(startedAt);
       const to = Date.parse(endedAt);
@@ -71,7 +83,7 @@ export function createPositionsReader(deps: PositionsDeps): PositionsReader {
             method: "GET",
             headers: { cookie, accept: "application/json" },
             redirect: "error",
-            signal: AbortSignal.any([stop.signal, makeSignal(Math.min(WINDOW_TIMEOUT_MS, remaining))]),
+            signal: AbortSignal.any([stop.signal, makeSignal(Math.min(WINDOW_TIMEOUT_MS, remaining)), ...(external ? [external] : [])]),
           });
           if (res.status === 401) throw new PositionsError("unauthorized", "traccar rejected the session");
           if (res.status === 403 || res.status === 404) throw new PositionsError("not_found", "device not visible");
@@ -79,6 +91,7 @@ export function createPositionsReader(deps: PositionsDeps): PositionsReader {
           body = await res.json();
         } catch (e) {
           if (e instanceof PositionsError) throw e;
+          if (external?.aborted) throw abortedError();
           throw new PositionsError("unavailable", "traccar unreachable or unreadable");
         }
         if (!Array.isArray(body)) throw new PositionsError("unavailable", "traccar returned an unexpected payload");
@@ -95,6 +108,7 @@ export function createPositionsReader(deps: PositionsDeps): PositionsReader {
             pending.push(p);
           }
           const w = await pending[i]!;
+          if (external?.aborted) throw abortedError();
           pending[i] = Promise.resolve([]); // drop the window once folded
           acc = fold(acc, w);
         }

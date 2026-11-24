@@ -3,7 +3,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileStorage } from "../src/files";
-import type { PositionsError, PositionsReader } from "../src/positions";
+import { PositionsError, type PositionsReader } from "../src/positions";
+import type { LogFn } from "../src/log";
 import { createApp, type AppDeps } from "../src/server";
 import type { PositionInput } from "../src/tripsnapshot";
 import type { CloseData } from "../src/trips-store";
@@ -89,19 +90,68 @@ export interface FakePositions extends PositionsReader {
   /** When set, readTrip waits for it before reading: lets a test interleave two closes. */
   gate: Promise<void> | null;
   calls: { cookie: string; deviceId: number; startedAt: string; endedAt: string }[];
+  /** The abort signal each read received, in call order. */
+  signals: (AbortSignal | undefined)[];
+  /** How each finished read ended, in order. */
+  outcomes: ("ok" | "aborted" | "error")[];
+  /** Resolves once `n` reads have started (they are then waiting on `gate`, if set). Event-driven, no polling. */
+  reached(n?: number): Promise<void>;
+  /** Resolves once `n` reads have finished. */
+  settled(n?: number): Promise<void>;
+}
+
+/** A promise plus its resolver, to gate a fake read. */
+export function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => (resolve = r));
+  return { promise, resolve };
 }
 
 export function fakePositions(): FakePositions {
+  const waiters: { list: unknown[]; n: number; resolve: () => void }[] = [];
+  const notify = () => {
+    for (const w of waiters.slice()) {
+      if (w.list.length >= w.n) {
+        waiters.splice(waiters.indexOf(w), 1);
+        w.resolve();
+      }
+    }
+  };
+  const until = (list: unknown[], n: number): Promise<void> => {
+    if (list.length >= n) return Promise.resolve();
+    const d = deferred();
+    waiters.push({ list, n, resolve: d.resolve });
+    return d.promise;
+  };
   const reader: FakePositions = {
     window: [],
     error: null,
     gate: null,
     calls: [],
-    async readTrip(cookie, deviceId, startedAt, endedAt, initial, fold) {
+    signals: [],
+    outcomes: [],
+    reached: (n = 1) => until(reader.calls, n),
+    settled: (n = 1) => until(reader.outcomes, n),
+    async readTrip(cookie, deviceId, startedAt, endedAt, initial, fold, signal) {
       reader.calls.push({ cookie, deviceId, startedAt, endedAt });
-      if (reader.gate) await reader.gate;
-      if (reader.error) throw reader.error;
-      return fold(initial, reader.window);
+      reader.signals.push(signal);
+      notify();
+      try {
+        if (reader.gate) {
+          const aborted = new Promise<never>((_, reject) => signal?.addEventListener("abort", () => reject(new PositionsError("aborted", "client disconnected")), { once: true }));
+          await Promise.race([reader.gate, aborted]);
+        }
+        if (signal?.aborted) throw new PositionsError("aborted", "client disconnected");
+        if (reader.error) throw reader.error;
+        const out = fold(initial, reader.window);
+        reader.outcomes.push("ok");
+        return out;
+      } catch (err) {
+        reader.outcomes.push(err instanceof PositionsError && err.kind === "aborted" ? "aborted" : "error");
+        throw err;
+      } finally {
+        notify();
+      }
     },
   };
   return reader;
@@ -124,6 +174,10 @@ export interface Harness {
   user: FakeUser;
   positions: FakePositions;
   logs: { level: string; event: string }[];
+  /** Same events with their structured fields, for tests that assert on them. */
+  entries: { level: string; event: string; fields?: Record<string, unknown> }[];
+  /** Resolves when an event with this name has been logged (immediately if it already was). */
+  logged(event: string): Promise<void>;
   /** Raw request against the app; `body` objects are JSON-encoded, strings and Buffers are sent as-is. */
   call(method: string, path: string, opts?: { cookie?: string; body?: unknown; headers?: Record<string, string>; json?: boolean }): Promise<Reply>;
 }
@@ -132,7 +186,23 @@ export async function withApp(fn: (h: Harness) => Promise<void>, opts: { now?: D
   const user = fakeUser();
   const positions = fakePositions();
   const logs: Harness["logs"] = [];
-  const store = new DocsStore(":memory:", (level, event) => void logs.push({ level, event }));
+  const entries: Harness["entries"] = [];
+  const logWaiters: { event: string; resolve: () => void }[] = [];
+  const record: LogFn = (level, event, fields) => {
+    logs.push({ level, event });
+    entries.push({ level, event, fields });
+    for (const w of logWaiters.filter((x) => x.event === event)) {
+      logWaiters.splice(logWaiters.indexOf(w), 1);
+      w.resolve();
+    }
+  };
+  const logged = (event: string): Promise<void> => {
+    if (entries.some((l) => l.event === event)) return Promise.resolve();
+    const d = deferred();
+    logWaiters.push({ event, resolve: d.resolve });
+    return d.promise;
+  };
+  const store = new DocsStore(":memory:", record);
   const dataDir = mkdtempSync(join(tmpdir(), "cas-docs-test-"));
   const files = new FileStorage(dataDir);
   files.init();
@@ -144,7 +214,7 @@ export async function withApp(fn: (h: Harness) => Promise<void>, opts: { now?: D
     publicUrl: PUBLIC_URL,
     tz: "America/Argentina/Buenos_Aires",
     now: () => opts.now ?? NOW,
-    log: (level, event) => void logs.push({ level, event }),
+    log: record,
     ...(opts.deps ?? {}),
   });
   await new Promise<void>((r) => app.listen(0, "127.0.0.1", r));
@@ -165,7 +235,7 @@ export async function withApp(fn: (h: Harness) => Promise<void>, opts: { now?: D
     return { status: res.status, headers: res.headers, json: isJson && bytes.length ? JSON.parse(bytes.toString("utf8")) : null, bytes };
   };
   try {
-    await fn({ store, files, dataDir, base, user, positions, logs, call });
+    await fn({ store, files, dataDir, base, user, positions, logs, entries, logged, call });
   } finally {
     await new Promise((r) => app.close(r));
     try {
