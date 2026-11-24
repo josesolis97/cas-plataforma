@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 /** Most proof files one remito can hold. */
 export const MAX_REMITO_FILES = 10;
 
-const LIMITS = { notes: 500, number: 64, customer: 120, destination: 120, product: 120, unit: 16, lot: 64 } as const;
+export const LIMITS = { notes: 500, number: 64, customer: 120, destination: 120, product: 120, unit: 16, lot: 64 } as const;
 
 export class TripOpenExistsError extends Error {}
 export class TripClosedError extends Error {}
