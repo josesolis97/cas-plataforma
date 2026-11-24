@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
-  emptyLine, emptyRemitoForm, moveItem, LIMITS, localInputToIso, MAX_LINES, MAX_QUANTITY, MAX_STOPS, parseDecimal, toRemitoInput, validateOpenTrip, validateOpenTripDialog, validateRemito,
+  emptyLine, emptyRemitoForm, moveItem, remitoToForm, stopChoices, LIMITS, localInputToIso, MAX_LINES, MAX_QUANTITY, MAX_STOPS, parseDecimal, toRemitoInput, validateOpenTrip, validateOpenTripDialog, validateRemito,
   type LineForm, type RemitoForm,
 } from './form'
+import type { Remito, TripStop } from './service'
 
 const NOW = new Date('2026-11-24T12:00:00.000Z')
 const at = (offsetMs: number) => new Date(NOW.getTime() + offsetMs).toISOString()
@@ -176,5 +177,45 @@ describe('validateOpenTripDialog', () => {
   it('limits the notes in characters', () => {
     expect(validateOpenTripDialog({ ...ok, notes: 'x'.repeat(LIMITS.notes) }, NOW)).toEqual({})
     expect(validateOpenTripDialog({ ...ok, notes: 'x'.repeat(LIMITS.notes + 1) }, NOW).notes).toMatch(/500/)
+  })
+})
+
+describe('remitoToForm', () => {
+  const remito: Remito = {
+    id: 7, tripId: 1, number: 'R-1', customer: 'ACME', destination: null, notes: 'frágil', stopId: 3, createdAt: '2026-03-01T00:00:00.000Z',
+    createdBy: 1, updatedAt: null, updatedBy: null, files: [],
+    lines: [{ id: 1, position: 0, product: 'Leche', quantity: 12.5, unit: 'kg', lot: null, tempMin: 2, tempMax: 8, coldChain: true }],
+  }
+
+  it('turns a stored remito into editable text fields', () => {
+    expect(remitoToForm(remito)).toEqual({
+      number: 'R-1', customer: 'ACME', destination: '', notes: 'frágil', stopId: 3,
+      lines: [{ product: 'Leche', quantity: '12.5', unit: 'kg', lot: '', tempMin: '2', tempMax: '8' }],
+    })
+  })
+
+  it('round-trips through validation and the payload without changes', () => {
+    const form = remitoToForm(remito)
+    expect(validateRemito(form)).toEqual({})
+    expect(toRemitoInput(form).lines).toEqual([{ product: 'Leche', quantity: 12.5, unit: 'kg', lot: null, tempMin: 2, tempMax: 8 }])
+  })
+
+  it('keeps blank temperatures blank', () => {
+    const form = remitoToForm({ ...remito, lines: [{ ...remito.lines[0]!, tempMin: null, tempMax: null }] })
+    expect(form.lines[0]).toMatchObject({ tempMin: '', tempMax: '' })
+  })
+})
+
+describe('stopChoices', () => {
+  it('offers "Sin parada" first and then the planned stops in order', () => {
+    const stops = [
+      { id: 9, position: 1, name: 'B' },
+      { id: 4, position: 0, name: 'A' },
+    ] as TripStop[]
+    expect(stopChoices(stops)).toEqual([
+      { value: '', label: 'Sin parada' },
+      { value: '4', label: '1. A' },
+      { value: '9', label: '2. B' },
+    ])
   })
 })
