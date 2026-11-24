@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { errorText } from '@/lib/errors'
 import { checkProofFile } from './files'
-import { emptyRemitoForm, remitoToForm, toRemitoInput } from './form'
+import { emptyRemitoForm, remitoPatch, remitoToForm, toRemitoInput } from './form'
 import { useAddRemito, useDeleteRemito, useDeleteRemitoFile, usePatchRemito, useUploadRemitoFile } from './hooks'
 import { RemitoCard } from './RemitoCard'
 import { RemitoForm } from './RemitoForm'
@@ -48,7 +48,7 @@ export function RemitosSection({ trip, canEdit }: { trip: Trip; canEdit: boolean
             onSubmit={(value) =>
               editing === 'new'
                 ? add.mutate(toRemitoInput(value), { onSuccess: () => setEditing(null) })
-                : patch.mutate({ id: editing.id, patch: toRemitoInput(value) }, { onSuccess: () => setEditing(null) })
+                : patch.mutate({ id: editing.id, patch: remitoPatch(editing, value) }, { onSuccess: () => setEditing(null) })
             }
           />
         </div>
@@ -78,7 +78,10 @@ export function RemitosSection({ trip, canEdit }: { trip: Trip; canEdit: boolean
                 setProblem(invalid)
                 if (!invalid) upload.mutate({ remitoId: r.id, file }, settle)
               }}
-              onDeleteFile={(fileId) => removeFile.mutate({ remitoId: r.id, fileId }, settle)}
+              onDeleteFile={(fileId) => {
+                const name = r.files.find((f) => f.id === fileId)?.name ?? 'el comprobante'
+                if (window.confirm(`¿Eliminar ${name}?`)) removeFile.mutate({ remitoId: r.id, fileId }, settle)
+              }}
             />
           ))}
         </ul>

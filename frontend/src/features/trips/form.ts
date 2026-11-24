@@ -1,4 +1,4 @@
-import type { Remito, RemitoInput, TripStop } from './service'
+import type { Remito, RemitoInput, RemitoPatch, TripStop } from './service'
 
 // State, validation and payload of the trip and remito forms, kept apart from the components so they are testable.
 // The limits mirror cas-docs (trips-validate.ts, trips-store.ts); the server enforces them again.
@@ -152,6 +152,15 @@ export function toRemitoInput(form: RemitoForm): RemitoInput {
       tempMax: parseDecimal(l.tempMax),
     })),
   }
+}
+
+/** Value of the stop select -> stop id; the empty option ("Sin parada") is the trip-level link, null */
+export const parseStopSelect = (value: string): number | null => (value === '' ? null : Number(value))
+
+/** Payload of an edit: `stopId` only when it changed, so an untouched link is never re-sent (the server would treat it as a link write) */
+export function remitoPatch(original: Remito, form: RemitoForm): RemitoPatch {
+  const { stopId, ...rest } = toRemitoInput(form)
+  return stopId === original.stopId ? rest : { ...rest, stopId }
 }
 
 /** New order after moving the item at `from` to `to` (planner reorder); the input is untouched and a bad index changes nothing */

@@ -4,7 +4,7 @@ import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { fieldClass, Input, Label } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import { emptyLine, MAX_LINES, stopChoices, validateRemito, type FormErrors, type LineForm, type RemitoForm as RemitoValues } from './form'
+import { emptyLine, MAX_LINES, parseStopSelect, stopChoices, validateRemito, type FormErrors, type LineForm, type RemitoForm as RemitoValues } from './form'
 import type { TripStop } from './service'
 
 interface FieldsProps {
@@ -53,7 +53,7 @@ export function RemitoFields({ value, errors, stops, busy, onChange }: FieldsPro
             className={fieldClass}
             value={value.stopId === null ? '' : String(value.stopId)}
             disabled={busy}
-            onChange={(e) => set({ stopId: e.target.value === '' ? null : Number(e.target.value) })}
+            onChange={(e) => set({ stopId: parseStopSelect(e.target.value) })}
           >
             {stopChoices(stops).map((c) => (
               <option key={c.value} value={c.value}>

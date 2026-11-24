@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  emptyLine, emptyRemitoForm, moveItem, remitoToForm, stopChoices, validateClose, LIMITS, localInputToIso, MAX_LINES, MAX_QUANTITY, MAX_STOPS, parseDecimal, toRemitoInput, validateOpenTrip, validateOpenTripDialog, validateRemito,
+  emptyLine, emptyRemitoForm, moveItem, remitoToForm, stopChoices, validateClose, LIMITS, localInputToIso, MAX_LINES, MAX_QUANTITY, MAX_STOPS, parseDecimal, parseStopSelect, remitoPatch, toRemitoInput, validateOpenTrip, validateOpenTripDialog, validateRemito,
   type LineForm, type RemitoForm,
 } from './form'
 import type { Remito, TripStop } from './service'
@@ -243,5 +243,43 @@ describe('validateClose', () => {
     const s = '2026-12-01T00:00:00.000Z'
     expect(validateClose('2026-12-08T00:00:00.000Z', s, now)).toBeNull()
     expect(validateClose('2026-12-08T00:00:01.000Z', s, now)).toBe('El viaje no puede durar más de 7 días.')
+  })
+})
+
+describe('parseStopSelect', () => {
+  it('maps "Sin parada" (empty value) to null and a stop id to its number', () => {
+    expect(parseStopSelect('')).toBeNull()
+    expect(parseStopSelect('4')).toBe(4)
+  })
+
+  it('feeds the payload: choosing "Sin parada" sends stopId null', () => {
+    const form = { ...remitoToForm(base), stopId: parseStopSelect('') }
+    expect(toRemitoInput(form).stopId).toBeNull()
+  })
+})
+
+const base: Remito = {
+  id: 7, tripId: 1, number: 'R-1', customer: 'ACME', destination: null, notes: null, stopId: 3, createdAt: '2026-03-01T00:00:00.000Z',
+  createdBy: 1, updatedAt: null, updatedBy: null, files: [], lines: [],
+}
+
+describe('remitoPatch', () => {
+  it('omits stopId when it did not change (the server keeps the link)', () => {
+    const patch = remitoPatch(base, { ...remitoToForm(base), customer: 'Otro' })
+    expect('stopId' in patch).toBe(false)
+    expect(patch.customer).toBe('Otro')
+  })
+
+  it('omits stopId when an unlinked remito stays unlinked', () => {
+    const r = { ...base, stopId: null }
+    expect('stopId' in remitoPatch(r, remitoToForm(r))).toBe(false)
+  })
+
+  it('includes null when the link was cleared', () => {
+    expect(remitoPatch(base, { ...remitoToForm(base), stopId: null }).stopId).toBeNull()
+  })
+
+  it('includes the new stop when the link moved', () => {
+    expect(remitoPatch(base, { ...remitoToForm(base), stopId: 9 }).stopId).toBe(9)
   })
 })

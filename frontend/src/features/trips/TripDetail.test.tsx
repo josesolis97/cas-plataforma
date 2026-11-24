@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { TripsError } from './errors'
 import { CloseFailure } from './CloseFailure'
-import { canEditTrip } from './closeFlow'
+import { canEditTrip, closeDialogOpen } from './closeFlow'
 import { TripDetail } from './TripDetail'
 import type { Trip } from './service'
 import { LEGACY_STOPS_TEXT, PARTIAL_STOPS_TEXT } from './snapshot'
@@ -28,11 +28,11 @@ const closed = (stops: unknown, version = 2): Trip => ({
   ...base, closedAt: '2026-03-01T14:00:00.000Z', verdict: 'compliant', snapshotVersion: version, snapshot: { stops },
 })
 const section = (items: unknown[]) => ({ minDwellMinutes: 5, mergeGapMinutes: 10, outOfSequence: [], items })
-const render = (trip: Trip, readonly = false) =>
+const render = (trip: Trip, readonly = false, closing = false) =>
   renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
-        <TripDetail trip={trip} readonly={readonly} />
+        <TripDetail trip={trip} readonly={readonly} initialClosing={closing} />
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -108,5 +108,20 @@ describe('CloseFailure', () => {
 
   it('renders nothing without an error', () => {
     expect(show(null)).toBe('')
+  })
+})
+
+describe('close dialog gate', () => {
+  it('opens only when the user can edit and asked to close', () => {
+    expect(closeDialogOpen(true, true)).toBe(true)
+    expect(closeDialogOpen(true, false)).toBe(false)
+    expect(closeDialogOpen(false, true)).toBe(false)
+  })
+
+  it('does not even reach the dialog without edit rights, even if the closing state were set', () => {
+    // The dialog is a portal: reaching it would throw in the static renderer (no document)
+    expect(() => render(base, true, true)).not.toThrow()
+    expect(() => render(closed(section([stopItem])), false, true)).not.toThrow()
+    expect(render(base, true, true)).not.toContain('Cerrar viaje')
   })
 })

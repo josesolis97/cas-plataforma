@@ -7,7 +7,7 @@ import { errorText } from '@/lib/errors'
 import { useLive } from '@/stores/live'
 import { cn } from '@/lib/utils'
 import { Badge } from './Badge'
-import { canEditTrip } from './closeFlow'
+import { canEditTrip, closeDialogOpen } from './closeFlow'
 import { CloseDialog } from './CloseDialog'
 import { ClosedStops } from './ClosedStops'
 import { LIMITS, moveItem } from './form'
@@ -83,8 +83,8 @@ function PlannedStops({ trip }: { trip: Trip }) {
 }
 
 /** A trip: header, stops and remitos. Open trips are editable by writers; closed trips are frozen evidence read from the snapshot. */
-export function TripDetail({ trip, readonly }: { trip: Trip; readonly: boolean }) {
-  const [closing, setClosing] = useState(false)
+export function TripDetail({ trip, readonly, initialClosing = false }: { trip: Trip; readonly: boolean; initialClosing?: boolean }) {
+  const [closing, setClosing] = useState(initialClosing)
   const unit = useLive((s) => s.units[trip.deviceId]?.name) ?? `Unidad ${trip.deviceId}`
   const canEdit = canEditTrip(trip, readonly)
   const isClosed = trip.closedAt !== null
@@ -132,7 +132,7 @@ export function TripDetail({ trip, readonly }: { trip: Trip; readonly: boolean }
           <Button onClick={() => setClosing(true)}>Cerrar viaje</Button>
         </div>
       )}
-      {closing && <CloseDialog trip={trip} onClose={() => setClosing(false)} />}
+      {closeDialogOpen(canEdit, closing) && <CloseDialog trip={trip} onClose={() => setClosing(false)} />}
     </div>
   )
 }
