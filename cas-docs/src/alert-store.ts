@@ -18,11 +18,14 @@ export interface AlertTrip {
   id: number;
   deviceId: number;
   startedAt: string;
-  remitos: { id: number; number: string }[];
+  notes: string | null;
+  remitos: { id: number; number: string; customer: string }[];
   /** Empty when the trip was edited to no cold-chain line but still has a state row. */
   coldLines: AlertLine[];
-  /** Parsed state JSON, `null` when none was saved yet. The pure machine owns its shape. */
+  /** Parsed state JSON, `null` when none was saved yet (or when it is unreadable, see `stateInvalid`). The pure machine owns its shape. */
   state: unknown;
+  /** The saved state is not valid JSON: the worker must skip the trip instead of treating it as fresh (that would reset the cap). */
+  stateInvalid: boolean;
 }
 
 export interface NewOutbox {
@@ -46,6 +49,7 @@ interface TripRow {
   id: number;
   device_id: number;
   started_at: string;
+  notes: string | null;
   state: string | null;
 }
 
@@ -63,6 +67,7 @@ interface RemitoRow {
   id: number;
   trip_id: number;
   number: string;
+  customer: string;
 }
 
 interface OutboxDbRow {
@@ -92,6 +97,15 @@ const toOutbox = (r: OutboxDbRow): OutboxRow => ({
   attempts: r.attempts,
   nextAttemptAt: r.next_attempt_at,
 });
+
+function parseJson(raw: string | null): { ok: true; value: unknown } | { ok: false } {
+  if (raw === null) return { ok: true, value: null };
+  try {
+    return { ok: true, value: JSON.parse(raw) };
+  } catch {
+    return { ok: false };
+  }
+}
 
 const COLD = "l.temp_min IS NOT NULL AND l.temp_max IS NOT NULL";
 
@@ -123,7 +137,7 @@ export class AlertStore {
   openTripsForAlerts(): AlertTrip[] {
     const trips = this.db
       .prepare(
-        `SELECT t.id, t.device_id, t.started_at, s.state FROM trips t
+        `SELECT t.id, t.device_id, t.started_at, t.notes, s.state FROM trips t
          LEFT JOIN trip_alert_state s ON s.trip_id = t.id
          WHERE t.closed_at IS NULL
            AND (s.trip_id IS NOT NULL OR EXISTS (
@@ -134,7 +148,7 @@ export class AlertStore {
     if (trips.length === 0) return [];
     const ids = JSON.stringify(trips.map((t) => t.id));
     const remitos = this.db
-      .prepare("SELECT id, trip_id, number FROM remitos WHERE trip_id IN (SELECT value FROM json_each(?)) ORDER BY id")
+      .prepare("SELECT id, trip_id, number, customer FROM remitos WHERE trip_id IN (SELECT value FROM json_each(?)) ORDER BY id")
       .all(ids) as unknown as RemitoRow[];
     const lines = this.db
       .prepare(
@@ -144,16 +158,21 @@ export class AlertStore {
          ORDER BY r.id, l.position, l.id`,
       )
       .all(ids) as unknown as LineRow[];
-    return trips.map((t) => ({
-      id: t.id,
-      deviceId: t.device_id,
-      startedAt: t.started_at,
-      remitos: remitos.filter((r) => r.trip_id === t.id).map((r) => ({ id: r.id, number: r.number })),
-      coldLines: lines
-        .filter((l) => l.trip_id === t.id)
-        .map((l) => ({ remitoId: l.remito_id, remitoNumber: l.number, product: l.product, lot: l.lot, tempMin: l.temp_min!, tempMax: l.temp_max! })),
-      state: t.state === null ? null : JSON.parse(t.state),
-    }));
+    return trips.map((t) => {
+      const parsed = parseJson(t.state);
+      return {
+        id: t.id,
+        deviceId: t.device_id,
+        startedAt: t.started_at,
+        notes: t.notes,
+        remitos: remitos.filter((r) => r.trip_id === t.id).map((r) => ({ id: r.id, number: r.number, customer: r.customer })),
+        coldLines: lines
+          .filter((l) => l.trip_id === t.id)
+          .map((l) => ({ remitoId: l.remito_id, remitoNumber: l.number, product: l.product, lot: l.lot, tempMin: l.temp_min!, tempMax: l.temp_max! })),
+        state: parsed.ok ? parsed.value : null,
+        stateInvalid: !parsed.ok,
+      };
+    });
   }
 
   /** Trips that have a state row but are closed or deleted: the worker discards them silently. */
