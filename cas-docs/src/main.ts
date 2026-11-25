@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { loadConfig } from "./config";
 import { log } from "./log";
+import { createPositionsReader } from "./positions";
 import { FileStorage } from "./files";
 import { createApp } from "./server";
 import { createUserTraccar } from "./session";
@@ -41,8 +42,10 @@ const app = createApp({
   store,
   files,
   user: createUserTraccar({ fetch, traccarUrl: config.traccarUrl, timeoutMs: config.traccarTimeoutMs }),
+  positions: createPositionsReader({ fetch, traccarUrl: config.traccarUrl }),
   publicUrl: config.publicUrl,
   tz: config.tz,
+  stopMinDwellMs: config.stopMinDwellMs,
 });
 app.on("error", (error) => fatal("docs.server.failed", error));
 

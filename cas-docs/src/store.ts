@@ -3,6 +3,7 @@ import { assertLocalDate } from "./localdate";
 import { DOC_TYPES, isDocType, type DocType } from "./expiry";
 import { log as defaultLog, type LogFn } from "./log";
 import { migrate } from "./migrations";
+import { TripsStore } from "./trips-store";
 
 export interface DocFile {
   id: string;
@@ -112,14 +113,17 @@ function date(value: string | null): string | null {
 
 export class DocsStore {
   private readonly db: DatabaseSync;
+  /** Trips and remitos, on the same connection. */
+  readonly trips: TripsStore;
 
   constructor(
     path: string,
     private readonly log: LogFn = defaultLog,
   ) {
     this.db = new DatabaseSync(path);
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
     migrate(this.db);
+    this.trips = new TripsStore(this.db);
   }
 
   close(): void {
@@ -221,9 +225,14 @@ export class DocsStore {
     return prev.file_id;
   }
 
-  /** Every file id some row references (orphan-type rows included): the startup sweep keeps exactly these. */
+  /**
+   * Every file id some row references (orphan-type rows and remito proofs included): the startup sweep keeps exactly
+   * these, so leaving remito_files out would quarantine every proof on the next restart.
+   */
   fileIds(): Set<string> {
-    const rows = this.db.prepare("SELECT file_id FROM documents WHERE file_id IS NOT NULL").all() as { file_id: string }[];
+    const rows = this.db
+      .prepare("SELECT file_id FROM documents WHERE file_id IS NOT NULL UNION SELECT file_id FROM remito_files")
+      .all() as { file_id: string }[];
     return new Set(rows.map((r) => r.file_id));
   }
 

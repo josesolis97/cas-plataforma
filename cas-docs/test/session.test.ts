@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createUserTraccar, UpstreamError } from "../src/session";
+import { casTrips, createUserTraccar, UpstreamError } from "../src/session";
 import { getOnly } from "../src/traccar";
 
 type Call = { url: string; method: string | undefined; cookie: string | undefined };
@@ -23,7 +23,7 @@ test("session: no cookie means no session and no call", async () => {
 
 test("session: forwards the cookie to GET /api/session and maps the permission flags", async () => {
   const { user, calls } = fake(() => json({ id: 3, name: "Ana", administrator: false, readonly: true, deviceReadonly: false }));
-  assert.deepEqual(await user.session("JSESSIONID=abc"), { id: 3, name: "Ana", administrator: false, readonly: true, deviceReadonly: false });
+  assert.deepEqual(await user.session("JSESSIONID=abc"), { id: 3, name: "Ana", administrator: false, readonly: true, deviceReadonly: false, casTrips: false });
   assert.equal(calls[0]!.url, "http://traccar.test/api/session");
   assert.equal(calls[0]!.cookie, "JSESSIONID=abc");
 });
@@ -209,4 +209,92 @@ test("getOnly also refuses a Request input whose method is not GET", () => {
   // an explicit init.method wins over the Request's own, as fetch does
   assert.doesNotThrow(() => send(new Request("http://x", { method: "POST", body: "a" }), { method: "GET" }));
   assert.throws(() => send(new Request("http://x"), { method: "POST" }), /only issues GET/);
+});
+
+test("casTrips: only boolean true or a string that trims+lowercases to \"true\" enables", () => {
+  for (const v of [true, "true", " TRUE ", "True", "\ttrue\n"]) assert.equal(casTrips({ attributes: { casTrips: v } }), true, String(v));
+  for (const v of ["1", 1, false, "false", "0", 0, "", "yes", null, undefined, {}, [], ["true"], "tru e"]) assert.equal(casTrips({ attributes: { casTrips: v } }), false, JSON.stringify(v));
+  assert.equal(casTrips({ attributes: {} }), false);
+  assert.equal(casTrips({}), false);
+  assert.equal(casTrips({ attributes: null }), false);
+  assert.equal(casTrips({ attributes: "true" }), false);
+  assert.equal(casTrips(null), false);
+});
+
+test("session: casTrips comes from the user attribute, with no administrator bypass", async () => {
+  const user = (attributes: unknown, administrator = false) => fake(() => json({ id: 3, name: "Ana", administrator, attributes })).user.session("c");
+  assert.equal((await user({ casTrips: true }))?.casTrips, true);
+  assert.equal((await user({ casTrips: " TRUE " }))?.casTrips, true);
+  assert.equal((await user({ casTrips: "1" }))?.casTrips, false);
+  assert.equal((await user({}, true))?.casTrips, false);
+  assert.equal((await user(undefined, true))?.casTrips, false);
+});
+
+test("session: the flag is read from the cached session on each request and follows the TTL", async () => {
+  let t = 0;
+  let flag: unknown = true;
+  const { user, calls } = fake(() => json({ id: 3, name: "Ana", attributes: { casTrips: flag } }), { now: () => t, cacheTtlMs: 10_000 });
+  assert.equal((await user.session("c"))?.casTrips, true);
+  flag = false;
+  assert.equal((await user.session("c"))?.casTrips, true, "stale for at most one TTL");
+  assert.equal(calls.length, 1);
+  assert.equal((await user.session("c", { fresh: true }))?.casTrips, false, "a fresh read (mutations) sees the revocation at once");
+  flag = true;
+  t = 20_000;
+  assert.equal((await user.session("c"))?.casTrips, true);
+  assert.equal(calls.length, 3);
+});
+
+const GEOS = [
+  { id: 7, name: "Depot", area: "CIRCLE (-34.6 -58.4, 100)", attributes: { x: 1 } },
+  { id: 2, name: "Client", area: "POLYGON ((0 0, 0 1, 1 1, 0 0))" },
+  { id: 9, name: 5 },
+  { name: "no id" },
+];
+
+test("geofences: GET /api/geofences?all=true with the user's cookie, sorted, normalised, never written", async () => {
+  const { user, calls } = fake((url) => (url.pathname === "/api/session" ? json({ id: 1, name: "A" }) : json(GEOS)));
+  await user.session("JSESSIONID=abc");
+  const list = await user.visibleGeofences("JSESSIONID=abc");
+  assert.deepEqual(list, [
+    { id: 2, name: "Client", area: "POLYGON ((0 0, 0 1, 1 1, 0 0))" },
+    { id: 7, name: "Depot", area: "CIRCLE (-34.6 -58.4, 100)" },
+    { id: 9, name: "", area: "" },
+  ]);
+  const geo = calls.find((c) => c.url.includes("/api/geofences"))!;
+  assert.equal(geo.url, "http://traccar.test/api/geofences?all=true");
+  assert.equal(geo.method, "GET");
+  assert.equal(geo.cookie, "JSESSIONID=abc");
+  assert.ok(calls.every((c) => c.method === "GET"));
+});
+
+test("geofences: cached alongside the session, fresh bypasses and replaces, copies are returned", async () => {
+  let t = 0;
+  let body: unknown = GEOS;
+  const { user, calls } = fake((url) => (url.pathname === "/api/session" ? json({ id: 1, name: "A" }) : json(body)), { now: () => t, cacheTtlMs: 10_000 });
+  await user.session("c");
+  const n = () => calls.filter((c) => c.url.includes("geofences")).length;
+  (await user.visibleGeofences("c"))[0]!.name = "mutated";
+  assert.equal((await user.geofence("c", 2))?.name, "Client");
+  (await user.geofence("c", 2))!.name = "mutated";
+  assert.equal((await user.geofence("c", 2))?.name, "Client", "geofence() returns a copy, not the cached object");
+  assert.equal(n(), 1);
+  body = [{ id: 2, name: "Renamed", area: "" }];
+  assert.equal((await user.geofence("c", 2, { fresh: true }))?.name, "Renamed");
+  assert.equal(n(), 2);
+  assert.equal((await user.geofence("c", 2))?.name, "Renamed", "the fresh read replaced the cached list");
+  assert.equal(await user.geofence("c", 7), null);
+  t = 20_000;
+  await user.session("c");
+  await user.geofence("c", 2);
+  assert.equal(n(), 3, "expires with the session entry");
+});
+
+test("geofences: 401/403/404 mean none visible; Traccar down or odd answers are upstream errors", async () => {
+  for (const status of [401, 403, 404]) assert.deepEqual(await fake(() => json({}, status)).user.visibleGeofences("c"), []);
+  assert.equal(await fake(() => json({}, 403)).user.geofence("c", 1), null);
+  await assert.rejects(fake(() => json({}, 500)).user.visibleGeofences("c"), UpstreamError);
+  await assert.rejects(fake(() => { throw new TypeError("down"); }).user.visibleGeofences("c"), UpstreamError);
+  await assert.rejects(fake(() => json({ a: 1 })).user.visibleGeofences("c"), UpstreamError);
+  await assert.rejects(fake(() => new Response("nope", { status: 200 })).user.visibleGeofences("c"), UpstreamError);
 });
