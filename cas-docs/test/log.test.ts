@@ -65,3 +65,11 @@ test("wider secret keys are redacted", () => {
   for (const k of ["apiKey", "api_key", "Cookie", "bearer", "jwt", "credentials"]) assert.equal(out[k], "[redacted]", k);
   assert.equal(out.ok, 7);
 });
+
+test("raw errors and request-like objects never print cookies or headers", () => {
+  const cookie = "JSESSIONID=super-secret-session";
+  const err = Object.assign(new Error("upstream failed"), { headers: { cookie }, request: { headers: { cookie } }, config: { cookie } });
+  const req = { method: "GET", headers: { cookie, host: "x" } };
+  const line = serialize("error", "docs.request.failed", { error: err, req });
+  assert.ok(!line.includes("super-secret-session"), line);
+});

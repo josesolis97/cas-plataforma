@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { DatabaseSync } from "node:sqlite";
 import { DocsStore } from "../src/store";
-import { TooManyFilesError, TripClosedError, TripOpenExistsError, TripValidationError, MAX_REMITO_FILES } from "../src/trips-store";
+import { DuplicateFileError, TooManyFilesError, TripsStore, TripClosedError, TripOpenExistsError, TripValidationError, MAX_REMITO_FILES } from "../src/trips-store";
 
 const NOW = new Date("2026-10-28T15:00:00Z");
 const LATER = new Date("2026-10-28T18:00:00Z");
@@ -200,4 +200,118 @@ test("a trip can persist the insufficient_coverage verdict and the store reads i
   db.prepare("UPDATE trips SET verdict = ? WHERE id = ?").run("insufficient_coverage", trip.id);
   assert.equal(t.get(trip.id)!.verdict, "insufficient_coverage");
   assert.throws(() => db.prepare("UPDATE trips SET verdict = ? WHERE id = ?").run("bogus", trip.id));
+});
+
+test("patchNotes cannot overwrite a trip that gets closed between its check and its write", () => {
+  const s = new DocsStore(":memory:");
+  const real = (s as unknown as { db: DatabaseSync }).db;
+  const trip = open(s.trips);
+  // A db whose first trip SELECT closes the trip right after returning the (still open) row: the lost-update window.
+  let armed = true;
+  const racing = {
+    exec: (sql: string) => real.exec(sql),
+    prepare: (sql: string) => {
+      const st = real.prepare(sql);
+      if (!/^SELECT \* FROM trips WHERE id/.test(sql)) return st;
+      return {
+        get: (...a: never[]) => {
+          const row = st.get(...a);
+          if (armed) {
+            armed = false;
+            close(real, trip.id);
+          }
+          return row;
+        },
+      };
+    },
+  } as unknown as DatabaseSync;
+  const racy = new TripsStore(racing);
+  assert.throws(() => racy.patchNotes(trip.id, "late edit", 5, LATER), TripClosedError);
+  assert.equal(s.trips.get(trip.id)!.notes, null);
+});
+
+const framed = (verdict: "compliant" | "deviation" = "compliant") => ({
+  closedAt: LATER.toISOString(),
+  verdict,
+  distanceM: 12_500,
+  coverage: 0.95,
+  snapshot: { summaryJson: '{"positions":3}', lines: [], stops: { minDwellMinutes: 2, mergeGapMinutes: 10, outOfSequence: [], items: [] } },
+  snapshotVersion: 1,
+});
+
+test("close writes verdict, distance, coverage, frozen snapshot and closer in one step", () => {
+  const { t } = mk();
+  const trip = open(t);
+  t.addRemito(trip.id, { number: "R1", customer: "C", lines: [cold, dry] }, 9, NOW);
+  let seen: { product: string; tempMin: number | null }[] = [];
+  const done = t.close(trip.id, 7, (lines) => {
+    seen = lines;
+    return framed();
+  })!;
+  assert.deepEqual(seen.map((l) => l.product), ["Vacuna", "Caja"]);
+  assert.equal(done.closedAt, LATER.toISOString());
+  assert.equal(done.closedBy, 7);
+  assert.equal(done.verdict, "compliant");
+  assert.equal(done.distanceM, 12_500);
+  assert.equal(done.coverage, 0.95);
+  assert.equal(done.snapshotVersion, 1);
+  assert.deepEqual(done.snapshot, { summary: { positions: 3 }, lines: [], stops: { minDwellMinutes: 2, mergeGapMinutes: 10, outOfSequence: [], items: [] } });
+});
+
+test("close stores a null distance as NULL, and rejects a second close and a missing trip", () => {
+  const { t } = mk();
+  const trip = open(t);
+  const done = t.close(trip.id, 7, () => ({ ...framed(), distanceM: null }))!;
+  assert.equal(done.distanceM, null);
+  assert.throws(() => t.close(trip.id, 7, () => framed()), TripClosedError);
+  assert.equal(t.close(999, 7, () => framed()), null);
+});
+
+test("close writes nothing when the builder throws", () => {
+  const { t } = mk();
+  const trip = open(t);
+  assert.throws(() => t.close(trip.id, 7, () => { throw new Error("boom"); }), /boom/);
+  assert.equal(t.get(trip.id)!.closedAt, null);
+});
+
+test("a closed trip stays immutable after close", () => {
+  const { t } = mk();
+  const trip = open(t);
+  t.close(trip.id, 7, () => framed());
+  assert.throws(() => t.addRemito(trip.id, { number: "R", customer: "C" }, 9, NOW), TripClosedError);
+  assert.throws(() => t.remove(trip.id), TripClosedError);
+});
+
+test("files: a duplicate file id is a typed error and writes nothing", () => {
+  const { t } = mk();
+  const trip = open(t);
+  const a = t.addRemito(trip.id, { number: "R1", customer: "A", lines: [] }, 9, NOW)!;
+  const b = t.addRemito(trip.id, { number: "R2", customer: "B", lines: [] }, 9, NOW)!;
+  t.addFile(a.id, { id: uuid(1), name: "a.jpg", mime: "image/jpeg", size: 1 }, 9, NOW);
+  assert.throws(() => t.addFile(b.id, { id: uuid(1), name: "b.jpg", mime: "image/jpeg", size: 1 }, 9, NOW), DuplicateFileError);
+  assert.equal(t.getRemito(b.id)!.files.length, 0);
+});
+
+test("files: checkAttachable refuses a closed trip and a full remito before any bytes are stored", () => {
+  const { t, db } = mk();
+  const trip = open(t);
+  const r = t.addRemito(trip.id, { number: "R1", customer: "A", lines: [] }, 9, NOW)!;
+  assert.equal(t.checkAttachable(r.id), true);
+  assert.equal(t.checkAttachable(999), false);
+  for (let i = 1; i <= MAX_REMITO_FILES; i++) t.addFile(r.id, { id: uuid(i), name: `${i}.jpg`, mime: "image/jpeg", size: i }, 9, NOW);
+  assert.throws(() => t.checkAttachable(r.id), TooManyFilesError);
+  close(db, trip.id);
+  assert.throws(() => t.checkAttachable(r.id), TripClosedError);
+});
+
+test("files: getFile finds a file only under its own remito, closed trip or not", () => {
+  const { t, db } = mk();
+  const trip = open(t);
+  const a = t.addRemito(trip.id, { number: "R1", customer: "A", lines: [] }, 9, NOW)!;
+  const b = t.addRemito(trip.id, { number: "R2", customer: "B", lines: [] }, 9, NOW)!;
+  t.addFile(a.id, { id: uuid(1), name: "a.jpg", mime: "image/jpeg", size: 1 }, 9, NOW);
+  close(db, trip.id);
+  assert.deepEqual(t.getFile(a.id, uuid(1)), { id: uuid(1), name: "a.jpg", mime: "image/jpeg", size: 1, uploadedAt: NOW.toISOString() });
+  assert.equal(t.getFile(b.id, uuid(1)), null);
+  assert.equal(t.getFile(a.id, uuid(2)), null);
 });
