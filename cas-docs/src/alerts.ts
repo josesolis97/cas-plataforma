@@ -63,7 +63,8 @@ const errorName = (error: unknown): string => (error instanceof Error ? error.na
 export function createAlerts(deps: AlertsDeps): Alerts {
   const { reader, store, mailer, log } = deps;
   const now = deps.now ?? Date.now;
-  const setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  // unref: a pending poll must never keep the process alive on its own.
+  const setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms).unref());
   const clearTimer = deps.clearTimer ?? ((handle) => clearTimeout(handle as NodeJS.Timeout));
 
   let stopped = false;
