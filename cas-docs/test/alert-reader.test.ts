@@ -129,3 +129,34 @@ test("an aborted caller signal surfaces as kind aborted", async () => {
   }) as typeof fetch;
   await assert.rejects(make(f, { signal: ac.signal }).listDevices(), (e: unknown) => e instanceof AlertReaderError && e.kind === "aborted");
 });
+
+test("a pre-aborted caller signal gives kind aborted, not transient", async () => {
+  const ac = new AbortController();
+  ac.abort();
+  const f = (async (_u: unknown, init?: RequestInit) => {
+    if (init?.signal?.aborted) throw init.signal.reason;
+    return new Response("[]");
+  }) as typeof fetch;
+  await assert.rejects(make(f, { signal: ac.signal }).listDevices(), (e: unknown) => e instanceof AlertReaderError && e.kind === "aborted");
+  await assert.rejects(make(f, { signal: ac.signal }).positions([1]), (e: unknown) => e instanceof AlertReaderError && e.kind === "aborted");
+});
+
+test("a request timeout gives kind transient, not aborted", async () => {
+  const f = (async (_u: unknown, init?: RequestInit) =>
+    new Promise<Response>((_res, rej) => init?.signal?.addEventListener("abort", () => rej(init.signal!.reason)))) as typeof fetch;
+  const ac = new AbortController(); // a live caller signal that never fires
+  for (const extra of [{}, { signal: ac.signal }]) {
+    await assert.rejects(make(f, { timeoutMs: 20, ...extra }).listDevices(), (e: unknown) => e instanceof AlertReaderError && e.kind === "transient");
+  }
+});
+
+test("chunk boundary: 50 ids make one request, 51 make two", async () => {
+  const count = async (n: number) => {
+    const { f, calls } = fake(() => ({ body: [] }));
+    await make(f).positions(Array.from({ length: n }, (_, i) => i + 1));
+    return calls.map((c) => c.url.searchParams.getAll("id").length);
+  };
+  assert.deepEqual(await count(50), [50]);
+  assert.deepEqual(await count(51), [50, 1]);
+  assert.deepEqual(await count(100), [50, 50]);
+});
