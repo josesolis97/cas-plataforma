@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseWkt } from "../src/wkt";
+import { classifyArea, parseWkt } from "../src/wkt";
 import { contains } from "../src/geo";
 
 test("CIRCLE reads lat lon order and a radius in meters", () => {
@@ -96,4 +96,12 @@ test("malformed strings are unsupported_shape", () => {
   for (const w of ["CIRCLE (-34.6 -58.4, 150", "CIRCLE -34.6 -58.4, 150", "CIRCLE (-34.6, 150)", "CIRCLE (a b, 5)", "POLYGON ((1 2 3, 4 5 6, 7 8 9))", "POLYGON (( , , ))", "POLYGON ((-34 -58, -34 -57, -33 -57)", "(-34 -58)", "CIRCLE (-34 -58, )", "CIRCLE (-34 -58, Infinity)"]) {
     assert.deepEqual(parseWkt(w), { ok: false, reason: "unsupported_shape" }, w);
   }
+});
+
+test("classifyArea names the supported shape and returns null for anything else", () => {
+  assert.equal(classifyArea("CIRCLE (-34.6 -58.4, 150)"), "circle");
+  assert.equal(classifyArea("POLYGON ((0 0, 0 1, 1 1, 0 0))"), "polygon");
+  assert.equal(classifyArea("LINESTRING (0 0, 1 1)"), null);
+  assert.equal(classifyArea(""), null);
+  assert.equal(classifyArea("garbage"), null);
 });

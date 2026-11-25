@@ -21,6 +21,11 @@ const ROUTES: readonly Route[] = [
   ["POST", (i) => `/remitos/${i.remito}/files`, true],
   ["GET", (i) => `/remitos/${i.remito}/files/${i.file}`, false],
   ["DELETE", (i) => `/remitos/${i.remito}/files/${i.file}`, true],
+  ["GET", () => "/trips?status=open", false],
+  ["GET", () => "/geofences", false],
+  ["POST", (i) => `/trips/${i.trip}/stops`, true],
+  ["DELETE", (i) => `/trips/${i.trip}/stops/1`, true],
+  ["PUT", (i) => `/trips/${i.trip}/stops/order`, true],
 ];
 
 async function seed(h: Harness) {
@@ -60,6 +65,7 @@ test("the gate runs before any lookup: existing, missing and malformed ids answe
       for (const [method, path] of [
         ["GET", `/trips/${id}`], ["PATCH", `/trips/${id}`], ["POST", `/trips/${id}/close`], ["DELETE", `/remitos/${id}`], ["GET", `/remitos/${id}/files/zz`],
         ["GET", `/devices/${id}/trips`],
+        ["POST", `/trips/${id}/stops`], ["DELETE", `/trips/${id}/stops/${id}`], ["PUT", `/trips/${id}/stops/order`],
       ] as const) {
         const res = await h.call(method, `${P}${path}`, { cookie: n, body: body(method) });
         assert.equal(res.status, 403, `${method} ${path}`);

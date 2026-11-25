@@ -9,6 +9,8 @@ export interface Config {
   tz: string;
   /** Per-request timeout against Traccar. */
   traccarTimeoutMs: number;
+  /** Minimum time inside a stop for it to count as visited. */
+  stopMinDwellMs: number;
 }
 
 type Env = Record<string, string | undefined>;
@@ -18,6 +20,7 @@ const DEFAULT_TRACCAR_URL = "http://traccar-app:8082";
 const DEFAULT_DATA_DIR = "/data";
 const DEFAULT_PUBLIC_URL = "https://gps.castecnologia.com.ar";
 const DEFAULT_TRACCAR_TIMEOUT_MS = 15_000;
+const DEFAULT_STOP_MIN_DWELL_MS = 2 * 60_000;
 const DEFAULT_TZ = "America/Argentina/Buenos_Aires";
 
 /** Strictly positive integer; "8080abc", "1e3" or "12.5" fall back to the default instead of being truncated. */
@@ -58,6 +61,7 @@ export function loadConfig(env: Env): Config {
     dbPath: `${dataDir === "/" ? "" : dataDir}/docs.db`,
     publicUrl: (get("DOCS_PUBLIC_URL") || get("PUBLIC_URL", DEFAULT_PUBLIC_URL)).replace(/\/+$/, ""),
     traccarTimeoutMs: positiveInt(get("DOCS_TRACCAR_TIMEOUT_MS"), DEFAULT_TRACCAR_TIMEOUT_MS),
+    stopMinDwellMs: positiveInt(get("DOCS_STOP_MIN_DWELL_MS"), DEFAULT_STOP_MIN_DWELL_MS),
     tz: timeZone("DOCS_TZ", get("DOCS_TZ", DEFAULT_TZ)),
   };
 }

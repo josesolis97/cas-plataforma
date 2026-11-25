@@ -66,3 +66,9 @@ export function parseWkt(wkt: string): WktResult {
       return UNSUPPORTED;
   }
 }
+
+/** Shape of a stored geofence area, or null when the parser does not support it (it can still be planned, never evaluated). */
+export function classifyArea(wkt: string): "circle" | "polygon" | null {
+  const r = parseWkt(wkt);
+  return r.ok ? r.area.shape : null;
+}
