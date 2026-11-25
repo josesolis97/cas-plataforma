@@ -134,3 +134,14 @@ test("static: the mail-import scanner flags the things it is meant to flag and e
   assert.deepEqual(mailImports("a.ts", `import { x } from "./netting"; import y from "node:crypto";`), []);
   assert.deepEqual(mailImports("mailer.ts", `import nodemailer from "nodemailer"; import net from "node:net";`), []);
 });
+
+test("static: mailer.ts is the one module that imports nodemailer, once, and it opens no raw socket itself", () => {
+  const importers = files.filter((f) => /(?:from\s*|require\s*\(\s*|import\s+)["'`]nodemailer["'`]/.test(readFileSync(join(SRC, f), "utf8")));
+  assert.deepEqual(importers, ["mailer.ts"]);
+  const mailer = readFileSync(join(SRC, "mailer.ts"), "utf8");
+  assert.equal([...mailer.matchAll(/^import\s+nodemailer\s+from\s+["']nodemailer["'];?$/gm)].length, 1);
+  // The transport is nodemailer's: no hand-rolled client over net/tls inside the mailer either.
+  assert.doesNotMatch(mailer, /["'`](?:node:)?(?:net|tls)["'`]/);
+  // Only the alert mailer creates transports.
+  assert.deepEqual(files.filter((f) => /\bcreateTransport\s*\(/.test(readFileSync(join(SRC, f), "utf8"))), ["mailer.ts"]);
+});

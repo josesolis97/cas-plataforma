@@ -62,6 +62,35 @@ test("openTripsForAlerts returns open cold-chain trips with their cold lines and
   );
 });
 
+test("openTripsForAlerts carries the trip notes and each remito customer for the template", () => {
+  const { s, a } = mk();
+  const trip = s.trips.open({ deviceId: 1, startedAt: START, userId: 9, notes: "Llamar antes de descargar" } as never, NOW);
+  s.trips.addRemito(trip.id, { number: "R1", customer: "Farmacia Norte", lines: [cold("Vacuna")] as never }, 9, NOW);
+  s.trips.addRemito(trip.id, { number: "R2", customer: "Clinica Sur", lines: [dry] as never }, 9, NOW);
+  const bare = s.trips.open({ deviceId: 2, startedAt: START, userId: 9 }, NOW);
+  s.trips.addRemito(bare.id, { number: "R3", customer: "ACME", lines: [cold("Vacuna")] as never }, 9, NOW);
+
+  const out = a.openTripsForAlerts();
+
+  assert.equal(out[0]!.notes, "Llamar antes de descargar");
+  assert.deepEqual(out[0]!.remitos, [{ id: out[0]!.remitos[0]!.id, number: "R1", customer: "Farmacia Norte" }, { id: out[0]!.remitos[1]!.id, number: "R2", customer: "Clinica Sur" }]);
+  assert.equal(out[1]!.notes, null);
+});
+
+test("a state row with invalid JSON does not abort the read: the trip is returned flagged stateInvalid (PR1 review)", () => {
+  const { s, a, db } = mk();
+  const bad = openTrip(s, 1, [{ number: "R1", lines: [cold("Vacuna")] }]);
+  const good = openTrip(s, 2, [{ number: "R2", lines: [cold("Vacuna")] }]);
+  a.upsertState(good.id, { v: 1, phase: "normal" }, T0);
+  db.prepare("INSERT INTO trip_alert_state(trip_id, state, updated_at) VALUES (?, ?, ?)").run(bad.id, "{not json", T0);
+
+  const out = a.openTripsForAlerts();
+
+  assert.deepEqual(out.map((t) => [t.id, t.stateInvalid]), [[bad.id, true], [good.id, false]]);
+  assert.equal(out[0]!.state, null);
+  assert.deepEqual(out[1]!.state, { v: 1, phase: "normal" });
+});
+
 test("openTripsForAlerts skips closed trips and open trips whose lines are all dry (S23)", () => {
   const { s, a, db } = mk();
   const closed = openTrip(s, 1, [{ number: "R1", lines: [cold("Vacuna")] }]);
