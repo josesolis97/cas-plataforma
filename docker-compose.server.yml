@@ -123,7 +123,8 @@ services:
       - npm_default
 
   # Vehicle documents (VTV, insurance, ANMAT) and their files. Internal only: no published port, nginx proxies /docs-api/.
-  # It only READS Traccar, with the caller's own session cookie, so it has no token and no env_file.
+  # It only READS Traccar: with the caller's own session cookie for the API, and with an optional service token plus SMTP
+  # settings from cas-docs/.env for the temperature alerts. Without them the alerts stay off and the API is unaffected.
   # /data holds the database, the uploaded files and in-volume snapshots. Snapshots on the same volume are NOT a backup:
   # back up the volume cas-plataforma_cas-docs-data from the host (see the go-live gate in the PR description).
   # Restore files/ and the database TOGETHER from the same backup: the startup sweep moves any file the database does not
@@ -135,6 +136,11 @@ services:
     image: cas-plataforma-docs
     container_name: cas-docs
     restart: unless-stopped
+    # Optional on purpose: a missing file must not break compose for every other service. Without it the alerts are off
+    # (see cas-docs/README.md). `environment` below wins over this file.
+    env_file:
+      - path: ./cas-docs/.env
+        required: false
     environment:
       TZ: America/Argentina/Buenos_Aires
       TRACCAR_URL: http://traccar-app:8082

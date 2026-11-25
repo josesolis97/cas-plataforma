@@ -25,9 +25,9 @@ test("a v1 database with documents migrates to v2 and keeps its rows", () => {
 
   migrate(db);
 
-  assert.equal(MIGRATIONS.length, 3);
-  assert.equal(version(db), 3);
-  assert.deepEqual(tables(db), ["documents", "remito_files", "remito_lines", "remito_stops", "remitos", "trip_stops", "trips"]);
+  assert.equal(MIGRATIONS.length, 4);
+  assert.equal(version(db), 4);
+  assert.deepEqual(tables(db), ["documents", "remito_files", "remito_lines", "remito_stops", "remitos", "trip_alert_outbox", "trip_alert_state", "trip_stops", "trips"]);
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM documents WHERE device_id = 7").get() as { n: number }).n, 1);
 });
 
@@ -39,7 +39,7 @@ test("re-applying step 2 over its own tables is idempotent (rollback via user_ve
 
   migrate(db);
 
-  assert.equal(version(db), 3);
+  assert.equal(version(db), 4);
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM trips").get() as { n: number }).n, 1);
 });
 

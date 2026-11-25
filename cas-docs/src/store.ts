@@ -3,6 +3,7 @@ import { assertLocalDate } from "./localdate";
 import { DOC_TYPES, isDocType, type DocType } from "./expiry";
 import { log as defaultLog, type LogFn } from "./log";
 import { migrate } from "./migrations";
+import { AlertStore } from "./alert-store";
 import { TripsStore } from "./trips-store";
 
 export interface DocFile {
@@ -115,6 +116,8 @@ export class DocsStore {
   private readonly db: DatabaseSync;
   /** Trips and remitos, on the same connection. */
   readonly trips: TripsStore;
+  /** Temperature alert state and mail outbox, on the same connection. */
+  readonly alerts: AlertStore;
 
   constructor(
     path: string,
@@ -124,6 +127,7 @@ export class DocsStore {
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
     migrate(this.db);
     this.trips = new TripsStore(this.db);
+    this.alerts = new AlertStore(this.db);
   }
 
   close(): void {
