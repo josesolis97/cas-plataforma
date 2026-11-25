@@ -17,6 +17,6 @@
     "typescript": "^5.7.0"
   },
   "dependencies": {
-    "nodemailer": "10.6.1"
+    "nodemailer": "10.5.0"
   }
 }
