@@ -45,6 +45,7 @@ const app = createApp({
   positions: createPositionsReader({ fetch, traccarUrl: config.traccarUrl }),
   publicUrl: config.publicUrl,
   tz: config.tz,
+  stopMinDwellMs: config.stopMinDwellMs,
 });
 app.on("error", (error) => fatal("docs.server.failed", error));
 

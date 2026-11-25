@@ -45,7 +45,7 @@ export interface UserTraccar {
   /** Whether the user can see the device, asked with the USER's cookie (GET /api/devices?all=true). */
   canSeeDevice(cookie: string, deviceId: number, opts?: Fresh): Promise<boolean>;
   /** Every device the user can see (GET /api/devices?all=true), sorted by id. */
-  visibleDevices(cookie: string): Promise<{ id: number; name: string }[]>;
+  visibleDevices(cookie: string, opts?: Fresh): Promise<{ id: number; name: string }[]>;
   /** Every geofence the user can see (GET /api/geofences?all=true), sorted by id. Traccar down -> UpstreamError. */
   visibleGeofences(cookie: string, opts?: Fresh): Promise<Geofence[]>;
   /** One geofence the user can see, null when they cannot. Traccar has no by-id filter, so this reads the user's list. */
@@ -202,8 +202,8 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
       return (await deviceList(cookie, opts)).some((d) => d.id === deviceId);
     },
 
-    async visibleDevices(cookie) {
-      return deviceList(cookie);
+    async visibleDevices(cookie, opts) {
+      return deviceList(cookie, opts);
     },
 
     async visibleGeofences(cookie, opts) {

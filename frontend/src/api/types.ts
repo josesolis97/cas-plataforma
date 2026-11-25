@@ -9,6 +9,8 @@ export interface User {
   readonly: boolean
   /** Cuenta temporal que Traccar crea para quien abre un link compartido */
   temporary: boolean
+  /** Atributo `casTrips` de Traccar: habilita Viajes y remitos. Misma regla estricta que cas-docs; el admin no la saltea */
+  casTrips: boolean
 }
 
 /** Acción registrada por Traccar en su auditoría (solo administradores) */
