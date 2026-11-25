@@ -82,3 +82,36 @@ test("static: positions.ts, which forwards the user's cookie, can only send thro
   assert.doesNotMatch(src, /deps\.fetch\s*\(/);
   assert.doesNotMatch(src, /node:https?/);
 });
+
+test("static: alert-reader.ts sends only through the GET-only wrapper and reaches only /api/devices and /api/positions", () => {
+  const src = readFileSync(join(SRC, "alert-reader.ts"), "utf8");
+  assert.match(src, /getOnly\(deps\.fetch\)/);
+  assert.doesNotMatch(src, /deps\.fetch\s*\(/);
+  assert.doesNotMatch(src, /node:https?/);
+  // Every request goes through get("<path>", ...) and every path literal is one of the two allowed routes.
+  assert.deepEqual([...new Set([...src.matchAll(/\bget\(\s*["'`]([^"'`]+)["'`]/g)].map((m) => m[1]))].sort(), ["/api/devices", "/api/positions"]);
+  assert.deepEqual([...new Set([...src.matchAll(/["'`](\/api\/[^"'`?]*)/g)].map((m) => m[1]))].sort(), ["/api/devices", "/api/positions"]);
+  assert.deepEqual([...src.matchAll(/method\s*:\s*["'`]([A-Za-z]+)["'`]/g)].map((m) => m[1]), ["GET"]);
+});
+
+// Mail transports live behind mailer.ts only. The check is source-wide so it holds before mailer.ts exists and after.
+const MAIL_MODULES = /["'`](?:nodemailer|(?:node:)?(?:net|tls))["'`]/;
+const MAIL_USE = new RegExp(`(?:from\\s*|require\\s*\\(\\s*|import\\s*\\(\\s*|import\\s+)${MAIL_MODULES.source}`, "g");
+
+export function mailImports(file: string, src: string): string[] {
+  return file === "mailer.ts" ? [] : [...src.matchAll(MAIL_USE)].map((m) => `${file}: imports ${m[0].trim()}`);
+}
+
+test("static: only mailer.ts may import nodemailer, node:net or node:tls", () => {
+  for (const f of files) assert.deepEqual(mailImports(f, readFileSync(join(SRC, f), "utf8")), [], f);
+});
+
+test("static: the mail-import scanner flags the things it is meant to flag and exempts only mailer.ts", () => {
+  assert.equal(mailImports("a.ts", `import nodemailer from "nodemailer";`).length, 1);
+  assert.equal(mailImports("a.ts", `import { createTransport } from 'nodemailer'`).length, 1);
+  assert.equal(mailImports("a.ts", `import net from "node:net";`).length, 1);
+  assert.equal(mailImports("a.ts", `import tls from "tls"; const n = require("net");`).length, 2);
+  assert.equal(mailImports("a.ts", `await import("node:tls")`).length, 1);
+  assert.deepEqual(mailImports("a.ts", `import { x } from "./netting"; import y from "node:crypto";`), []);
+  assert.deepEqual(mailImports("mailer.ts", `import nodemailer from "nodemailer"; import net from "node:net";`), []);
+});
