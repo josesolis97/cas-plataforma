@@ -29,6 +29,11 @@ export function violations(file: string, src: string): string[] {
   for (const m of src.matchAll(/method\s*:\s*["'`]([A-Za-z]+)["'`]/g)) {
     if (m[1] !== "GET" && file !== "server.ts") out.push(`${file}: method ${m[1]}`);
   }
+  if (file !== "server.ts") {
+    // A quoted key, or a value that is not a string literal, would hide the method from the literal scan above.
+    for (const m of src.matchAll(/["'`]method["'`]\s*:/g)) out.push(`${file}: quoted method key ${m[0]}`);
+    for (const m of src.matchAll(/(?<![\w.])method\s*:\s*(?!["'`])(\S+)/g)) out.push(`${file}: non-literal method ${m[1]}`);
+  }
   for (const m of src.matchAll(new RegExp(MODULE_USE.source, "g"))) {
     const isNodeHttp = /["'`]node:http["'`]/.test(m[0]);
     if (!(file === "server.ts" && isNodeHttp)) out.push(`${file}: imports ${m[0].trim()}`);
@@ -48,6 +53,12 @@ test("static: the scanner flags the things it is meant to flag", () => {
   assert.ok(violations("a.ts", `import x from "undici"; const y = require("axios");`).length === 2);
   assert.ok(violations("a.ts", `await import("node-fetch")`).length === 1);
   assert.ok(violations("a.ts", `globalThis.fetch(u)`).length === 1);
+  assert.equal(violations("traccar.ts", `send(u, { "method": "GET" })`).length, 1);
+  assert.equal(violations("a.ts", `send(u, { 'method' : m })`).length, 1);
+  assert.equal(violations("a.ts", `send(u, { method: verb })`).length, 1);
+  assert.equal(violations("a.ts", `send(u, { method:\n verb() })`).length, 1);
+  assert.deepEqual(violations("a.ts", `send(u, { method: "GET" })`), []);
+  assert.deepEqual(violations("server.ts", `{ method: verb, "method": 1 }`), []);
   assert.deepEqual(violations("traccar.ts", `fetch(u, { method: "GET" })`), []);
   assert.deepEqual(violations("server.ts", `import http from "node:http"; res.method = { method: "POST" }`), []);
   assert.equal(violations("server.ts", `import axios from "axios"`).length, 1);
@@ -81,4 +92,56 @@ test("static: positions.ts, which forwards the user's cookie, can only send thro
   assert.match(src, /getOnly\(deps\.fetch\)/);
   assert.doesNotMatch(src, /deps\.fetch\s*\(/);
   assert.doesNotMatch(src, /node:https?/);
+});
+
+test("static: alert-reader.ts sends only through the GET-only wrapper and reaches only /api/devices and /api/positions", () => {
+  const src = readFileSync(join(SRC, "alert-reader.ts"), "utf8");
+  assert.match(src, /getOnly\(deps\.fetch\)/);
+  assert.doesNotMatch(src, /deps\.fetch\s*\(/);
+  assert.doesNotMatch(src, /node:https?/);
+  // Every request goes through get("<path>", ...) and every path literal is one of the two allowed routes.
+  assert.deepEqual([...new Set([...src.matchAll(/\bget\(\s*["'`]([^"'`]+)["'`]/g)].map((m) => m[1]))].sort(), ["/api/devices", "/api/positions"]);
+  assert.deepEqual([...new Set([...src.matchAll(/["'`](\/api\/[^"'`?]*)/g)].map((m) => m[1]))].sort(), ["/api/devices", "/api/positions"]);
+  assert.deepEqual([...src.matchAll(/method\s*:\s*["'`]([A-Za-z]+)["'`]/g)].map((m) => m[1]), ["GET"]);
+  // deps.fetch is referenced exactly once: as the argument of getOnly. No other path to a raw fetch.
+  assert.equal([...src.matchAll(/\bdeps\.fetch\b/g)].length, 1);
+  assert.doesNotMatch(src, /\bglobalThis\b|\beval\b|\bFunction\s*\(|\bimport\s*\(|\brequire\s*\(/);
+  // W2: every get( call has a literal first argument and there are exactly two of them (devices, positions).
+  const calls = [...src.matchAll(/(?<![\w.])get\(/g)];
+  assert.equal(calls.length, 3, "one declaration plus two call sites");
+  assert.equal([...src.matchAll(/(?<![\w.])get\(\s*["'`]\/api\/[a-z]+["'`]/g)].length, 2);
+  assert.match(src, /async function get\(path: string,/);
+});
+
+// Mail transports live behind mailer.ts only. The check is source-wide so it holds before mailer.ts exists and after.
+const MAIL_MODULES = /["'`](?:nodemailer|(?:node:)?(?:net|tls))["'`]/;
+const MAIL_USE = new RegExp(`(?:from\\s*|require\\s*\\(\\s*|import\\s*\\(\\s*|import\\s+)${MAIL_MODULES.source}`, "g");
+
+export function mailImports(file: string, src: string): string[] {
+  return file === "mailer.ts" ? [] : [...src.matchAll(MAIL_USE)].map((m) => `${file}: imports ${m[0].trim()}`);
+}
+
+test("static: only mailer.ts may import nodemailer, node:net or node:tls", () => {
+  for (const f of files) assert.deepEqual(mailImports(f, readFileSync(join(SRC, f), "utf8")), [], f);
+});
+
+test("static: the mail-import scanner flags the things it is meant to flag and exempts only mailer.ts", () => {
+  assert.equal(mailImports("a.ts", `import nodemailer from "nodemailer";`).length, 1);
+  assert.equal(mailImports("a.ts", `import { createTransport } from 'nodemailer'`).length, 1);
+  assert.equal(mailImports("a.ts", `import net from "node:net";`).length, 1);
+  assert.equal(mailImports("a.ts", `import tls from "tls"; const n = require("net");`).length, 2);
+  assert.equal(mailImports("a.ts", `await import("node:tls")`).length, 1);
+  assert.deepEqual(mailImports("a.ts", `import { x } from "./netting"; import y from "node:crypto";`), []);
+  assert.deepEqual(mailImports("mailer.ts", `import nodemailer from "nodemailer"; import net from "node:net";`), []);
+});
+
+test("static: mailer.ts is the one module that imports nodemailer, once, and it opens no raw socket itself", () => {
+  const importers = files.filter((f) => /(?:from\s*|require\s*\(\s*|import\s+)["'`]nodemailer["'`]/.test(readFileSync(join(SRC, f), "utf8")));
+  assert.deepEqual(importers, ["mailer.ts"]);
+  const mailer = readFileSync(join(SRC, "mailer.ts"), "utf8");
+  assert.equal([...mailer.matchAll(/^import\s+nodemailer\s+from\s+["']nodemailer["'];?$/gm)].length, 1);
+  // The transport is nodemailer's: no hand-rolled client over net/tls inside the mailer either.
+  assert.doesNotMatch(mailer, /["'`](?:node:)?(?:net|tls)["'`]/);
+  // Only the alert mailer creates transports.
+  assert.deepEqual(files.filter((f) => /\bcreateTransport\s*\(/.test(readFileSync(join(SRC, f), "utf8"))), ["mailer.ts"]);
 });
