@@ -178,3 +178,43 @@ test("an earlier window's error wins over a later window's failure", async () =>
   resolvers[0]!(json({}, 401));
   await assert.rejects(p, (e) => e instanceof PositionsError && e.kind === "unauthorized");
 });
+
+test("an external abort signal cancels the in-flight windows and rejects as aborted", async () => {
+  const signals: AbortSignal[] = [];
+  const { reader } = setup((c) => {
+    signals.push(c.init!.signal!);
+    return new Promise<Response>((_, reject) => c.init!.signal!.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
+  });
+  const ctrl = new AbortController();
+  const p = reader.readTrip<number[]>("JSESSIONID=abc", 7, iso(T0), iso(T0 + 13 * H), [], (acc) => acc, ctrl.signal);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(signals.length, 3);
+  ctrl.abort();
+  await assert.rejects(p, (e) => e instanceof PositionsError && e.kind === "aborted");
+  assert.ok(signals.every((s) => s.aborted));
+});
+
+test("an already-aborted signal requests nothing", async () => {
+  const { calls, reader } = setup(() => json([]));
+  await assert.rejects(
+    reader.readTrip<number[]>("JSESSIONID=abc", 7, iso(T0), iso(T0 + H), [], (acc) => acc, AbortSignal.abort()),
+    (e) => e instanceof PositionsError && e.kind === "aborted",
+  );
+  assert.equal(calls.length, 0);
+});
+
+test("an abort between windows stops before the next fold", async () => {
+  const ctrl = new AbortController();
+  const folded: number[] = [];
+  const { calls, reader } = setup(() => json([]), { concurrency: 1 });
+  await assert.rejects(
+    reader.readTrip<number>("JSESSIONID=abc", 7, iso(T0), iso(T0 + 13 * H), 0, (acc) => {
+      folded.push(acc);
+      ctrl.abort();
+      return acc + 1;
+    }, ctrl.signal),
+    (e) => e instanceof PositionsError && e.kind === "aborted",
+  );
+  assert.equal(folded.length, 1);
+  assert.ok(calls.length <= 2);
+});

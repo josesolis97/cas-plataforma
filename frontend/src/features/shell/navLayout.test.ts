@@ -25,14 +25,35 @@ const items = [
 
 describe('navLayout', () => {
   it('groups the "more" items for admins', () => {
-    const l = navLayout(items, true)
+    const l = navLayout(items, { isAdmin: true, casTrips: false })
     expect(l.inline.map((i) => i.to)).toEqual(['/'])
     expect(l.more.map((i) => i.to)).toEqual(['/shared', '/audit'])
   })
   it('renders a single visible group item inline, without "more"', () => {
-    const l = navLayout(items, false)
+    const l = navLayout(items, { isAdmin: false, casTrips: false })
     expect(l.inline.map((i) => i.to)).toEqual(['/', '/shared'])
     expect(l.more).toEqual([])
+  })
+})
+
+describe('navLayout capabilities', () => {
+  const trips = [
+    { to: '/', label: 'En vivo' },
+    { to: '/trips', label: 'Viajes', requires: 'casTrips' as const },
+  ]
+  const paths = (c: { isAdmin: boolean; casTrips: boolean }) => navLayout(trips, c).inline.map((i) => i.to)
+
+  it('shows a casTrips item only when the flag is on', () => {
+    expect(paths({ isAdmin: false, casTrips: true })).toEqual(['/', '/trips'])
+    expect(paths({ isAdmin: false, casTrips: false })).toEqual(['/'])
+  })
+  it('does not let admin short-circuit the flag', () => {
+    expect(paths({ isAdmin: true, casTrips: false })).toEqual(['/'])
+    expect(paths({ isAdmin: true, casTrips: true })).toEqual(['/', '/trips'])
+  })
+  it('keeps adminOnly items independent from the flag', () => {
+    const l = navLayout(items, { isAdmin: false, casTrips: true })
+    expect(l.inline.map((i) => i.to)).not.toContain('/audit')
   })
 })
 
@@ -81,8 +102,8 @@ describe('splitForPhone edge cases', () => {
 
 describe('real nav composition (navLayout + splitForPhone)', () => {
   const labels = (xs: { label: string }[]) => xs.map((i) => i.label)
-  const compose = (isAdmin: boolean) => {
-    const { inline, more } = navLayout(NAV_ITEMS, isAdmin)
+  const compose = (isAdmin: boolean, casTrips = false) => {
+    const { inline, more } = navLayout(NAV_ITEMS, { isAdmin, casTrips })
     return { ...splitForPhone(inline, PHONE_INLINE), more }
   }
 
@@ -98,6 +119,15 @@ describe('real nav composition (navLayout + splitForPhone)', () => {
     expect(labels(r.pinned)).toEqual(['En vivo', 'Historial', 'Reportes'])
     expect(labels(r.spill)).toEqual(['Flota'])
     expect(labels(r.more)).toEqual(['Compartidos', 'Vencimientos', 'Esperando'])
+  })
+
+  it('shows Viajes after Flota (spilling on phone) only with the casTrips flag, for admins and non-admins alike', () => {
+    for (const isAdmin of [true, false]) {
+      expect(labels(compose(isAdmin, true).spill)).toEqual(['Flota', 'Viajes'])
+      expect(labels(compose(isAdmin, true).pinned)).toEqual(['En vivo', 'Historial', 'Reportes'])
+      const off = compose(isAdmin, false)
+      expect(labels([...off.pinned, ...off.spill, ...off.more])).not.toContain('Viajes')
+    }
   })
 
   it('never exposes adminOnly items to a non-admin', () => {
