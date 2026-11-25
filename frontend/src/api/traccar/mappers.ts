@@ -102,6 +102,9 @@ export const toAuditAction = (a: TraccarAction): AuditAction => ({
   objectId: a.objectId ?? null,
 })
 
+/** Same rule as cas-docs session.ts: boolean true, or a string that trims and lowercases to "true"; anything else is off */
+const isCasTrips = (v: unknown): boolean => v === true || (typeof v === 'string' && v.trim().toLowerCase() === 'true')
+
 export const toUser = (u: TraccarUser): User => ({
   id: u.id,
   name: u.name,
@@ -109,6 +112,7 @@ export const toUser = (u: TraccarUser): User => ({
   admin: u.administrator,
   readonly: u.readonly,
   temporary: u.temporary === true,
+  casTrips: isCasTrips(u.attributes?.casTrips),
 })
 
 export const toUnit = (d: TraccarDevice): Unit => ({

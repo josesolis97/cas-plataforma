@@ -9,6 +9,26 @@ export interface UserSession {
   readonly: boolean;
   /** Traccar `deviceReadonly` user flag. */
   deviceReadonly: boolean;
+  /** Traccar user attribute `casTrips` (see `casTrips`): enables the Trips feature. No admin bypass. */
+  casTrips: boolean;
+}
+
+/** A geofence as Traccar describes it; `area` is the raw WKT ("" when Traccar sent none). */
+export interface Geofence {
+  id: number;
+  name: string;
+  area: string;
+}
+
+/**
+ * Trips are enabled only by boolean `true` or a string that trims and lowercases to "true". Anything else ("1", "yes",
+ * false, absent, other types) is disabled. The attribute is only ever read.
+ */
+export function casTrips(user: { attributes?: unknown } | null | undefined): boolean {
+  const attrs = user?.attributes;
+  if (typeof attrs !== "object" || attrs === null) return false;
+  const v = (attrs as Record<string, unknown>).casTrips;
+  return v === true || (typeof v === "string" && v.trim().toLowerCase() === "true");
 }
 
 /** Thrown when Traccar cannot be reached or answers with something unexpected (not a 401/403/404). */
@@ -25,7 +45,11 @@ export interface UserTraccar {
   /** Whether the user can see the device, asked with the USER's cookie (GET /api/devices?all=true). */
   canSeeDevice(cookie: string, deviceId: number, opts?: Fresh): Promise<boolean>;
   /** Every device the user can see (GET /api/devices?all=true), sorted by id. */
-  visibleDevices(cookie: string): Promise<{ id: number; name: string }[]>;
+  visibleDevices(cookie: string, opts?: Fresh): Promise<{ id: number; name: string }[]>;
+  /** Every geofence the user can see (GET /api/geofences?all=true), sorted by id. Traccar down -> UpstreamError. */
+  visibleGeofences(cookie: string, opts?: Fresh): Promise<Geofence[]>;
+  /** One geofence the user can see, null when they cannot. Traccar has no by-id filter, so this reads the user's list. */
+  geofence(cookie: string, geofenceId: number, opts?: Fresh): Promise<Geofence | null>;
 }
 
 export interface UserTraccarDeps {
@@ -43,11 +67,12 @@ export interface UserTraccarDeps {
 interface CacheEntry {
   session: UserSession;
   devices: { id: number; name: string }[] | null;
+  geofences: Geofence[] | null;
   expires: number;
 }
 
 /**
- * The user's cookie is used ONLY for GET /api/session and GET /api/devices. The wrapped fetch rejects any other
+ * The user's cookie is used ONLY for GET /api/session, GET /api/devices and GET /api/geofences. The wrapped fetch rejects any other
  * method at runtime (see test/nowrites.test.ts for the static side of the guard).
  */
 export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
@@ -79,7 +104,7 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
     cache.delete(k);
     for (const [key, e] of cache) if (e.expires <= now()) cache.delete(key);
     while (cache.size >= max) cache.delete(cache.keys().next().value as string);
-    cache.set(k, { session, devices: null, expires: now() + ttl });
+    cache.set(k, { session, devices: null, geofences: null, expires: now() + ttl });
   };
 
   async function get(path: string, cookie: string): Promise<Response> {
@@ -124,6 +149,30 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
     return list;
   }
 
+  // A fresh read replaces the cached list. Geofences share the session's TTL, like cas-wait.
+  async function geofenceList(cookie: string, opts?: Fresh): Promise<Geofence[]> {
+    const hit = cached(cookie);
+    if (hit?.geofences && !opts?.fresh) return hit.geofences;
+    const res = await get("/api/geofences?all=true", cookie);
+    let list: Geofence[] = [];
+    if (!(res.status === 401 || res.status === 403 || res.status === 404)) {
+      if (!res.ok) throw new UpstreamError(`traccar answered ${res.status}`);
+      let body: unknown;
+      try {
+        body = await res.json();
+      } catch {
+        throw new UpstreamError("traccar returned an unreadable body");
+      }
+      if (!Array.isArray(body)) throw new UpstreamError("traccar returned an unexpected payload");
+      list = (body as { id?: unknown; name?: unknown; area?: unknown }[])
+        .filter((g) => typeof g?.id === "number")
+        .map((g) => ({ id: g.id as number, name: typeof g.name === "string" ? g.name : "", area: typeof g.area === "string" ? g.area : "" }))
+        .sort((a, b) => a.id - b.id);
+    }
+    if (hit) hit.geofences = list;
+    return list;
+  }
+
   return {
     async session(cookie, opts) {
       if (!cookie) return null;
@@ -135,7 +184,7 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
         return null;
       }
       if (!res.ok) throw new UpstreamError(`traccar answered ${res.status}`);
-      const u = (await res.json().catch(() => null)) as Partial<UserSession> | null;
+      const u = (await res.json().catch(() => null)) as (Partial<UserSession> & { attributes?: unknown }) | null;
       if (!u || typeof u.id !== "number") return null;
       const session: UserSession = {
         id: u.id,
@@ -143,6 +192,7 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
         administrator: u.administrator === true,
         readonly: u.readonly === true,
         deviceReadonly: u.deviceReadonly === true,
+        casTrips: casTrips(u),
       };
       remember(cookie, session);
       return session;
@@ -152,8 +202,17 @@ export function createUserTraccar(deps: UserTraccarDeps): UserTraccar {
       return (await deviceList(cookie, opts)).some((d) => d.id === deviceId);
     },
 
-    async visibleDevices(cookie) {
-      return deviceList(cookie);
+    async visibleDevices(cookie, opts) {
+      return deviceList(cookie, opts);
+    },
+
+    async visibleGeofences(cookie, opts) {
+      return (await geofenceList(cookie, opts)).map((g) => ({ ...g }));
+    },
+
+    async geofence(cookie, geofenceId, opts) {
+      const g = (await geofenceList(cookie, opts)).find((x) => x.id === geofenceId);
+      return g ? { ...g } : null;
     },
   };
 }

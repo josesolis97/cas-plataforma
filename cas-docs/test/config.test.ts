@@ -31,3 +31,9 @@ test("strict numbers fall back, bad url or zone throws", () => {
 test("the generic TZ variable is ignored", () => {
   assert.equal(loadConfig({ TZ: "UTC" }).tz, "America/Argentina/Buenos_Aires");
 });
+
+test("stop minimum dwell defaults to 2 minutes, is overridable and strict", () => {
+  assert.equal(loadConfig({}).stopMinDwellMs, 120_000);
+  assert.equal(loadConfig({ DOCS_STOP_MIN_DWELL_MS: "300000" }).stopMinDwellMs, 300_000);
+  assert.equal(loadConfig({ DOCS_STOP_MIN_DWELL_MS: "5m" }).stopMinDwellMs, 120_000);
+});
