@@ -245,4 +245,16 @@ test("packBody and unpackBody round-trip text plus html and tolerate legacy plai
   assert.deepEqual(unpackBody("solo texto"), { text: "solo texto" });
   assert.deepEqual(unpackBody('{"not":"ours"}'), { text: '{"not":"ours"}' });
   assert.deepEqual(unpackBody(""), { text: "" });
+  // valid JSON objects that are not our v:1 envelope stay plain text, verbatim
+  for (const raw of ['{"text":"x"}', '{"v":2,"text":"x","html":"<p>x</p>"}', '{"v":"1","text":"x"}', '{"v":1,"text":5}']) {
+    assert.deepEqual(unpackBody(raw), { text: raw }, raw);
+  }
+});
+
+test("an invalid time zone falls back to Buenos Aires instead of throwing", () => {
+  const ok = renderAlertEmail({ ...BASE, intent: intent("excursion") }).text;
+  for (const tz of ["Not/AZone", "", "UTC+3"]) {
+    const r = renderAlertEmail({ ...BASE, tz, intent: intent("excursion") });
+    assert.equal(r.text, ok, tz);
+  }
 });

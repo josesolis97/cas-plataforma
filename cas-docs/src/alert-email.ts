@@ -81,14 +81,29 @@ const SINCE_LABEL: Record<"excursion" | "no_data", string> = { excursion: "Fuera
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
+const FALLBACK_TZ = "America/Argentina/Buenos_Aires";
+
+const make = (tz: string): Intl.DateTimeFormat =>
+  new Intl.DateTimeFormat("en-GB", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+/** An invalid zone must never stop an alert from going out: it falls back to Buenos Aires (config rejects it at startup anyway). */
+function formatterFor(tz: string): Intl.DateTimeFormat {
+  let f = formatters.get(tz);
+  if (!f) {
+    try {
+      f = make(tz);
+    } catch {
+      f = formatterFor(FALLBACK_TZ);
+    }
+    formatters.set(tz, f);
+  }
+  return f;
+}
+
 function formatTime(ms: number | string | null, tz: string): string {
   const t = typeof ms === "string" ? Date.parse(ms) : ms;
   if (t === null || !Number.isFinite(t)) return typeof ms === "string" ? ms : "";
-  let f = formatters.get(tz);
-  if (!f) {
-    f = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
-    formatters.set(tz, f);
-  }
+  const f = formatterFor(tz);
   const p: Record<string, string> = {};
   for (const part of f.formatToParts(new Date(t))) if (part.type !== "literal") p[part.type] = part.value;
   return `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}`;
