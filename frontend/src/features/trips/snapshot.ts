@@ -54,6 +54,7 @@ export interface StopsSection {
 export type StopsView = { legacy: true } | { legacy: false; section: StopsSection; partial?: true }
 
 export const LEGACY_STOPS_TEXT = 'Sin paradas registradas'
+export const PARTIAL_STOPS_TEXT = 'Algunas paradas no se pudieron mostrar'
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)

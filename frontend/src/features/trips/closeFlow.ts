@@ -18,3 +18,9 @@ export async function runRetry(error: unknown, deps: { reload: () => Promise<unk
   await deps.retry()
   return true
 }
+
+/** The trip can be changed only while it is open and the session is allowed to write; closed trips are frozen evidence */
+export const canEditTrip = (trip: { closedAt: string | null }, readonly: boolean): boolean => trip.closedAt === null && !readonly
+
+/** The close dialog needs edit rights on top of the closing state, so a stale state never exposes it */
+export const closeDialogOpen = (canEdit: boolean, closing: boolean): boolean => canEdit && closing

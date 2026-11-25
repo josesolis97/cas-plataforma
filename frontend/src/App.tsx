@@ -7,6 +7,8 @@ import { LoginPage } from '@/features/auth/LoginPage'
 import { RequireAuth } from '@/features/auth/RequireAuth'
 import { ExpiriesPage } from '@/features/documents/ExpiriesPage'
 import { RequireTrips } from '@/features/trips/RequireTrips'
+import { TripDetailPage } from '@/features/trips/TripDetailPage'
+import { TripReportPage } from '@/features/trips/TripReportPage'
 import { TripsPage } from '@/features/trips/TripsPage'
 import { WaitsPage } from '@/features/waits/WaitsPage'
 import { FleetPage } from '@/features/fleet/FleetPage'
@@ -64,6 +66,22 @@ export default function App() {
               element={
                 <RequireTrips>
                   <TripsPage />
+                </RequireTrips>
+              }
+            />
+            <Route
+              path="trips/:tripId"
+              element={
+                <RequireTrips>
+                  <TripDetailPage />
+                </RequireTrips>
+              }
+            />
+            <Route
+              path="trips/:tripId/report"
+              element={
+                <RequireTrips>
+                  <TripReportPage />
                 </RequireTrips>
               }
             />

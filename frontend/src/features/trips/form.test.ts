@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
-  emptyLine, emptyRemitoForm, moveItem, LIMITS, localInputToIso, MAX_LINES, MAX_QUANTITY, MAX_STOPS, parseDecimal, toRemitoInput, validateOpenTrip, validateOpenTripDialog, validateRemito,
+  emptyLine, emptyRemitoForm, moveItem, remitoToForm, stopChoices, validateClose, LIMITS, localInputToIso, MAX_LINES, MAX_QUANTITY, MAX_STOPS, parseDecimal, parseStopSelect, remitoPatch, toRemitoInput, validateOpenTrip, validateOpenTripDialog, validateRemito,
   type LineForm, type RemitoForm,
 } from './form'
+import type { Remito, TripStop } from './service'
 
 const NOW = new Date('2026-11-24T12:00:00.000Z')
 const at = (offsetMs: number) => new Date(NOW.getTime() + offsetMs).toISOString()
@@ -176,5 +177,109 @@ describe('validateOpenTripDialog', () => {
   it('limits the notes in characters', () => {
     expect(validateOpenTripDialog({ ...ok, notes: 'x'.repeat(LIMITS.notes) }, NOW)).toEqual({})
     expect(validateOpenTripDialog({ ...ok, notes: 'x'.repeat(LIMITS.notes + 1) }, NOW).notes).toMatch(/500/)
+  })
+})
+
+describe('remitoToForm', () => {
+  const remito: Remito = {
+    id: 7, tripId: 1, number: 'R-1', customer: 'ACME', destination: null, notes: 'frágil', stopId: 3, createdAt: '2026-03-01T00:00:00.000Z',
+    createdBy: 1, updatedAt: null, updatedBy: null, files: [],
+    lines: [{ id: 1, position: 0, product: 'Leche', quantity: 12.5, unit: 'kg', lot: null, tempMin: 2, tempMax: 8, coldChain: true }],
+  }
+
+  it('turns a stored remito into editable text fields', () => {
+    expect(remitoToForm(remito)).toEqual({
+      number: 'R-1', customer: 'ACME', destination: '', notes: 'frágil', stopId: 3,
+      lines: [{ product: 'Leche', quantity: '12.5', unit: 'kg', lot: '', tempMin: '2', tempMax: '8' }],
+    })
+  })
+
+  it('round-trips through validation and the payload without changes', () => {
+    const form = remitoToForm(remito)
+    expect(validateRemito(form)).toEqual({})
+    expect(toRemitoInput(form).lines).toEqual([{ product: 'Leche', quantity: 12.5, unit: 'kg', lot: null, tempMin: 2, tempMax: 8 }])
+  })
+
+  it('keeps blank temperatures blank', () => {
+    const form = remitoToForm({ ...remito, lines: [{ ...remito.lines[0]!, tempMin: null, tempMax: null }] })
+    expect(form.lines[0]).toMatchObject({ tempMin: '', tempMax: '' })
+  })
+})
+
+describe('stopChoices', () => {
+  it('offers "Sin parada" first and then the planned stops in order', () => {
+    const stops = [
+      { id: 9, position: 1, name: 'B' },
+      { id: 4, position: 0, name: 'A' },
+    ] as TripStop[]
+    expect(stopChoices(stops)).toEqual([
+      { value: '', label: 'Sin parada' },
+      { value: '4', label: '1. A' },
+      { value: '9', label: '2. B' },
+    ])
+  })
+})
+
+describe('validateClose', () => {
+  const start = '2026-11-22T12:00:00.000Z'
+
+  it('accepts a blank end (the trip closes now)', () => {
+    expect(validateClose('', start, NOW)).toBeNull()
+  })
+
+  it('accepts an end between the start and now', () => {
+    expect(validateClose('2026-11-23T12:00', start, new Date('2026-11-24T12:00:00.000Z'))).toBeNull()
+  })
+
+  it('rejects an end before the start, in the future or invalid', () => {
+    expect(validateClose('2026-11-21T12:00', start, NOW)).toBe('El fin no puede ser anterior al inicio.')
+    expect(validateClose('2027-01-01T12:00', start, NOW)).toBe('El fin no puede estar en el futuro.')
+    expect(validateClose('garbage', start, NOW)).toBe('La fecha de fin no es válida.')
+  })
+
+  it('rejects more than 7 days after the start, accepts exactly 7', () => {
+    const now = new Date('2026-12-30T00:00:00.000Z')
+    expect(validateClose(at(0), '2026-11-24T12:00:00.000Z', now)).toBeNull()
+    const s = '2026-12-01T00:00:00.000Z'
+    expect(validateClose('2026-12-08T00:00:00.000Z', s, now)).toBeNull()
+    expect(validateClose('2026-12-08T00:00:01.000Z', s, now)).toBe('El viaje no puede durar más de 7 días.')
+  })
+})
+
+describe('parseStopSelect', () => {
+  it('maps "Sin parada" (empty value) to null and a stop id to its number', () => {
+    expect(parseStopSelect('')).toBeNull()
+    expect(parseStopSelect('4')).toBe(4)
+  })
+
+  it('feeds the payload: choosing "Sin parada" sends stopId null', () => {
+    const form = { ...remitoToForm(base), stopId: parseStopSelect('') }
+    expect(toRemitoInput(form).stopId).toBeNull()
+  })
+})
+
+const base: Remito = {
+  id: 7, tripId: 1, number: 'R-1', customer: 'ACME', destination: null, notes: null, stopId: 3, createdAt: '2026-03-01T00:00:00.000Z',
+  createdBy: 1, updatedAt: null, updatedBy: null, files: [], lines: [],
+}
+
+describe('remitoPatch', () => {
+  it('omits stopId when it did not change (the server keeps the link)', () => {
+    const patch = remitoPatch(base, { ...remitoToForm(base), customer: 'Otro' })
+    expect('stopId' in patch).toBe(false)
+    expect(patch.customer).toBe('Otro')
+  })
+
+  it('omits stopId when an unlinked remito stays unlinked', () => {
+    const r = { ...base, stopId: null }
+    expect('stopId' in remitoPatch(r, remitoToForm(r))).toBe(false)
+  })
+
+  it('includes null when the link was cleared', () => {
+    expect(remitoPatch(base, { ...remitoToForm(base), stopId: null }).stopId).toBeNull()
+  })
+
+  it('includes the new stop when the link moved', () => {
+    expect(remitoPatch(base, { ...remitoToForm(base), stopId: 9 }).stopId).toBe(9)
   })
 })
