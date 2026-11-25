@@ -11,13 +11,34 @@ import {
   type DocStatus,
   type DocType,
 } from "./expiry";
-import { FileNameError, MAX_FILE_BYTES, UploadError, contentDisposition, isFileMime, parseFileName, type FileStorage } from "./files";
+import type { Readable } from "node:stream";
+import { FileNameError, MAX_FILE_BYTES, UploadError, contentDisposition, isFileMime, parseFileName, type FileMime, type FileStorage } from "./files";
 import { localDate } from "./localdate";
-import type { PositionsReader } from "./positions";
+import { PositionsError, windowCount, type PositionsErrorKind, type PositionsReader } from "./positions";
 import { log as defaultLog, type LogFn } from "./log";
 import { UpstreamError, type UserSession, type UserTraccar } from "./session";
-import { TripClosedError, TripOpenExistsError, TripValidationError } from "./trips-store";
-import { parseNotesPatch, parseOpenTrip, parseRemito, parseRemitoPatch, type FieldError, type Parsed } from "./trips-validate";
+import {
+  DuplicateFileError,
+  InvalidOrderError,
+  InvalidStopError,
+  MAX_STOPS,
+  StopDuplicateError,
+  StopHasRemitosError,
+  StopsChangedError,
+  TooManyFilesError,
+  TooManyStopsError,
+  TripClosedError,
+  TripOpenExistsError,
+  TripValidationError,
+  type RemitoFile,
+  type StopInput,
+  type Trip,
+} from "./trips-store";
+import { parseClose, parseNotesPatch, parseOpenTrip, parseRemito, parseRemitoPatch, parseStopBody, parseStopIds, parseStopLink, parseStopOrder, parseTripListQuery, type FieldError, type Parsed } from "./trips-validate";
+import { buildStopsSection } from "./stopsnapshot";
+import { evaluateStops, foldStops, initStops, type PlannedStop, type StopStatus } from "./stopvisits";
+import { closeBuilder, finishAccumulator, foldWindow, initAccumulator, type PositionInput, type TripSummary } from "./tripsnapshot";
+import { classifyArea, parseWkt } from "./wkt";
 import { DuplicateTypeError, ValidationError, type DocFields, type DocRow, type DocsStore } from "./store";
 
 export interface AppDeps {
@@ -33,11 +54,13 @@ export interface AppDeps {
   /** IANA zone that defines a "day". */
   tz: string;
   now?: () => Date;
+  /** Minimum stay (ms) for a stop visit; defaults to the stop-visit default. */
+  stopMinDwellMs?: number;
   log?: LogFn;
   /** Time allowed to receive a request; uploads get the longer one (slow mobile links), everything else the short one. */
   timeouts?: { requestMs?: number; uploadMs?: number };
   /** Upload admission: concurrent uploads, and the free space the volume must keep. */
-  limits?: { maxUploads?: number; minFreeBytes?: number };
+  limits?: { maxUploads?: number; minFreeBytes?: number; /** Trip closes reading Traccar at the same time. */ maxCloses?: number };
 }
 
 export const PREFIX = "/docs-api";
@@ -48,6 +71,8 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const UPLOAD_TIMEOUT_MS = 180_000;
 const MAX_CONCURRENT_UPLOADS = 4;
 const MIN_FREE_BYTES = 100 * 1024 * 1024;
+/** A close holds a Traccar read for up to the positions budget, so only a few may run at once. */
+const MAX_CONCURRENT_CLOSES = 4;
 const HEADERS_TIMEOUT_MS = 15_000;
 
 class HttpError extends Error {
@@ -61,6 +86,8 @@ class HttpError extends Error {
 
 const STATUS_BAD_REQUEST = 400;
 const STATUS_UNPROCESSABLE = 422;
+/** nginx's code for "client closed the request"; only ever logged, since nobody is left to receive it. */
+const STATUS_CLIENT_CLOSED = 499;
 
 /** Request-body validation failures, answered as `{ errors: [{ code, field }] }`. */
 class FieldErrors extends Error {
@@ -78,6 +105,44 @@ function must<T>(parsed: Parsed<T>): T {
   if (!parsed.ok) throw new FieldErrors(parsed.errors);
   return parsed.value;
 }
+
+/**
+ * HTTP answer for a failed positions read. 401 here means the caller's Traccar session expired while the close was in
+ * progress (the route itself already checked it). A trip over the cap answers like the validator does, so the client
+ * sees one `trip_too_long` shape whichever side noticed.
+ */
+function positionsAnswer(kind: PositionsErrorKind): { status: number; body: unknown } {
+  switch (kind) {
+    case "unauthorized":
+      return { status: 401, body: { error: "unauthorized" } };
+    case "not_found":
+      return { status: 404, body: { error: "not_found" } };
+    case "trip_too_long":
+      return { status: STATUS_UNPROCESSABLE, body: { errors: [{ code: "trip_too_long", field: "endedAt" }] } };
+    case "unavailable":
+      return { status: 503, body: { error: "traccar_unavailable" } };
+    case "aborted":
+      return { status: STATUS_CLIENT_CLOSED, body: { error: "client_closed" } };
+  }
+}
+
+/** Why a close failed, as `kind` (a stable code) and `status` (what the client got), for the close_failed log. */
+function closeFailure(err: unknown): { kind: string; status: number } {
+  if (err instanceof PositionsError) return { kind: err.kind, status: positionsAnswer(err.kind).status };
+  if (err instanceof HttpError) return { kind: err.code, status: err.status };
+  if (err instanceof FieldErrors) return { kind: err.errors[0]?.code ?? "invalid_fields", status: err.status };
+  if (err instanceof TripClosedError) return { kind: "trip_closed", status: 409 };
+  if (err instanceof StopsChangedError) return { kind: "stops_changed", status: 409 };
+  if (err instanceof UpstreamError) return { kind: "upstream_unavailable", status: 503 };
+  return { kind: "internal", status: 500 };
+}
+
+/** The two upload routes (document file, remito file): they get the long timeout, everything else the short one. */
+const UPLOAD_ROUTES = [
+  { method: "PUT", url: /^\/docs-api\/documents\/[^/]+\/file\/*(\?|$)/ },
+  { method: "POST", url: /^\/docs-api\/remitos\/[^/]+\/files\/*(\?|$)/ },
+];
+const isUploadRequest = (method: string | undefined, url: string): boolean => UPLOAD_ROUTES.some((r) => r.method === method && r.url.test(url));
 
 type Send = (status: number, body: unknown) => void;
 
@@ -198,7 +263,17 @@ export function createApp(deps: AppDeps): Server {
   const uploadMs = Math.max(deps.timeouts?.uploadMs ?? UPLOAD_TIMEOUT_MS, requestMs);
   const maxUploads = deps.limits?.maxUploads ?? MAX_CONCURRENT_UPLOADS;
   const minFreeBytes = deps.limits?.minFreeBytes ?? MIN_FREE_BYTES;
+  const maxCloses = deps.limits?.maxCloses ?? MAX_CONCURRENT_CLOSES;
   let uploading = 0;
+  /** Trips whose close is reading positions right now. */
+  const closing = new Set<number>();
+  /**
+   * Stop writes and remito-stop link writes of a trip must not slip in while its close is reading positions: the close
+   * evaluates the stops and links it read first. Call before such a write; the close itself re-checks at commit.
+   */
+  function refuseWhileClosing(tripId: number): void {
+    if (closing.has(tripId)) throw new HttpError(409, "close_in_progress");
+  }
   const publicOrigin = new URL(deps.publicUrl).origin;
   const NOT_FOUND = new HttpError(404, "not_found");
 
@@ -235,12 +310,28 @@ export function createApp(deps: AppDeps): Server {
     const deviceTrips = /^\/devices\/([^/]+)\/trips$/.exec(rest);
     const tripById = /^\/trips\/([^/]+)$/.exec(rest);
     const tripRemitos = /^\/trips\/([^/]+)\/remitos$/.exec(rest);
+    const tripClose = /^\/trips\/([^/]+)\/close$/.exec(rest);
     const remitoById = /^\/remitos\/([^/]+)$/.exec(rest);
+    const remitoFiles = /^\/remitos\/([^/]+)\/files$/.exec(rest);
+    const remitoFile = /^\/remitos\/([^/]+)\/files\/([^/]+)$/.exec(rest);
+    const tripStops = /^\/trips\/([^/]+)\/stops$/.exec(rest);
+    const tripStopsOrder = /^\/trips\/([^/]+)\/stops\/order$/.exec(rest);
+    const tripStop = /^\/trips\/([^/]+)\/stops\/([^/]+)$/.exec(rest);
+    const tripsList = rest === "/trips";
+    const geofences = rest === "/geofences";
     const known =
       (deviceTrips && (method === "POST" || method === "GET")) ||
       (tripById && (method === "GET" || method === "PATCH" || method === "DELETE")) ||
       (tripRemitos && method === "POST") ||
+      (tripClose && method === "POST") ||
       (remitoById && (method === "PATCH" || method === "DELETE")) ||
+      (remitoFiles && method === "POST") ||
+      (remitoFile && (method === "GET" || method === "DELETE")) ||
+      (tripStops && method === "POST") ||
+      (tripStopsOrder && method === "PUT") ||
+      (tripStop && !tripStopsOrder && method === "DELETE") ||
+      (tripsList && method === "GET") ||
+      (geofences && method === "GET") ||
       (deviceDocs && (method === "POST" || method === "GET")) ||
       (docById && (method === "PATCH" || method === "DELETE")) ||
       (docFile && (method === "PUT" || method === "DELETE" || method === "GET")) ||
@@ -248,14 +339,18 @@ export function createApp(deps: AppDeps): Server {
     if (!known) return send(404, { error: "not_found" });
 
     const write = method !== "GET";
-    if (write) assertSameOrigin(req, method, docFile ? "file" : "json");
+    if (write) assertSameOrigin(req, method, docFile || remitoFiles ? "file" : "json");
 
     const cookie = firstHeader(req.headers.cookie);
     // Writes never trust the cache: a revoked session, a readonly flip or a lost device apply at once.
     // File downloads are the same: the bytes are the sensitive part, so access is re-verified on every request.
-    const fresh = { fresh: write || docFile !== null };
+    const fresh = { fresh: write || docFile !== null || remitoFile !== null };
     const session = await user.session(cookie, fresh);
     if (!session || !cookie) return send(401, { error: "unauthorized" });
+    // Trips are gated per user by the Traccar attribute `casTrips` (no admin bypass), before readonly and before any lookup,
+    // so a refused caller learns nothing about which trips, remitos or devices exist. Document routes are unaffected.
+    const tripsRoute = deviceTrips || tripById || tripRemitos || tripClose || remitoById || remitoFiles || remitoFile || tripStops || tripStopsOrder || tripStop || tripsList || geofences;
+    if (tripsRoute && !session.casTrips) return send(403, { error: "trips_forbidden" });
     // Read-only callers are refused before anything reveals whether the target exists or is visible.
     if (write && !canWrite(session)) return send(403, { error: "readonly" });
     const today = localDate(now(), tz);
@@ -273,8 +368,11 @@ export function createApp(deps: AppDeps): Server {
       });
     }
 
-    if (deviceTrips || tripById || tripRemitos || remitoById) {
-      return tripRoute({ req, cookie, session, fresh, send }, method, { deviceTrips, tripById, tripRemitos, remitoById });
+    if (tripsRoute) {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      return tripRoute({ req, res, cookie, session, fresh, send, query: url.searchParams }, method, {
+        deviceTrips, tripById, tripRemitos, tripClose, remitoById, remitoFiles, remitoFile, tripStops, tripStopsOrder, tripStop, tripsList: tripsList || null, geofences: geofences || null,
+      });
     }
 
     if (deviceDocs) {
@@ -353,17 +451,27 @@ export function createApp(deps: AppDeps): Server {
   /** What every trip/remito handler needs; session, readonly and CSRF were already checked by `route`. */
   interface TripCtx {
     req: IncomingMessage;
+    res: ServerResponse;
     cookie: string;
     session: UserSession;
     fresh: { fresh: boolean };
     send: Send;
+    query: URLSearchParams;
   }
 
   interface TripMatches {
     deviceTrips: RegExpExecArray | null;
     tripById: RegExpExecArray | null;
     tripRemitos: RegExpExecArray | null;
+    tripClose: RegExpExecArray | null;
     remitoById: RegExpExecArray | null;
+    remitoFiles: RegExpExecArray | null;
+    remitoFile: RegExpExecArray | null;
+    tripStops: RegExpExecArray | null;
+    tripStopsOrder: RegExpExecArray | null;
+    tripStop: RegExpExecArray | null;
+    tripsList: true | null;
+    geofences: true | null;
   }
 
   /** Explicit method dispatch: a method a route does not list is a 404, never a fall-through into another handler. */
@@ -377,9 +485,26 @@ export function createApp(deps: AppDeps): Server {
       if (method === "DELETE") return deleteTrip(ctx, m.tripById[1]!);
     } else if (m.tripRemitos) {
       if (method === "POST") return addRemito(ctx, m.tripRemitos[1]!);
+    } else if (m.tripClose) {
+      if (method === "POST") return closeTrip(ctx, m.tripClose[1]!);
     } else if (m.remitoById) {
       if (method === "PATCH") return patchRemito(ctx, m.remitoById[1]!);
       if (method === "DELETE") return deleteRemito(ctx, m.remitoById[1]!);
+    } else if (m.remitoFiles) {
+      if (method === "POST") return uploadRemitoFile(ctx, m.remitoFiles[1]!);
+    } else if (m.remitoFile) {
+      if (method === "GET") return downloadRemitoFile(ctx, m.remitoFile[1]!, m.remitoFile[2]!);
+      if (method === "DELETE") return deleteRemitoFile(ctx, m.remitoFile[1]!, m.remitoFile[2]!);
+    } else if (m.tripStops) {
+      if (method === "POST") return addTripStop(ctx, m.tripStops[1]!);
+    } else if (m.tripStopsOrder) {
+      if (method === "PUT") return reorderTripStops(ctx, m.tripStopsOrder[1]!);
+    } else if (m.tripStop) {
+      if (method === "DELETE") return removeTripStop(ctx, m.tripStop[1]!, m.tripStop[2]!);
+    } else if (m.tripsList) {
+      if (method === "GET") return listAllTrips(ctx);
+    } else if (m.geofences) {
+      if (method === "GET") return listGeofences(ctx);
     }
     throw NOT_FOUND;
   }
@@ -393,10 +518,89 @@ export function createApp(deps: AppDeps): Server {
   async function openTrip(ctx: TripCtx, rawDeviceId: string): Promise<void> {
     const deviceId = parseId(rawDeviceId);
     await assertVisible(ctx.cookie, deviceId, ctx.fresh);
-    const body = must(parseOpenTrip((await readJson(ctx.req)) ?? {}, now()));
-    const trip = store.trips.open({ deviceId, startedAt: body.startedAt, notes: body.notes, userId: ctx.session.id }, now());
-    log("info", "docs.trip.opened", { tripId: trip.id, deviceId, userId: ctx.session.id });
-    ctx.send(201, trip);
+    const raw = (await readJson(ctx.req)) ?? {};
+    const body = must(parseOpenTrip(raw, now()));
+    const ids = parseStopIds(isObject(raw) ? raw.stops : undefined);
+    if (ids === null) throw new HttpError(400, "invalid_stop");
+    if (ids.length > MAX_STOPS) throw new TooManyStopsError();
+    const stops = ids.length ? await freezeGeofences(ctx, ids) : [];
+    const trip = store.trips.open({ deviceId, startedAt: body.startedAt, notes: body.notes, userId: ctx.session.id, stops }, now());
+    log("info", "docs.trip.opened", { tripId: trip.id, deviceId, userId: ctx.session.id, stops: stops.length });
+    const warnings = unsupportedWarnings(stops);
+    ctx.send(201, warnings.length ? { ...trip, warnings } : trip);
+  }
+
+  /** What a stop is frozen from: the geofence as the caller sees it in Traccar right now (never trusting the client). */
+  const toStopInput = (g: { id: number; name: string; area: string }): StopInput => ({ geofenceId: g.id, name: g.name, area: g.area, shape: classifyArea(g.area) });
+  const unsupportedWarnings = (stops: readonly StopInput[]): string[] => (stops.some((s) => s.shape === null) ? ["unsupported_geometry"] : []);
+
+  /** The geofences behind `ids`, in that order, read fresh with the caller's cookie. Any one they cannot see is `unknown_geofence`. */
+  async function freezeGeofences(ctx: TripCtx, ids: number[]): Promise<StopInput[]> {
+    const visible = new Map((await user.visibleGeofences(ctx.cookie, { fresh: true })).map((g) => [g.id, g]));
+    return ids.map((id) => {
+      const g = visible.get(id);
+      if (!g) throw new HttpError(400, "unknown_geofence");
+      return toStopInput(g);
+    });
+  }
+
+  /** GET /geofences: the caller's visible geofences with a flag for the shapes close cannot evaluate. The WKT stays server-side. */
+  async function listGeofences(ctx: TripCtx): Promise<void> {
+    const list = await user.visibleGeofences(ctx.cookie);
+    ctx.send(200, {
+      geofences: list.map((g) => {
+        const shape = classifyArea(g.area);
+        return shape ? { id: g.id, name: g.name, shape, supported: true } : { id: g.id, name: g.name, shape: null, supported: false, reason: "unsupported_geometry" };
+      }),
+    });
+  }
+
+  async function addTripStop(ctx: TripCtx, rawTripId: string): Promise<void> {
+    const { id: tripId } = await resolveTrip(ctx, rawTripId);
+    const geofenceId = parseStopBody(await readJson(ctx.req));
+    if (geofenceId === null) throw new HttpError(400, "invalid_stop");
+    refuseWhileClosing(tripId);
+    const g = await user.geofence(ctx.cookie, geofenceId, { fresh: true });
+    if (!g) throw new HttpError(400, "unknown_geofence");
+    const input = toStopInput(g);
+    // The geofence read above awaited: look again right before the write, which is synchronous.
+    refuseWhileClosing(tripId);
+    const stop = store.trips.addStop(tripId, input, ctx.session.id, now());
+    if (!stop) throw NOT_FOUND;
+    log("info", "docs.trip_stop.added", { tripId, stopId: stop.id, geofenceId, userId: ctx.session.id });
+    ctx.send(201, { stop, warnings: unsupportedWarnings([input]) });
+  }
+
+  async function removeTripStop(ctx: TripCtx, rawTripId: string, rawStopId: string): Promise<void> {
+    const { id: tripId } = await resolveTrip(ctx, rawTripId);
+    const stopId = parseId(rawStopId);
+    refuseWhileClosing(tripId);
+    if (!store.trips.removeStop(tripId, stopId)) throw NOT_FOUND;
+    log("info", "docs.trip_stop.removed", { tripId, stopId, userId: ctx.session.id });
+    ctx.send(204, null);
+  }
+
+  async function reorderTripStops(ctx: TripCtx, rawTripId: string): Promise<void> {
+    const { id: tripId } = await resolveTrip(ctx, rawTripId);
+    const order = parseStopOrder(await readJson(ctx.req));
+    if (order === null) throw new HttpError(400, "invalid_order");
+    refuseWhileClosing(tripId);
+    const stops = store.trips.reorderStops(tripId, order);
+    if (!stops) throw NOT_FOUND;
+    ctx.send(200, { stops });
+  }
+
+  /**
+   * GET /trips: trips across the caller's visible devices. The device list ALWAYS comes from Traccar visibility (never an
+   * admin flag, never "all devices"): `deviceIds` in the query can only narrow it.
+   */
+  async function listAllTrips(ctx: TripCtx): Promise<void> {
+    const query = must(parseTripListQuery(ctx.query));
+    const visible = await user.visibleDevices(ctx.cookie, { fresh: true });
+    const names = new Map(visible.map((d) => [d.id, d.name]));
+    const wanted = query.deviceIds ? query.deviceIds.filter((id) => names.has(id)) : [...names.keys()];
+    const { trips, truncated } = store.trips.listTrips({ status: query.status, deviceIds: wanted, from: query.from, to: query.to });
+    ctx.send(200, { trips: trips.map((t) => ({ ...t, deviceName: names.get(t.deviceId) ?? "" })), truncated });
   }
 
   async function getTrip(ctx: TripCtx, rawId: string): Promise<void> {
@@ -426,27 +630,181 @@ export function createApp(deps: AppDeps): Server {
 
   async function addRemito(ctx: TripCtx, rawTripId: string): Promise<void> {
     const { id: tripId } = await resolveTrip(ctx, rawTripId);
-    const input = must(parseRemito(await readJson(ctx.req, MAX_REMITO_BODY_BYTES)));
-    const remito = store.trips.addRemito(tripId, input, ctx.session.id, now());
+    const raw = await readJson(ctx.req, MAX_REMITO_BODY_BYTES);
+    const link = parseStopLink(raw);
+    if (!link.ok) throw new HttpError(400, "invalid_stop");
+    const input = must(parseRemito(raw));
+    // Creating a remito AT a stop is a link write; trip-level remitos are not.
+    if (link.value !== null) refuseWhileClosing(tripId);
+    const remito = store.trips.addRemito(tripId, { ...input, stopId: link.value }, ctx.session.id, now());
     if (!remito) throw NOT_FOUND;
     log("info", "docs.remito.created", { tripId, remitoId: remito.id, userId: ctx.session.id });
     ctx.send(201, remito);
   }
 
+  /**
+   * POST /trips/:id/close. Logs the attempt, its duration and its outcome (success or any failure path) and answers.
+   * The work itself is in `runClose`.
+   */
+  async function closeTrip(ctx: TripCtx, rawId: string): Promise<void> {
+    const { id, deviceId } = await resolveTrip(ctx, rawId);
+    const startedAt = performance.now();
+    const durationMs = () => Math.round(performance.now() - startedAt);
+    const base = { tripId: id, userId: ctx.session.id };
+    log("info", "docs.trip.close_started", { ...base, deviceId });
+    try {
+      const done = await runClose(ctx, id, deviceId);
+      if (done === "client_gone") {
+        // Nobody is left to answer; nothing was written.
+        log("warn", "docs.trip.close_failed", { ...base, kind: "aborted", status: STATUS_CLIENT_CLOSED, durationMs: durationMs() });
+        return;
+      }
+      log("info", "docs.trip.closed", { ...base, deviceId, durationMs: durationMs(), windows: done.windows, buckets: done.buckets, verdict: done.trip.verdict, stops: done.stops });
+      ctx.send(200, done.trip);
+    } catch (err) {
+      const failure = closeFailure(err);
+      log(failure.status >= 500 && failure.kind === "internal" ? "error" : "warn", "docs.trip.close_failed", { ...base, ...failure, durationMs: durationMs() });
+      throw err;
+    }
+  }
+
+  /**
+   * Step 1 (async): read the positions with the caller's cookie and fold them; any reader error leaves the trip
+   * untouched. Step 2 (sync, one transaction): re-check the trip is open, read its CURRENT lines and write the frozen
+   * result, re-evaluating only if the lines changed since they were read here.
+   */
+  async function runClose(ctx: TripCtx, id: number, deviceId: number): Promise<{ trip: Trip; windows: number; buckets: number; stops: Record<StopStatus, number> } | "client_gone"> {
+    const trips = store.trips;
+    const head = trips.get(id);
+    if (!head) throw NOT_FOUND;
+    if (head.closedAt !== null) throw new TripClosedError();
+    const preLines = head.remitos.flatMap((r) => r.lines);
+    // The plan the close evaluates. It is re-read inside the write transaction and the close is refused if it moved.
+    const plan = { stops: trips.listStops(id), links: trips.remitoLinks(id) };
+    const planned: PlannedStop[] = plan.stops.map((s) => {
+      const parsed = parseWkt(s.area);
+      return { id: s.id, position: s.position, area: parsed.ok ? parsed.area : null };
+    });
+    const { endedAt } = must(parseClose(await readJson(ctx.req), head.startedAt, now()));
+    if (!deps.positions) throw new UpstreamError("positions reader not configured");
+
+    // One read per trip and a global cap: each holds Traccar sockets for up to the positions budget.
+    if (closing.has(id)) throw new HttpError(409, "close_in_progress");
+    if (closing.size >= maxCloses) throw new HttpError(503, "close_busy");
+    closing.add(id);
+    // The read is abandoned when the client goes away before the answer is written (the proxy gave up, the tab closed).
+    const gone = new AbortController();
+    const onClose = () => {
+      if (!ctx.res.writableFinished) gone.abort();
+    };
+    ctx.res.once("close", onClose);
+    if (ctx.res.destroyed) onClose(); // it went away while the body was being read; "close" already fired
+    let closed: Trip | null;
+    let summary: TripSummary;
+    let counts: Record<StopStatus, number>;
+    try {
+      let finished: ReturnType<typeof finishAccumulator>;
+      let stopsFinished: ReturnType<typeof evaluateStops>;
+      try {
+        // One pass over the positions feeds both accumulators; they share admitWindow, so both see the same fixes.
+        const initial = { trip: initAccumulator(head.startedAt, endedAt), stops: initStops(planned, head.startedAt, endedAt, deps.stopMinDwellMs === undefined ? {} : { minDwellMs: deps.stopMinDwellMs }) };
+        type Fold = typeof initial;
+        const fold = (acc: Fold, window: readonly PositionInput[]): Fold => ({ trip: foldWindow(acc.trip, window), stops: foldStops(acc.stops, window) });
+        const acc = await deps.positions.readTrip(ctx.cookie, deviceId, head.startedAt, endedAt, initial, fold, gone.signal);
+        finished = finishAccumulator(acc.trip);
+        stopsFinished = evaluateStops(acc.stops, finished.segments);
+      } catch (err) {
+        if (err instanceof PositionsError && err.kind === "aborted") return "client_gone";
+        throw err;
+      }
+      summary = finished.summary;
+      const section = buildStopsSection(stopsFinished, plan.stops, plan.links);
+      counts = { visited: 0, not_visited: 0, insufficient_data: 0, unsupported_geometry: 0 };
+      for (const item of section.items) counts[item.status]++;
+      // Heavy work (evaluation, summary serialization) happens here; the transaction only re-checks lines and plan.
+      closed = trips.close(id, ctx.session.id, closeBuilder(finished, endedAt, preLines, section), plan);
+    } finally {
+      ctx.res.off("close", onClose);
+      closing.delete(id);
+    }
+    if (!closed) throw NOT_FOUND;
+    return { trip: closed, windows: windowCount(Date.parse(head.startedAt), Date.parse(endedAt)), buckets: summary.temp.buckets.length, stops: counts };
+  }
+
   async function patchRemito(ctx: TripCtx, rawId: string): Promise<void> {
     const { id } = await resolveRemito(ctx, rawId);
-    const patch = must(parseRemitoPatch(await readJson(ctx.req, MAX_REMITO_BODY_BYTES)));
-    const remito = store.trips.updateRemito(id, patch, ctx.session.id, now());
+    const raw = await readJson(ctx.req, MAX_REMITO_BODY_BYTES);
+    const link = parseStopLink(raw);
+    if (!link.ok) throw new HttpError(400, "invalid_stop");
+    // `stopId` alone is a valid patch; any other key goes through the regular validator, which still rejects an empty one.
+    const { stopId: _link, ...rest } = isObject(raw) ? raw : ({} as Record<string, unknown>);
+    const others = isObject(raw) ? rest : raw;
+    const patch = link.present && Object.keys(rest).length === 0 ? {} : must(parseRemitoPatch(others));
+    // Any stopId in the patch (including null) rewrites the link an in-flight close may already have evaluated.
+    if (link.present) {
+      const tripId = store.trips.getRemito(id)?.tripId;
+      if (tripId !== undefined) refuseWhileClosing(tripId);
+    }
+    const remito = store.trips.updateRemito(id, link.present ? { ...patch, stopId: link.value } : patch, ctx.session.id, now());
     if (!remito) throw NOT_FOUND;
     ctx.send(200, remito);
   }
 
   async function deleteRemito(ctx: TripCtx, rawId: string): Promise<void> {
     const { id } = await resolveRemito(ctx, rawId);
+    // Deleting a linked remito changes the remito-stop links an in-flight close has already evaluated.
+    const tripId = store.trips.getRemito(id)?.tripId;
+    if (tripId !== undefined && store.trips.remitoLinks(tripId).some((l) => l.remitoId === id)) refuseWhileClosing(tripId);
     const removed = store.trips.removeRemito(id);
     if (!removed) throw NOT_FOUND;
     await dropRemitoFiles(removed.fileIds, { remitoId: id });
     log("info", "docs.remito.deleted", { remitoId: id, userId: ctx.session.id });
+    ctx.send(204, null);
+  }
+
+  /** POST /remitos/:id/files. The cap and the closed state are checked before any byte is written, and again at commit. */
+  async function uploadRemitoFile(ctx: TripCtx, rawId: string): Promise<void> {
+    const { id: remitoId, deviceId } = await resolveRemito(ctx, rawId);
+    if (!store.trips.checkAttachable(remitoId)) throw NOT_FOUND;
+    const { mime, name, stored } = await acceptUpload(ctx.req);
+    let file: RemitoFile | null;
+    try {
+      file = store.trips.addFile(remitoId, { id: stored.id, name, mime, size: stored.size }, ctx.session.id, now());
+    } catch (err) {
+      // A duplicate id means another row owns that file: deleting it here would destroy a proof that is still referenced.
+      if (err instanceof DuplicateFileError) log("error", "docs.remito_file.duplicate_id", { remitoId, fileId: stored.id });
+      else await dropRemitoFiles([stored.id], { remitoId });
+      throw err;
+    }
+    if (!file) {
+      await dropRemitoFiles([stored.id], { remitoId });
+      throw NOT_FOUND;
+    }
+    log("info", "docs.remito_file.uploaded", { remitoId, deviceId, mime, size: stored.size, userId: ctx.session.id });
+    ctx.send(201, file);
+  }
+
+  /** GET /remitos/:id/files/:fileId. Allowed on a closed trip: the proof must stay readable. */
+  async function downloadRemitoFile(ctx: TripCtx, rawId: string, fileId: string): Promise<void> {
+    const { id: remitoId } = await resolveRemito(ctx, rawId);
+    const file = store.trips.getFile(remitoId, fileId);
+    if (!file) throw NOT_FOUND;
+    const opened = await files.openRead(file.id);
+    if (!opened) {
+      if (store.trips.getFile(remitoId, fileId)) log("error", "docs.remito_file.missing_on_disk", { remitoId, fileId });
+      else log("warn", "docs.remito_file.gone_during_download", { remitoId, fileId });
+      throw NOT_FOUND;
+    }
+    return sendFile(ctx.req, ctx.res, file, opened, { remitoId, fileId });
+  }
+
+  /** DELETE /remitos/:id/files/:fileId: the row first, the bytes after the commit. */
+  async function deleteRemitoFile(ctx: TripCtx, rawId: string, fileId: string): Promise<void> {
+    const { id: remitoId } = await resolveRemito(ctx, rawId);
+    const removed = store.trips.removeFile(remitoId, fileId);
+    if (!removed) throw NOT_FOUND;
+    await dropRemitoFiles([removed], { remitoId });
+    log("info", "docs.remito_file.deleted", { remitoId, fileId, userId: ctx.session.id });
     ctx.send(204, null);
   }
 
@@ -459,31 +817,12 @@ export function createApp(deps: AppDeps): Server {
     }
   }
 
-  /** GET / PUT / DELETE /documents/:id/file. Session, readonly and CSRF were already checked by the caller. */
-  async function fileRoute(
-    req: IncomingMessage,
-    res: ServerResponse,
-    method: string,
-    id: number,
-    cookie: string,
-    session: UserSession,
-    today: string,
-    fresh: { fresh: boolean },
-    send: Send,
-  ): Promise<void> {
-    const doc = store.get(id);
-    if (!doc || !(await user.canSeeDevice(cookie, doc.deviceId, fresh))) throw NOT_FOUND;
-
-    if (method === "GET") return download(req, res, doc);
-
-    if (method === "DELETE") {
-      const old = store.clearFile(id, session.id, now());
-      if (!old) throw NOT_FOUND;
-      await dropFile(old, id);
-      log("info", "docs.file.deleted", { documentId: id, deviceId: doc.deviceId, userId: session.id });
-      return send(204, null);
-    }
-
+  /**
+   * Validates the upload headers, applies admission (bounded concurrency, free-space floor) and streams the body to disk.
+   * Shared by document and remito uploads, so both enforce the same type, size and concurrency rules. The caller owns the
+   * stored file from here on and must drop it if it ends up unreferenced.
+   */
+  async function acceptUpload(req: IncomingMessage): Promise<{ mime: FileMime; name: string; stored: { id: string; size: number } }> {
     const mime = isFileMime(firstHeader(req.headers["content-type"]))!;
     const declared = firstHeader(req.headers["content-length"]);
     if (declared !== undefined && /^\d+$/.test(declared)) {
@@ -511,6 +850,35 @@ export function createApp(deps: AppDeps): Server {
     } finally {
       uploading--;
     }
+    return { mime, name, stored };
+  }
+
+  /** GET / PUT / DELETE /documents/:id/file. Session, readonly and CSRF were already checked by the caller. */
+  async function fileRoute(
+    req: IncomingMessage,
+    res: ServerResponse,
+    method: string,
+    id: number,
+    cookie: string,
+    session: UserSession,
+    today: string,
+    fresh: { fresh: boolean },
+    send: Send,
+  ): Promise<void> {
+    const doc = store.get(id);
+    if (!doc || !(await user.canSeeDevice(cookie, doc.deviceId, fresh))) throw NOT_FOUND;
+
+    if (method === "GET") return download(req, res, doc);
+
+    if (method === "DELETE") {
+      const old = store.clearFile(id, session.id, now());
+      if (!old) throw NOT_FOUND;
+      await dropFile(old, id);
+      log("info", "docs.file.deleted", { documentId: id, deviceId: doc.deviceId, userId: session.id });
+      return send(204, null);
+    }
+
+    const { mime, name, stored } = await acceptUpload(req);
     let result: { replaced: string | null } | null;
     try {
       result = store.setFile(id, { id: stored.id, name, mime, size: stored.size }, session.id, now());
@@ -546,6 +914,17 @@ export function createApp(deps: AppDeps): Server {
         throw NOT_FOUND;
       }
     }
+    return sendFile(req, res, file, opened, { documentId: doc.id });
+  }
+
+  /** Streams an opened stored file with the hardened download headers. Shared by document and remito downloads. */
+  async function sendFile(
+    req: IncomingMessage,
+    res: ServerResponse,
+    file: { mime: string; name: string },
+    opened: { stream: Readable; size: number },
+    logCtx: Record<string, unknown>,
+  ): Promise<void> {
     const attachment = new URL(req.url ?? "/", "http://localhost").searchParams.get("download") === "1";
     res.writeHead(200, {
       "content-type": file.mime,
@@ -561,7 +940,7 @@ export function createApp(deps: AppDeps): Server {
       await pipeline(opened.stream, res);
     } catch (error) {
       // Headers are already out; all that is left is to drop the connection.
-      log("warn", "docs.file.stream_failed", { documentId: doc.id, error });
+      log("warn", "docs.file.stream_failed", { ...logCtx, error });
       res.destroy();
     }
   }
@@ -582,7 +961,7 @@ export function createApp(deps: AppDeps): Server {
       res.end(JSON.stringify(body));
     };
     // Uploads may be slow; every other request must arrive within the short limit (the server-level timeout is the long one).
-    const isUpload = req.method === "PUT" && /^\/docs-api\/documents\/[^/]+\/file\/*(\?|$)/.test(req.url ?? "");
+    const isUpload = isUploadRequest(req.method, req.url ?? "");
     if (!isUpload) {
       const timer = setTimeout(() => {
         if (!req.complete) req.destroy();
@@ -615,9 +994,20 @@ export function createApp(deps: AppDeps): Server {
         res.setHeader("connection", "close");
         return send(err.status, { error: err.code });
       }
+      if (err instanceof PositionsError) {
+        const answer = positionsAnswer(err.kind);
+        return send(answer.status, answer.body);
+      }
       if (err instanceof FieldErrors) return send(err.status, { errors: err.errors });
       if (err instanceof TripOpenExistsError) return send(409, { error: "trip_open_exists" });
       if (err instanceof TripClosedError) return send(409, { error: "trip_closed" });
+      if (err instanceof StopsChangedError) return send(409, { error: "stops_changed" });
+      if (err instanceof StopDuplicateError) return send(409, { error: "stop_duplicate" });
+      if (err instanceof TooManyStopsError) return send(409, { error: "too_many_stops" });
+      if (err instanceof StopHasRemitosError) return send(409, { error: "stop_has_remitos" });
+      if (err instanceof InvalidStopError) return send(400, { error: "invalid_stop" });
+      if (err instanceof InvalidOrderError) return send(400, { error: "invalid_order" });
+      if (err instanceof TooManyFilesError) return send(409, { error: "too_many_files" });
       if (err instanceof TripValidationError) return send(400, { error: err.code });
       if (err instanceof ValidationError) return send(400, { error: err.code });
       if (err instanceof DuplicateTypeError) return send(409, { error: "duplicate_type" });
