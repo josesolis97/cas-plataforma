@@ -81,3 +81,20 @@ test("poll interval is overridable, floored at 15 s, and a malformed value falls
   assert.equal(poll("1000"), 15_000);
   assert.equal(poll("1m"), 60_000);
 });
+
+test("a disabled reason never contains a configured secret value", () => {
+  const secrets = { DOCS_TRACCAR_TOKEN: "TOKEN-s3cr3t-A1", DOCS_SMTP_HOST: "HOST-s3cr3t-B2", DOCS_SMTP_USER: "USER-s3cr3t-C3", DOCS_SMTP_PASSWORD: "PASS-s3cr3t-D4", DOCS_SMTP_FROM: "FROM-s3cr3t-E5" };
+  const values = Object.values(secrets);
+  const cases: Record<string, string | undefined>[] = [
+    { ...secrets, DOCS_SMTP_PORT: "PORT-s3cr3t-F6" },
+    { ...secrets, DOCS_SMTP_PORT: "0" },
+    ...(Object.keys(secrets) as (keyof typeof secrets)[]).map((k) => ({ ...secrets, [k]: undefined })),
+    ...(Object.keys(secrets) as (keyof typeof secrets)[]).map((k) => ({ ...secrets, [k]: "  " })),
+  ];
+  for (const env of cases) {
+    const alerts = loadConfig(env).alerts;
+    assert.ok("disabled" in alerts, JSON.stringify(Object.keys(env)));
+    for (const v of values) assert.ok(!alerts.disabled.includes(v), `reason leaked ${v}`);
+    assert.ok(!alerts.disabled.includes("PORT-s3cr3t-F6"));
+  }
+});
