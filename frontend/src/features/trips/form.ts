@@ -1,4 +1,4 @@
-import type { RemitoInput } from './service'
+import type { Remito, RemitoInput, RemitoPatch, TripStop } from './service'
 
 // State, validation and payload of the trip and remito forms, kept apart from the components so they are testable.
 // The limits mirror cas-docs (trips-validate.ts, trips-store.ts); the server enforces them again.
@@ -51,6 +51,23 @@ export function validateOpenTrip(form: OpenTripForm, now: Date): FormErrors {
   }
   if (form.stopIds.length > MAX_STOPS) errors.stops = `Un viaje admite hasta ${MAX_STOPS} paradas.`
   else if (new Set(form.stopIds).size !== form.stopIds.length) errors.stops = 'Hay geocercas repetidas: cada parada debe ser distinta.'
+  return errors
+}
+
+export interface OpenTripDialogValues {
+  /** Selected unit id as typed in the select, '' when none */
+  deviceId: string
+  /** Raw datetime-local value, '' for "now" */
+  startedAtLocal: string
+  notes: string
+  stopIds: number[]
+}
+
+/** Everything the open-trip dialog checks before sending. Unsupported geofences are NOT an error: they only warn. */
+export function validateOpenTripDialog(v: OpenTripDialogValues, now: Date): FormErrors {
+  const errors = validateOpenTrip({ startedAt: localInputToIso(v.startedAtLocal) ?? '', stopIds: v.stopIds }, now)
+  if (v.deviceId === '') errors.deviceId = 'Elegí una unidad.'
+  if (length(v.notes) > LIMITS.notes) errors.notes = `Máximo ${LIMITS.notes} caracteres.`
   return errors
 }
 
@@ -137,6 +154,15 @@ export function toRemitoInput(form: RemitoForm): RemitoInput {
   }
 }
 
+/** Value of the stop select -> stop id; the empty option ("Sin parada") is the trip-level link, null */
+export const parseStopSelect = (value: string): number | null => (value === '' ? null : Number(value))
+
+/** Payload of an edit: `stopId` only when it changed, so an untouched link is never re-sent (the server would treat it as a link write) */
+export function remitoPatch(original: Remito, form: RemitoForm): RemitoPatch {
+  const { stopId, ...rest } = toRemitoInput(form)
+  return stopId === original.stopId ? rest : { ...rest, stopId }
+}
+
 /** New order after moving the item at `from` to `to` (planner reorder); the input is untouched and a bad index changes nothing */
 export function moveItem<T>(items: readonly T[], from: number, to: number): T[] {
   const out = [...items]
@@ -144,4 +170,45 @@ export function moveItem<T>(items: readonly T[], from: number, to: number): T[] 
   const [item] = out.splice(from, 1)
   out.splice(to, 0, item!)
   return out
+}
+
+const numText = (n: number | null) => (n === null ? '' : String(n))
+
+/** Editable text fields of a stored remito (the edit form starts from them) */
+export function remitoToForm(r: Remito): RemitoForm {
+  return {
+    number: r.number,
+    customer: r.customer,
+    destination: r.destination ?? '',
+    notes: r.notes ?? '',
+    stopId: r.stopId,
+    lines: r.lines.map((l) => ({ product: l.product, quantity: numText(l.quantity), unit: l.unit ?? '', lot: l.lot ?? '', tempMin: numText(l.tempMin), tempMax: numText(l.tempMax) })),
+  }
+}
+
+export interface StopChoice {
+  /** '' is trip-level; otherwise the stop id */
+  value: string
+  label: string
+}
+
+/** Options of the "stop" selector of a remito: trip-level first, then the planned stops in order */
+export function stopChoices(stops: readonly Pick<TripStop, 'id' | 'position' | 'name'>[]): StopChoice[] {
+  const planned = [...stops].sort((a, b) => a.position - b.position).map((s, i) => ({ value: String(s.id), label: `${i + 1}. ${s.name}` }))
+  return [{ value: '', label: 'Sin parada' }, ...planned]
+}
+
+const MAX_TRIP_MS = 7 * 24 * 3_600_000
+
+/** Message when the end typed in the close dialog cannot be sent; null when it is fine. Blank means "now". */
+export function validateClose(endedAtLocal: string, startedAt: string, now: Date): string | null {
+  const iso = localInputToIso(endedAtLocal)
+  if (iso === undefined) return null
+  const end = Date.parse(iso)
+  if (Number.isNaN(end)) return 'La fecha de fin no es válida.'
+  if (end > now.getTime() + SKEW_MS) return 'El fin no puede estar en el futuro.'
+  const start = Date.parse(startedAt)
+  if (end < start) return 'El fin no puede ser anterior al inicio.'
+  if (end - start > MAX_TRIP_MS) return 'El viaje no puede durar más de 7 días.'
+  return null
 }
