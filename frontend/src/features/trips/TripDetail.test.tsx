@@ -125,3 +125,11 @@ describe('close dialog gate', () => {
     expect(render(base, true, true)).not.toContain('Cerrar viaje')
   })
 })
+
+describe('TripDetail, report link', () => {
+  it('links to the report only once the trip is closed', () => {
+    expect(render(closed(section([])))).toContain('href="/trips/1/report"')
+    expect(render(base)).not.toContain('/report')
+    expect(render(closed(section([])), true)).toContain('href="/trips/1/report"')
+  })
+})
