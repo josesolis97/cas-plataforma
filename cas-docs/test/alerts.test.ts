@@ -545,6 +545,34 @@ test("a recovery row waiting in the outbox does not count as a pending alert tow
     assert.equal(h.events("docs.alert.capped").length, 0);
   }));
 
+test("delivery and the state update share one tx: when the state update throws the row stays and the state is unchanged", () =>
+  withHarness(async (h) => {
+    const trip = h.trip(1, [cold("Vacuna")]);
+    h.store.alerts.upsertState(
+      trip.id,
+      { v: 1, phase: "excursion", since: h.clock, episodeSeq: 1, alertSent: false, counted: 0, lastNotifiedAt: h.clock, lastValidFixTime: h.clock, lastValue: 10, violated: [], seq: 1, cappedLogged: false },
+      iso(h.clock),
+    );
+    h.store.alerts.enqueue({ tripId: trip.id, episodeSeq: 1, dedupeKey: "k", kind: "excursion", recipients: ["a@x.com"], subject: "k", body: "k", createdAt: iso(h.clock), nextAttemptAt: iso(h.clock) });
+    h.reading(1, 10);
+    let before: unknown = null;
+    // Only the drainer sends: break the state write once the mail is out, right before the success tx writes it.
+    h.onSend = () => {
+      before = h.store.alerts.getState(trip.id);
+      h.store.alerts.upsertState = () => {
+        throw new Error("state write failed");
+      };
+    };
+
+    await h.alerts.runOnce();
+
+    assert.equal(h.mails.length, 1, "the mail went out");
+    assert.equal(h.store.alerts.outboxForTrip(trip.id).length, 1, "the row is still there: delete rolled back with the state update");
+    assert.deepEqual(h.store.alerts.getState(trip.id), before);
+    assert.equal(h.events("docs.alert.complete_failed").length, 1);
+    assert.equal(h.events("docs.alert.sent").length, 0);
+  }));
+
 test("the cap shows up as a log event once the machine reports it", () =>
   withHarness(async (h) => {
     const trip = h.trip(1, [cold("Vacuna")]);
