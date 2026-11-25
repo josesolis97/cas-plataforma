@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MAX_LINES, MAX_QUANTITY, parseClose, parseLine, parseNotesPatch, parseOpenTrip, parseRemito, parseRemitoPatch } from "../src/trips-validate";
+import { MAX_LINES, MAX_QUANTITY, parseClose, parseLine, parseNotesPatch, parseOpenTrip, parseRemito, parseRemitoPatch, parseStopBody, parseStopIds, parseStopLink, parseStopOrder, parseTripListQuery } from "../src/trips-validate";
 import { LIMITS } from "../src/trips-store";
 
 const NOW = new Date("2026-03-10T12:00:00.000Z");
@@ -135,4 +135,56 @@ test("remito patch: only provided fields are returned; lines replace when presen
 
 test("validated output feeds the store contract (limits are the store's)", () => {
   assert.equal(MAX_LINES, 100);
+});
+
+// --- stops ---
+
+test("stop add body: a positive integer geofenceId and nothing else", () => {
+  assert.equal(parseStopBody({ geofenceId: 7 }), 7);
+  for (const bad of [undefined, null, [], {}, { geofenceId: 0 }, { geofenceId: -1 }, { geofenceId: 1.5 }, { geofenceId: "7" }, { geofenceId: null }, { geofenceId: Number.MAX_SAFE_INTEGER + 2 }]) {
+    assert.equal(parseStopBody(bad), null, JSON.stringify(bad));
+  }
+});
+
+test("planned stop ids at trip create: undefined is none, otherwise an array of positive integers", () => {
+  assert.deepEqual(parseStopIds(undefined), []);
+  assert.deepEqual(parseStopIds([3, 1, 2]), [3, 1, 2]);
+  for (const bad of [null, "1", {}, [0], [1, "2"], [1.2], [null]]) assert.equal(parseStopIds(bad), null, JSON.stringify(bad));
+});
+
+test("reorder body: stopIds is an array of positive integers", () => {
+  assert.deepEqual(parseStopOrder({ stopIds: [2, 1] }), [2, 1]);
+  assert.deepEqual(parseStopOrder({ stopIds: [] }), []);
+  for (const bad of [undefined, [], {}, { stopIds: "1" }, { stopIds: [1, "x"] }, { stopIds: [0] }, { order: [1] }]) assert.equal(parseStopOrder(bad), null, JSON.stringify(bad));
+});
+
+test("remito stop link: absent, null (trip-level) or a positive integer", () => {
+  assert.deepEqual(parseStopLink({}), { ok: true, present: false, value: null });
+  assert.deepEqual(parseStopLink({ stopId: null }), { ok: true, present: true, value: null });
+  assert.deepEqual(parseStopLink({ stopId: 4 }), { ok: true, present: true, value: 4 });
+  for (const bad of [{ stopId: "4" }, { stopId: 0 }, { stopId: 1.5 }, { stopId: true }, { stopId: [] }]) assert.deepEqual(parseStopLink(bad), { ok: false }, JSON.stringify(bad));
+  assert.deepEqual(parseStopLink(undefined), { ok: true, present: false, value: null });
+});
+
+const NOWQ = new Date("2026-10-28T15:00:00.000Z");
+const q = (s: string) => parseTripListQuery(new URLSearchParams(s));
+
+test("trip list query: a closed or unfiltered-status query needs a range of at most 31 days", () => {
+  const ok = q("status=closed&from=2026-10-01T00:00:00Z&to=2026-10-31T00:00:00Z");
+  assert.deepEqual(ok, { ok: true, value: { status: "closed", from: "2026-10-01T00:00:00.000Z", to: "2026-10-31T00:00:00.000Z", deviceIds: undefined } });
+  assert.deepEqual(q("status=closed&from=2026-10-01T00:00:00Z&to=2026-11-01T00:00:00Z").ok, true, "exactly 31 days");
+  for (const bad of [
+    "status=closed", "from=2026-10-01T00:00:00Z&to=2026-10-02T00:00:00Z&status=bogus", "",
+    "status=closed&from=2026-10-01T00:00:00Z", "status=closed&to=2026-10-01T00:00:00Z",
+    "status=closed&from=2026-10-01T00:00:00Z&to=2026-11-01T00:00:01Z",
+    "status=closed&from=2026-10-10T00:00:00Z&to=2026-10-01T00:00:00Z",
+    "status=closed&from=junk&to=2026-10-01T00:00:00Z",
+  ]) assert.equal(q(bad).ok, false, bad);
+});
+
+test("trip list query: open trips need no range; a given range is still validated; deviceIds is a list of ids", () => {
+  assert.deepEqual(q("status=open"), { ok: true, value: { status: "open", from: undefined, to: undefined, deviceIds: undefined } });
+  assert.equal(q("status=open&from=2026-01-01T00:00:00Z&to=2026-12-01T00:00:00Z").ok, false);
+  assert.deepEqual((q("status=open&deviceIds=2,1,2") as any).value.deviceIds, [2, 1]);
+  for (const bad of ["status=open&deviceIds=a", "status=open&deviceIds=1,,2", "status=open&deviceIds=0", "status=open&deviceIds="]) assert.equal(q(bad).ok, false, bad);
 });

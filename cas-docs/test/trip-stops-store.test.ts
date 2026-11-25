@@ -8,6 +8,7 @@ import {
   MAX_STOPS,
   StopDuplicateError,
   StopHasRemitosError,
+  StopsChangedError,
   TooManyStopsError,
   TripClosedError,
   type StopInput,
@@ -194,13 +195,6 @@ test("removing a remito or a whole trip deletes its stop links and stops", () =>
   assert.equal(count(db, "remitos"), 0);
 });
 
-test("get exposes nothing new: stops come from listStops", () => {
-  const { t } = mk();
-  const trip = open(t);
-  t.addStop(trip.id, stop(1), 9, NOW);
-  assert.equal("stops" in t.get(trip.id)!, false);
-});
-
 test("listTrips filters by status, devices and started_at range, newest first, with counts", () => {
   const { t, db } = mk();
   const mkTrip = (deviceId: number, startedAt: string) => t.open({ deviceId, startedAt, userId: 9 }, NOW);
@@ -281,4 +275,121 @@ test("the trigger keeps a linked stop on its trip: moving it is refused, an unli
   move(free.id);
   assert.deepEqual(t.listStops(a.id).map((s) => s.id), [linked.id]);
   assert.deepEqual(t.listStops(b.id).map((s) => s.id), [free.id]);
+});
+
+const data = (over: Partial<import("../src/trips-store").CloseData> = {}): import("../src/trips-store").CloseData => ({
+  closedAt: "2026-10-28T18:00:00.000Z",
+  verdict: "not_applicable",
+  distanceM: null,
+  coverage: null,
+  snapshot: { summaryJson: "{}", lines: [], stops: { minDwellMinutes: 2, mergeGapMinutes: 10, outOfSequence: [], items: [] } },
+  snapshotVersion: 2,
+  ...over,
+});
+
+test("close persists the stops section inside the snapshot", () => {
+  const { t } = mk();
+  const trip = open(t);
+  const done = t.close(trip.id, 9, () => data())!;
+  assert.deepEqual(done.snapshot, { summary: {}, lines: [], stops: { minDwellMinutes: 2, mergeGapMinutes: 10, outOfSequence: [], items: [] } });
+  assert.equal(done.snapshotVersion, 2);
+});
+
+test("close with an expected plan: same plan commits, any difference is stops_changed and writes nothing", () => {
+  const { t } = mk();
+  const trip = open(t);
+  const a = t.addStop(trip.id, stop(1), 9, NOW)!;
+  const b = t.addStop(trip.id, stop(2), 9, NOW)!;
+  const r = remito(t, trip.id);
+  t.setRemitoStop(r.id, a.id);
+  const plan = () => ({ stops: t.listStops(trip.id), links: t.remitoLinks(trip.id) });
+  const before = plan();
+
+  t.addStop(trip.id, stop(3), 9, NOW);
+  assert.throws(() => t.close(trip.id, 9, () => data(), before), StopsChangedError);
+  t.removeStop(trip.id, t.listStops(trip.id)[2]!.id);
+  t.reorderStops(trip.id, [b.id, a.id]);
+  assert.throws(() => t.close(trip.id, 9, () => data(), before), StopsChangedError);
+  t.reorderStops(trip.id, [a.id, b.id]);
+  t.setRemitoStop(r.id, b.id);
+  assert.throws(() => t.close(trip.id, 9, () => data(), before), StopsChangedError);
+  t.setRemitoStop(r.id, a.id);
+  assert.equal(t.get(trip.id)!.closedAt, null, "nothing written by the refused closes");
+
+  assert.ok(t.close(trip.id, 9, () => data(), plan()));
+  assert.notEqual(t.get(trip.id)!.closedAt, null);
+});
+
+test("close builds inside the transaction: a build that throws leaves the trip open, and the plan check runs before build", () => {
+  const { t } = mk();
+  const trip = open(t);
+  const before = { stops: t.listStops(trip.id), links: t.remitoLinks(trip.id) };
+  t.addStop(trip.id, stop(1), 9, NOW);
+  let built = false;
+  assert.throws(() => t.close(trip.id, 9, () => ((built = true), data()), before), StopsChangedError);
+  assert.equal(built, false);
+});
+
+// --- routes support: planned stops at open, stopId on remitos, stops in the trip view ---
+
+test("open with stops creates the trip and every stop in one transaction; a bad list creates nothing", () => {
+  const { t, db } = mk();
+  const trip = t.open({ deviceId: 1, startedAt: START, userId: 9, stops: [stop(1), stop(2)] }, NOW);
+  assert.deepEqual(trip.stops.map((s) => [s.geofenceId, s.position]), [[1, 0], [2, 1]]);
+  assert.throws(() => t.open({ deviceId: 2, startedAt: START, userId: 9, stops: [stop(5), stop(5)] }, NOW), StopDuplicateError);
+  assert.throws(() => t.open({ deviceId: 2, startedAt: START, userId: 9, stops: Array.from({ length: MAX_STOPS + 1 }, (_, i) => stop(i + 1)) }, NOW), TooManyStopsError);
+  assert.equal(count(db, "trips"), 1);
+  assert.equal(count(db, "trip_stops"), 2);
+  assert.equal(open(t, 2).stops.length, 0, "the failed attempts left no open trip behind");
+});
+
+test("trip.get lists the stops and each remito carries its stopId (null when trip-level)", () => {
+  const { t } = mk();
+  const trip = open(t);
+  const s = t.addStop(trip.id, stop(1), 9, NOW)!;
+  const linked = t.addRemito(trip.id, { number: "A", customer: "C", stopId: s.id }, 9, NOW)!;
+  const loose = remito(t, trip.id);
+  assert.equal(linked.stopId, s.id);
+  assert.equal(loose.stopId, null);
+  const view = t.get(trip.id)!;
+  assert.deepEqual(view.stops.map((x) => x.id), [s.id]);
+  assert.deepEqual(view.remitos.map((r) => r.stopId), [s.id, null]);
+});
+
+test("addRemito with a stop of another trip fails with invalid_stop and persists no remito", () => {
+  const { t, db } = mk();
+  const a = open(t, 1);
+  const b = open(t, 2);
+  const foreign = t.addStop(b.id, stop(1), 9, NOW)!;
+  assert.throws(() => t.addRemito(a.id, { number: "A", customer: "C", stopId: foreign.id }, 9, NOW), InvalidStopError);
+  assert.throws(() => t.addRemito(a.id, { number: "A", customer: "C", stopId: 9999 }, 9, NOW), InvalidStopError);
+  assert.equal(count(db, "remitos"), 0);
+  assert.equal(count(db, "remito_stops"), 0);
+});
+
+test("updateRemito sets, moves and clears the stop link atomically with the other fields", () => {
+  const { t, db } = mk();
+  const trip = open(t);
+  const s1 = t.addStop(trip.id, stop(1), 9, NOW)!;
+  const s2 = t.addStop(trip.id, stop(2), 9, NOW)!;
+  const r = remito(t, trip.id);
+  assert.equal(t.updateRemito(r.id, { stopId: s1.id }, 9, NOW)!.stopId, s1.id);
+  assert.equal(t.updateRemito(r.id, { stopId: s2.id }, 9, NOW)!.stopId, s2.id);
+  assert.equal(t.updateRemito(r.id, { customer: "Other" }, 9, NOW)!.stopId, s2.id, "an absent stopId keeps the link");
+  assert.equal(t.updateRemito(r.id, { stopId: null }, 9, NOW)!.stopId, null);
+  const other = open(t, 2);
+  const foreign = t.addStop(other.id, stop(3), 9, NOW)!;
+  assert.throws(() => t.updateRemito(r.id, { customer: "Changed", stopId: foreign.id }, 9, NOW), InvalidStopError);
+  assert.equal(t.getRemito(r.id)!.customer, "Other", "the failed patch rolled back the whole update");
+  assert.equal(count(db, "remito_stops"), 0);
+});
+
+test("stopId on a closed trip is rejected and the link is unchanged", () => {
+  const { t, db } = mk();
+  const trip = open(t);
+  const s = t.addStop(trip.id, stop(1), 9, NOW)!;
+  const r = t.addRemito(trip.id, { number: "A", customer: "C", stopId: s.id }, 9, NOW)!;
+  close(db, trip.id);
+  assert.throws(() => t.updateRemito(r.id, { stopId: null }, 9, NOW), TripClosedError);
+  assert.equal(t.stopIdOfRemito(r.id), s.id);
 });

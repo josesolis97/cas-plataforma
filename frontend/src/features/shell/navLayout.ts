@@ -4,6 +4,13 @@ interface NavEntry {
   to: string
   group?: 'more'
   adminOnly?: boolean
+  /** Capability the user must have, independently of being admin */
+  requires?: 'casTrips'
+}
+
+export interface NavCapabilities {
+  isAdmin: boolean
+  casTrips: boolean
 }
 
 /**
@@ -20,8 +27,9 @@ export function isGroupActive(pathname: string, paths: string[]) {
 }
 
 /** Con un solo ítem agrupado visible no hay "Más": ese ítem queda inline */
-export function navLayout<T extends NavEntry>(items: T[], isAdmin: boolean) {
-  const visible = items.filter((i) => isAdmin || !i.adminOnly)
+export function navLayout<T extends NavEntry>(items: T[], { isAdmin, casTrips }: NavCapabilities) {
+  // `requires` is checked on its own: an admin without the flag does not see the item
+  const visible = items.filter((i) => (isAdmin || !i.adminOnly) && (i.requires !== 'casTrips' || casTrips))
   const grouped = visible.filter((i) => i.group === 'more')
   if (grouped.length < 2) return { inline: visible, more: [] as T[] }
   return { inline: visible.filter((i) => i.group !== 'more'), more: grouped }

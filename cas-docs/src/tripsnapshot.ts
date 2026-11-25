@@ -2,6 +2,7 @@
 // windows, and cold-chain verdicts. No I/O: positions are fed window by window
 // (foldWindow) and discarded; finishAccumulator yields the persistable summary.
 
+import type { StopsSection } from "./stopsnapshot";
 import type { CloseData, TripVerdict } from "./trips-store";
 
 export const STALE_GAP_MS = 10 * 60_000;
@@ -309,7 +310,7 @@ export function evaluateLines(f: Finished, lines: readonly LineRange[]): { verdi
 }
 
 /** Layout version of the stored snapshot; bump when its shape changes so old rows stay readable. */
-export const SNAPSHOT_VERSION = 1;
+export const SNAPSHOT_VERSION = 2;
 const METERS_PER_KM = 1000;
 
 /** Whole meters for the `distance_m` column; unknown stays unknown. */
@@ -319,7 +320,7 @@ export const kmToMeters = (km: number | null): number | null => (km === null ? n
  * The record a close writes, from the folded positions and the lines to evaluate. Pure; the summary is serialized here
  * (or passed in already serialized) so the write transaction does not have to.
  */
-export function buildCloseData(f: Finished, endedAt: string, lines: readonly LineRange[], summaryJson: string = JSON.stringify(f.summary)): CloseData {
+export function buildCloseData(f: Finished, endedAt: string, lines: readonly LineRange[], stops: StopsSection, summaryJson: string = JSON.stringify(f.summary)): CloseData {
   const evaluated = evaluateLines(f, lines);
   return {
     closedAt: endedAt,
@@ -327,7 +328,7 @@ export function buildCloseData(f: Finished, endedAt: string, lines: readonly Lin
     distanceM: kmToMeters(f.summary.km),
     coverage: f.summary.temp.coverage,
     // Segments and distinct values only exist to evaluate lines; the buckets inside the summary are the audit evidence.
-    snapshot: { summaryJson, lines: evaluated.lines },
+    snapshot: { summaryJson, lines: evaluated.lines, stops },
     snapshotVersion: SNAPSHOT_VERSION,
   };
 }
@@ -339,8 +340,8 @@ const sameRanges = (a: readonly LineRange[], b: readonly LineRange[]): boolean =
  * Does the heavy work (evaluation and summary serialization) up front for `preLines`, and returns the callback for the
  * write transaction: it keeps that result when the lines read inside the transaction are the same, else re-evaluates.
  */
-export function closeBuilder(f: Finished, endedAt: string, preLines: readonly LineRange[]): (lines: readonly LineRange[]) => CloseData {
+export function closeBuilder(f: Finished, endedAt: string, preLines: readonly LineRange[], stops: StopsSection): (lines: readonly LineRange[]) => CloseData {
   const summaryJson = JSON.stringify(f.summary);
-  const pre = buildCloseData(f, endedAt, preLines, summaryJson);
-  return (lines) => (sameRanges(lines, preLines) ? pre : buildCloseData(f, endedAt, lines, summaryJson));
+  const pre = buildCloseData(f, endedAt, preLines, stops, summaryJson);
+  return (lines) => (sameRanges(lines, preLines) ? pre : buildCloseData(f, endedAt, lines, stops, summaryJson));
 }
