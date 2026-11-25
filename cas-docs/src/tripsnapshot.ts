@@ -2,7 +2,8 @@
 // windows, and cold-chain verdicts. No I/O: positions are fed window by window
 // (foldWindow) and discarded; finishAccumulator yields the persistable summary.
 
-import type { TripVerdict } from "./trips-store";
+import type { StopsSection } from "./stopsnapshot";
+import type { CloseData, TripVerdict } from "./trips-store";
 
 export const STALE_GAP_MS = 10 * 60_000;
 export const MIN_COVERAGE = 0.8;
@@ -107,6 +108,37 @@ function holdUntil(segments: HoldSegment[], prev: { t: number; v: number }, unti
   else segments.push({ fromMs: prev.t, toMs: to, value: prev.v });
 }
 
+export interface WindowCursor {
+  readonly lastFixMs: number | null;
+  readonly lastIds: readonly number[];
+}
+
+export interface AdmittedFix {
+  p: PositionInput;
+  ms: number;
+}
+
+/**
+ * Shared window admission for every accumulator folded in the same pass: keeps fixes inside [startMs, endMs] with a
+ * parseable time, orders them by time then id, and drops out-of-order fixes and duplicates (same time and id) relative
+ * to the cursor left by earlier windows. Pure: returns the admitted fixes and the advanced cursor.
+ */
+export function admitWindow(startMs: number, endMs: number, cursor: WindowCursor, window: readonly PositionInput[]): { admitted: AdmittedFix[]; cursor: WindowCursor } {
+  let { lastFixMs, lastIds } = cursor;
+  const sorted = window
+    .map((p) => ({ p, ms: Date.parse(p.fixTime) }))
+    .filter((x) => Number.isFinite(x.ms) && x.ms >= startMs && x.ms <= endMs)
+    .sort((a, b) => a.ms - b.ms || a.p.id - b.p.id);
+  const admitted: AdmittedFix[] = [];
+  for (const x of sorted) {
+    if (lastFixMs !== null && (x.ms < lastFixMs || (x.ms === lastFixMs && lastIds.includes(x.p.id)))) continue;
+    lastIds = x.ms === lastFixMs ? [...lastIds, x.p.id] : [x.p.id];
+    lastFixMs = x.ms;
+    admitted.push(x);
+  }
+  return { admitted, cursor: { lastFixMs, lastIds } };
+}
+
 /** Folds one window of positions into a NEW accumulator; the input is not modified. */
 export function foldWindow(acc: Accumulator, window: readonly PositionInput[]): Accumulator {
   let { lastFixMs, lastIds, first, last, firstDistance, lastDistance, distanceReset, battery, prev, count, mean, m2, positions } = acc;
@@ -115,15 +147,8 @@ export function foldWindow(acc: Accumulator, window: readonly PositionInput[]): 
   const buckets = new Map(acc.buckets);
   const distinct = new Set(acc.distinct);
 
-  const sorted = window
-    .map((p) => ({ p, ms: Date.parse(p.fixTime) }))
-    .filter((x) => Number.isFinite(x.ms) && x.ms >= acc.startMs && x.ms <= acc.endMs)
-    .sort((a, b) => a.ms - b.ms || a.p.id - b.p.id);
-
-  for (const { p, ms } of sorted) {
-    if (lastFixMs !== null && (ms < lastFixMs || (ms === lastFixMs && lastIds.includes(p.id)))) continue;
-    lastIds = ms === lastFixMs ? [...lastIds, p.id] : [p.id];
-    lastFixMs = ms;
+  const admittedWindow = admitWindow(acc.startMs, acc.endMs, { lastFixMs, lastIds }, window);
+  for (const { p, ms } of admittedWindow.admitted) {
     positions++;
     const point = { fixTime: p.fixTime, latitude: num(p.latitude), longitude: num(p.longitude) };
     first ??= point;
@@ -157,6 +182,7 @@ export function foldWindow(acc: Accumulator, window: readonly PositionInput[]): 
       buckets.set(idx, b ? { min: Math.min(b.min, t.value), max: Math.max(b.max, t.value) } : { min: t.value, max: t.value });
     }
   }
+  ({ lastFixMs, lastIds } = admittedWindow.cursor);
   return { ...acc, lastFixMs, lastIds, first, last, firstDistance, lastDistance, distanceReset, battery, rejected, prev, segments, buckets, distinct, count, mean, m2, positions };
 }
 
@@ -183,7 +209,7 @@ export interface TripSummary {
   positions: number;
   km: number | null;
   /** Why km is null although distance data exists: the odometer counter went backwards. */
-  kmUnavailable?: "counter_reset";
+  kmUnavailable?: "distance_inconsistent";
   start: PositionPoint | null;
   end: PositionPoint | null;
   bateriaEye: { last: number; min: number } | null;
@@ -220,7 +246,7 @@ export function finishAccumulator(acc: Accumulator): Finished {
       endedAt: new Date(acc.endMs).toISOString(),
       positions: acc.positions,
       km,
-      ...(acc.distanceReset ? { kmUnavailable: "counter_reset" as const } : {}),
+      ...(acc.distanceReset ? { kmUnavailable: "distance_inconsistent" as const } : {}),
       start: acc.first,
       end: acc.last,
       bateriaEye: acc.battery,
@@ -281,4 +307,41 @@ export function evaluateLines(f: Finished, lines: readonly LineRange[]): { verdi
   if (results.length === 0) return { verdict: "not_applicable", lines: [] };
   const worst = results.reduce((w, r) => (SEVERITY[r.verdict] > SEVERITY[w] ? r.verdict : w), "compliant" as LineVerdict);
   return { verdict: worst, lines: results };
+}
+
+/** Layout version of the stored snapshot; bump when its shape changes so old rows stay readable. */
+export const SNAPSHOT_VERSION = 2;
+const METERS_PER_KM = 1000;
+
+/** Whole meters for the `distance_m` column; unknown stays unknown. */
+export const kmToMeters = (km: number | null): number | null => (km === null ? null : Math.round(km * METERS_PER_KM));
+
+/**
+ * The record a close writes, from the folded positions and the lines to evaluate. Pure; the summary is serialized here
+ * (or passed in already serialized) so the write transaction does not have to.
+ */
+export function buildCloseData(f: Finished, endedAt: string, lines: readonly LineRange[], stops: StopsSection, summaryJson: string = JSON.stringify(f.summary)): CloseData {
+  const evaluated = evaluateLines(f, lines);
+  return {
+    closedAt: endedAt,
+    verdict: evaluated.verdict,
+    distanceM: kmToMeters(f.summary.km),
+    coverage: f.summary.temp.coverage,
+    // Segments and distinct values only exist to evaluate lines; the buckets inside the summary are the audit evidence.
+    snapshot: { summaryJson, lines: evaluated.lines, stops },
+    snapshotVersion: SNAPSHOT_VERSION,
+  };
+}
+
+const sameRanges = (a: readonly LineRange[], b: readonly LineRange[]): boolean =>
+  a.length === b.length && a.every((l, i) => l.id === b[i]!.id && l.tempMin === b[i]!.tempMin && l.tempMax === b[i]!.tempMax);
+
+/**
+ * Does the heavy work (evaluation and summary serialization) up front for `preLines`, and returns the callback for the
+ * write transaction: it keeps that result when the lines read inside the transaction are the same, else re-evaluates.
+ */
+export function closeBuilder(f: Finished, endedAt: string, preLines: readonly LineRange[], stops: StopsSection): (lines: readonly LineRange[]) => CloseData {
+  const summaryJson = JSON.stringify(f.summary);
+  const pre = buildCloseData(f, endedAt, preLines, stops, summaryJson);
+  return (lines) => (sameRanges(lines, preLines) ? pre : buildCloseData(f, endedAt, lines, stops, summaryJson));
 }

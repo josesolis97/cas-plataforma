@@ -7,13 +7,14 @@
 export const PHONE_INLINE = 3
 
 /** Rutas de la barra: AppShell exige un ícono por cada una (Record<NavPath, …>) */
-export type NavPath = '/' | '/history' | '/reports' | '/fleet' | '/shared' | '/expiries' | '/esperando' | '/audit'
+export type NavPath = '/' | '/history' | '/reports' | '/fleet' | '/trips' | '/shared' | '/expiries' | '/esperando' | '/audit'
 
-export const NAV_ITEMS: { to: NavPath; label: string; group?: 'more'; adminOnly?: boolean }[] = [
+export const NAV_ITEMS: { to: NavPath; label: string; group?: 'more'; adminOnly?: boolean; requires?: 'casTrips' }[] = [
   { to: '/', label: 'En vivo' },
   { to: '/history', label: 'Historial' },
   { to: '/reports', label: 'Reportes' },
   { to: '/fleet', label: 'Flota' },
+  { to: '/trips', label: 'Viajes', requires: 'casTrips' },
   { to: '/shared', label: 'Compartidos', group: 'more' },
   { to: '/expiries', label: 'Vencimientos', group: 'more' },
   { to: '/esperando', label: 'Esperando', group: 'more' },
