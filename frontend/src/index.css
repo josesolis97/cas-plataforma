@@ -64,6 +64,30 @@ body,
   height: 100%;
 }
 
+/* Impresión (reporte de viaje): A4 vertical, tema claro y sin alturas fijas para que el contenido fluya entre páginas */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+  :root {
+    color-scheme: light;
+    --color-bg: #fff;
+    --color-fg: #111;
+    --color-muted: #444;
+    --color-faint: #555;
+    --color-line: #d4d4d8;
+    --color-line-strong: #9ca3af;
+    --color-elevated: transparent;
+  }
+  html,
+  body,
+  #root {
+    height: auto;
+    overflow: visible;
+  }
+}
+
 body {
   @apply bg-bg font-sans text-fg antialiased;
 }

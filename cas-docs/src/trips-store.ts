@@ -1,14 +1,36 @@
 import type { DatabaseSync } from "node:sqlite";
+import { samePlan, type StopPlan, type StopsSection } from "./stopsnapshot";
 import type { LineResult } from "./tripsnapshot";
 
 /** Most proof files one remito can hold. */
 export const MAX_REMITO_FILES = 10;
+
+/** Most planned stops one trip can hold. */
+export const MAX_STOPS = 25;
+
+/** Most rows a multi-unit trip list returns before it reports `truncated`. */
+export const MAX_TRIP_LIST = 500;
 
 export const LIMITS = { notes: 500, number: 64, customer: 120, destination: 120, product: 120, unit: 16, lot: 64 } as const;
 
 export class TripOpenExistsError extends Error {}
 export class TripClosedError extends Error {}
 export class TooManyFilesError extends Error {}
+/** The storage id is already linked to a remito file (a UUID collision or a replayed id). */
+export class DuplicateFileError extends Error {}
+
+/** The geofence is already a stop of this trip (`stop_duplicate`). */
+export class StopDuplicateError extends Error {}
+/** The trip already has `MAX_STOPS` stops (`too_many_stops`). */
+export class TooManyStopsError extends Error {}
+/** The stop is missing or belongs to another trip than the remito (`invalid_stop`). */
+export class InvalidStopError extends Error {}
+/** The stop still has remitos linked; they are never unlinked silently (`stop_has_remitos`). */
+export class StopHasRemitosError extends Error {}
+/** The submitted order is not exactly the trip's stops (`invalid_order`). */
+export class InvalidOrderError extends Error {}
+/** The stops or remito-stop links changed between the close reading them and committing; nothing was written. */
+export class StopsChangedError extends Error {}
 
 export class TripValidationError extends Error {
   constructor(readonly code: "invalid_field" | "invalid_range" | "invalid_lines", message: string) {
@@ -46,11 +68,52 @@ export interface Remito {
   notes: string | null;
   lines: RemitoLine[];
   files: RemitoFile[];
+  /** The planned stop this remito is linked to; `null` is trip-level. */
+  stopId: number | null;
   createdAt: string;
   createdBy: number | null;
   updatedAt: string | null;
   updatedBy: number | null;
 }
+
+export type StopShape = "circle" | "polygon";
+
+/** A planned stop with the geofence frozen as it was when added (later edits in Traccar never reach it). */
+export interface TripStop {
+  id: number;
+  tripId: number;
+  /** Planned order, dense from 0. */
+  position: number;
+  geofenceId: number;
+  name: string;
+  /** The WKT exactly as Traccar stored it. */
+  area: string;
+  /** `null` when the area is not a supported geometry: it can be planned but never evaluated. */
+  shape: StopShape | null;
+  addedAt: string;
+  addedBy: number | null;
+}
+
+/** What a stop is created from; the caller classifies `shape` (see `classifyArea`) before it gets here. */
+export interface StopInput {
+  geofenceId: number;
+  name: string;
+  area: string;
+  shape: StopShape | null;
+}
+
+export interface TripListFilter {
+  status?: "open" | "closed";
+  /** Only these devices; an empty list matches nothing. Omitted means every device (the caller scopes it). */
+  deviceIds?: number[];
+  /** Inclusive lower bound on `started_at` (ISO). */
+  from?: string;
+  /** Exclusive upper bound on `started_at` (ISO). */
+  to?: string;
+  limit?: number;
+}
+
+export type TripListItem = TripHeader & { remitoCount: number; stopCount: number };
 
 export type TripVerdict = "compliant" | "deviation" | "no_data" | "not_applicable" | "insufficient_coverage";
 
@@ -75,6 +138,8 @@ export interface Trip extends TripHeader {
   /** Frozen evidence written at close; `null` while the trip is open. */
   snapshot: unknown;
   remitos: Remito[];
+  /** Planned stops in order, with the geofence frozen at planning time. */
+  stops: TripStop[];
 }
 
 export interface LineInput {
@@ -92,6 +157,8 @@ export interface RemitoInput {
   destination?: string | null;
   notes?: string | null;
   lines?: LineInput[];
+  /** The stop of the SAME trip this remito is delivered at; absent or null means trip-level. */
+  stopId?: number | null;
 }
 
 export interface RemitoPatch {
@@ -101,6 +168,8 @@ export interface RemitoPatch {
   notes?: string | null;
   /** `undefined` keeps the lines, an array replaces them all. */
   lines?: LineInput[];
+  /** `undefined` keeps the link, `null` clears it, a number links the remito to that stop of its own trip. */
+  stopId?: number | null;
 }
 
 /**
@@ -110,6 +179,8 @@ export interface RemitoPatch {
 export interface ClosedSnapshot {
   summaryJson: string;
   lines: LineResult[];
+  /** Required: every new snapshot is v2 and carries the stops section (empty when the trip has no stops). */
+  stops: StopsSection;
 }
 
 /** What a close writes. `distanceM` null stores NULL. */
@@ -127,6 +198,8 @@ export interface OpenInput {
   startedAt: string;
   userId: number | null;
   notes?: string | null;
+  /** Planned stops created together with the trip (all or nothing). */
+  stops?: StopInput[];
 }
 
 interface TripRow {
@@ -178,6 +251,30 @@ interface FileRow {
   size: number | null;
   uploaded_at: string;
 }
+
+interface StopRow {
+  id: number;
+  trip_id: number;
+  position: number;
+  geofence_id: number;
+  name: string;
+  area: string;
+  shape: StopShape | null;
+  added_at: string;
+  added_by: number | null;
+}
+
+const toStop = (r: StopRow): TripStop => ({
+  id: r.id,
+  tripId: r.trip_id,
+  position: r.position,
+  geofenceId: r.geofence_id,
+  name: r.name,
+  area: r.area,
+  shape: r.shape,
+  addedAt: r.added_at,
+  addedBy: r.added_by,
+});
 
 function toHeader(r: TripRow): TripHeader {
   return {
@@ -234,7 +331,8 @@ function cleanLine(l: LineInput): CleanLine {
   return { product, quantity: l.quantity, unit: text("unit", l.unit), lot: text("lot", l.lot), tempMin: min, tempMax: max };
 }
 
-const snapshotJson = (s: ClosedSnapshot): string => `{"summary":${s.summaryJson},"lines":${JSON.stringify(s.lines)}}`;
+const snapshotJson = (s: ClosedSnapshot): string =>
+  `{"summary":${s.summaryJson},"lines":${JSON.stringify(s.lines)},"stops":${JSON.stringify(s.stops)}}`;
 
 /**
  * Trips, remitos, lines and proof files. Shares the connection of `DocsStore` (one file, one `VACUUM INTO` backup).
@@ -298,6 +396,7 @@ export class TripsStore {
         coldChain: l.temp_min !== null,
       })),
       files: files.map((f) => ({ id: f.file_id, name: f.name ?? "", mime: f.mime ?? "", size: f.size ?? 0, uploadedAt: f.uploaded_at })),
+      stopId: this.stopIdOfRemito(r.id),
       createdAt: r.created_at,
       createdBy: r.created_by,
       updatedAt: r.updated_at,
@@ -319,6 +418,7 @@ export class TripsStore {
   /** Deletes a remito's lines, files and row; returns the file ids so the caller can drop them from disk. */
   private deleteRemito(remitoId: number): string[] {
     const fileIds = this.fileIdsOfRemito(remitoId);
+    this.db.prepare("DELETE FROM remito_stops WHERE remito_id = ?").run(remitoId);
     this.db.prepare("DELETE FROM remito_files WHERE remito_id = ?").run(remitoId);
     this.db.prepare("DELETE FROM remito_lines WHERE remito_id = ?").run(remitoId);
     this.db.prepare("DELETE FROM remitos WHERE id = ?").run(remitoId);
@@ -328,10 +428,14 @@ export class TripsStore {
   open(input: OpenInput, now: Date): Trip {
     const notes = text("notes", input.notes);
     try {
-      const res = this.db
-        .prepare("INSERT INTO trips(device_id, started_at, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?)")
-        .run(input.deviceId, input.startedAt, notes, now.toISOString(), input.userId);
-      return this.get(Number(res.lastInsertRowid))!;
+      return this.tx(() => {
+        const res = this.db
+          .prepare("INSERT INTO trips(device_id, started_at, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?)")
+          .run(input.deviceId, input.startedAt, notes, now.toISOString(), input.userId);
+        const id = Number(res.lastInsertRowid);
+        if (input.stops?.length) this.insertStops(id, 0, input.stops, input.userId, now);
+        return this.get(id)!;
+      });
     } catch (err) {
       if (/UNIQUE constraint failed: trips\.device_id/.test(String((err as Error).message))) throw new TripOpenExistsError();
       throw err;
@@ -342,7 +446,7 @@ export class TripsStore {
     const r = this.tripRow(id);
     if (!r) return null;
     const remitos = (this.db.prepare("SELECT * FROM remitos WHERE trip_id = ? ORDER BY id").all(id) as unknown as RemitoRow[]).map((x) => this.remitoFrom(x));
-    return { ...toHeader(r), snapshot: r.snapshot === null ? null : JSON.parse(r.snapshot), remitos };
+    return { ...toHeader(r), snapshot: r.snapshot === null ? null : JSON.parse(r.snapshot), remitos, stops: this.listStops(id) };
   }
 
   /** Device of a trip, for the visibility check. Null when the trip does not exist. */
@@ -368,6 +472,153 @@ export class TripsStore {
     return rows.map((r) => ({ ...toHeader(r), remitoCount: r.remito_count }));
   }
 
+  private stopRows(tripId: number): StopRow[] {
+    return this.db.prepare("SELECT * FROM trip_stops WHERE trip_id = ? ORDER BY position, id").all(tripId) as unknown as StopRow[];
+  }
+
+  /** The trip's stops in planned order. */
+  listStops(tripId: number): TripStop[] {
+    return this.stopRows(tripId).map(toStop);
+  }
+
+  /** Adds stops after the existing ones, all or nothing. Null when the trip is gone. */
+  addStops(tripId: number, inputs: StopInput[], userId: number | null, now: Date): TripStop[] | null {
+    return this.tx(() => {
+      if (!this.openTripRow(tripId)) return null;
+      const n = (this.db.prepare("SELECT COUNT(*) AS n FROM trip_stops WHERE trip_id = ?").get(tripId) as { n: number }).n;
+      return this.insertStops(tripId, n, inputs, userId, now);
+    });
+  }
+
+  /** Inside a transaction: appends `inputs` after `existing` stops. */
+  private insertStops(tripId: number, existing: number, inputs: StopInput[], userId: number | null, now: Date): TripStop[] {
+    if (existing + inputs.length > MAX_STOPS) throw new TooManyStopsError();
+    const ins = this.db.prepare(
+      "INSERT INTO trip_stops(trip_id, position, geofence_id, name, area, shape, added_at, added_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    );
+    const added: TripStop[] = [];
+    inputs.forEach((s, i) => {
+      try {
+        const res = ins.run(tripId, existing + i, s.geofenceId, s.name, s.area, s.shape, now.toISOString(), userId);
+        added.push(toStop(this.db.prepare("SELECT * FROM trip_stops WHERE id = ?").get(Number(res.lastInsertRowid)) as unknown as StopRow));
+      } catch (err) {
+        if (/UNIQUE constraint failed: trip_stops\.trip_id, trip_stops\.geofence_id/.test(String((err as Error).message))) throw new StopDuplicateError();
+        throw err;
+      }
+    });
+    return added;
+  }
+
+  addStop(tripId: number, input: StopInput, userId: number | null, now: Date): TripStop | null {
+    return this.addStops(tripId, [input], userId, now)?.[0] ?? null;
+  }
+
+  /**
+   * Removes a stop and renumbers the rest. False when the stop is not on this trip; `StopHasRemitosError` when a remito
+   * is linked to it (the caller must unlink first, never silently).
+   */
+  removeStop(tripId: number, stopId: number): boolean {
+    return this.tx(() => {
+      if (!this.openTripRow(tripId)) return false;
+      const stop = this.db.prepare("SELECT id FROM trip_stops WHERE id = ? AND trip_id = ?").get(stopId, tripId);
+      if (!stop) return false;
+      const linked = this.db.prepare("SELECT COUNT(*) AS n FROM remito_stops WHERE stop_id = ?").get(stopId) as { n: number };
+      if (linked.n > 0) throw new StopHasRemitosError();
+      this.db.prepare("DELETE FROM trip_stops WHERE id = ?").run(stopId);
+      this.renumber(tripId);
+      return true;
+    });
+  }
+
+  private renumber(tripId: number): void {
+    const upd = this.db.prepare("UPDATE trip_stops SET position = ? WHERE id = ?");
+    this.stopRows(tripId).forEach((r, i) => {
+      if (r.position !== i) upd.run(i, r.id);
+    });
+  }
+
+  /** `order` must list every stop of the trip exactly once. Null when the trip is gone. */
+  reorderStops(tripId: number, order: number[]): TripStop[] | null {
+    return this.tx(() => {
+      if (!this.openTripRow(tripId)) return null;
+      const current = this.stopRows(tripId).map((r) => r.id);
+      if (order.length !== current.length || new Set(order).size !== order.length || !order.every((id) => current.includes(id))) {
+        throw new InvalidOrderError();
+      }
+      const upd = this.db.prepare("UPDATE trip_stops SET position = ? WHERE id = ?");
+      order.forEach((id, i) => upd.run(i, id));
+      return this.listStops(tripId);
+    });
+  }
+
+  /** The stop a remito is linked to, or null (trip-level remito, or no such remito). */
+  stopIdOfRemito(remitoId: number): number | null {
+    const r = this.db.prepare("SELECT stop_id FROM remito_stops WHERE remito_id = ?").get(remitoId) as { stop_id: number } | undefined;
+    return r?.stop_id ?? null;
+  }
+
+  /** Every remito to stop link of a trip. */
+  remitoLinks(tripId: number): { remitoId: number; stopId: number }[] {
+    const rows = this.db
+      .prepare("SELECT rs.remito_id, rs.stop_id FROM remito_stops rs JOIN remitos r ON r.id = rs.remito_id WHERE r.trip_id = ? ORDER BY rs.remito_id")
+      .all(tripId) as { remito_id: number; stop_id: number }[];
+    return rows.map((r) => ({ remitoId: r.remito_id, stopId: r.stop_id }));
+  }
+
+  /** Links a remito to a stop of its own trip, or clears the link with `null`. False when the remito is gone. */
+  setRemitoStop(remitoId: number, stopId: number | null): boolean {
+    return this.tx(() => {
+      const cur = this.remitoRow(remitoId);
+      if (!cur) return false;
+      this.openTripRow(cur.trip_id);
+      this.writeLink(remitoId, cur.trip_id, stopId);
+      return true;
+    });
+  }
+
+  /** Inside a transaction: sets or clears a remito's link; a stop of another trip throws `InvalidStopError`. */
+  private writeLink(remitoId: number, tripId: number, stopId: number | null): void {
+    if (stopId === null) {
+      this.db.prepare("DELETE FROM remito_stops WHERE remito_id = ?").run(remitoId);
+      return;
+    }
+    const stop = this.db.prepare("SELECT id FROM trip_stops WHERE id = ? AND trip_id = ?").get(stopId, tripId);
+    if (!stop) throw new InvalidStopError();
+    this.db.prepare("INSERT INTO remito_stops(remito_id, stop_id) VALUES (?, ?) ON CONFLICT(remito_id) DO UPDATE SET stop_id = excluded.stop_id").run(remitoId, stopId);
+  }
+
+  /** Multi-unit listing, newest first; headers and counts only. Caps at `limit` (default 500) and flags `truncated`. */
+  listTrips(filter: TripListFilter): { trips: TripListItem[]; truncated: boolean } {
+    if (filter.deviceIds && filter.deviceIds.length === 0) return { trips: [], truncated: false };
+    const where: string[] = [];
+    const args: (string | number)[] = [];
+    if (filter.status === "open") where.push("t.closed_at IS NULL");
+    if (filter.status === "closed") where.push("t.closed_at IS NOT NULL");
+    if (filter.deviceIds) {
+      where.push(`t.device_id IN (${filter.deviceIds.map(() => "?").join(", ")})`);
+      args.push(...filter.deviceIds);
+    }
+    if (filter.from !== undefined) {
+      where.push("t.started_at >= ?");
+      args.push(filter.from);
+    }
+    if (filter.to !== undefined) {
+      where.push("t.started_at < ?");
+      args.push(filter.to);
+    }
+    const limit = Math.min(Math.max(1, Math.trunc(filter.limit ?? MAX_TRIP_LIST)), MAX_TRIP_LIST);
+    const rows = this.db
+      .prepare(
+        `SELECT t.*, (SELECT COUNT(*) FROM remitos r WHERE r.trip_id = t.id) AS remito_count, (SELECT COUNT(*) FROM trip_stops s WHERE s.trip_id = t.id) AS stop_count
+         FROM trips t ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY t.started_at DESC, t.id DESC LIMIT ?`,
+      )
+      .all(...args, limit + 1) as unknown as (TripRow & { remito_count: number; stop_count: number })[];
+    return {
+      trips: rows.slice(0, limit).map((r) => ({ ...toHeader(r), remitoCount: r.remito_count, stopCount: r.stop_count })),
+      truncated: rows.length > limit,
+    };
+  }
+
   /** Open trips only. `null` clears the notes. */
   patchNotes(id: number, notes: string | null, userId: number | null, now: Date): Trip | null {
     if (!this.openTripRow(id)) return null;
@@ -384,10 +635,13 @@ export class TripsStore {
    * Freezes an open trip. `build` runs inside the write transaction with the trip's CURRENT lines (so lines edited while the
    * caller was reading positions are evaluated as stored) and must be synchronous and pure. Returns null if the trip is
    * gone, throws `TripClosedError` if it was closed meanwhile (e.g. by a concurrent close); nothing is written then.
+   * With `expected` (the stops and links the caller evaluated) it also throws `StopsChangedError`, before `build`, when
+   * the stored plan differs.
    */
-  close(id: number, userId: number | null, build: (lines: RemitoLine[]) => CloseData): Trip | null {
+  close(id: number, userId: number | null, build: (lines: RemitoLine[]) => CloseData, expected?: StopPlan): Trip | null {
     return this.tx(() => {
       if (!this.openTripRow(id)) return null;
+      if (expected && !samePlan(expected, { stops: this.listStops(id), links: this.remitoLinks(id) })) throw new StopsChangedError();
       const lines = (this.db.prepare("SELECT id FROM remitos WHERE trip_id = ? ORDER BY id").all(id) as { id: number }[]).flatMap((r) => this.remitoFrom(this.remitoRow(r.id)!).lines);
       const data = build(lines);
       const res = this.db
@@ -406,6 +660,7 @@ export class TripsStore {
       if (!this.openTripRow(id)) return null;
       const fileIds: string[] = [];
       for (const r of this.db.prepare("SELECT id FROM remitos WHERE trip_id = ?").all(id) as { id: number }[]) fileIds.push(...this.deleteRemito(r.id));
+      this.db.prepare("DELETE FROM trip_stops WHERE trip_id = ?").run(id);
       this.db.prepare("DELETE FROM trips WHERE id = ?").run(id);
       return { fileIds };
     });
@@ -429,6 +684,7 @@ export class TripsStore {
         .run(tripId, number, customer, destination, notes, now.toISOString(), userId);
       const id = Number(res.lastInsertRowid);
       this.insertLines(id, lines);
+      if (input.stopId !== undefined && input.stopId !== null) this.writeLink(id, tripId, input.stopId);
       return this.getRemito(id);
     });
   }
@@ -451,6 +707,7 @@ export class TripsStore {
         this.db.prepare("DELETE FROM remito_lines WHERE remito_id = ?").run(id);
         this.insertLines(id, lines);
       }
+      if (patch.stopId !== undefined) this.writeLink(id, cur.trip_id, patch.stopId);
       return this.getRemito(id);
     });
   }
@@ -474,11 +731,35 @@ export class TripsStore {
       const n = (this.db.prepare("SELECT COUNT(*) AS n FROM remito_files WHERE remito_id = ?").get(remitoId) as { n: number }).n;
       if (n >= MAX_REMITO_FILES) throw new TooManyFilesError();
       const at = now.toISOString();
-      this.db
-        .prepare("INSERT INTO remito_files(remito_id, file_id, name, mime, size, uploaded_at, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .run(remitoId, file.id, file.name, file.mime, file.size, at, userId);
+      try {
+        this.db
+          .prepare("INSERT INTO remito_files(remito_id, file_id, name, mime, size, uploaded_at, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
+          .run(remitoId, file.id, file.name, file.mime, file.size, at, userId);
+      } catch (err) {
+        if (/UNIQUE constraint failed: remito_files\.file_id/.test(String((err as Error).message))) throw new DuplicateFileError();
+        throw err;
+      }
       return { ...file, uploadedAt: at };
     });
+  }
+
+  /**
+   * Cheap pre-flight for an upload, so a refused one never writes bytes: false when the remito is gone, throws
+   * `TripClosedError` / `TooManyFilesError`. `addFile` re-checks inside its transaction (the answer can go stale).
+   */
+  checkAttachable(remitoId: number): boolean {
+    const cur = this.remitoRow(remitoId);
+    if (!cur) return false;
+    this.openTripRow(cur.trip_id);
+    const n = (this.db.prepare("SELECT COUNT(*) AS n FROM remito_files WHERE remito_id = ?").get(remitoId) as { n: number }).n;
+    if (n >= MAX_REMITO_FILES) throw new TooManyFilesError();
+    return true;
+  }
+
+  /** A file attached to this remito (closed trips included: proofs stay readable), or null. */
+  getFile(remitoId: number, fileId: string): RemitoFile | null {
+    const f = this.db.prepare("SELECT * FROM remito_files WHERE remito_id = ? AND file_id = ?").get(remitoId, fileId) as FileRow | undefined;
+    return f ? { id: f.file_id, name: f.name ?? "", mime: f.mime ?? "", size: f.size ?? 0, uploadedAt: f.uploaded_at } : null;
   }
 
   /** Unlinks a file; returns its id so the caller can drop it, or null if it was not attached to this remito. */

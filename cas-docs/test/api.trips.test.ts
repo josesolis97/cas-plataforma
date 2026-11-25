@@ -202,7 +202,7 @@ test("a closed trip cannot be deleted", async () => {
   await withApp(async (h) => {
     const trip = await openTrip(h);
     const rem = h.store.trips.addRemito(trip.id, { number: "1", customer: "C" }, 1, NOW)!;
-    h.store.trips.close(trip.id, 1, () => closedData({ snapshot: { summaryJson: '{"frozen":true}', lines: [] } }));
+    h.store.trips.close(trip.id, 1, () => closedData({ snapshot: { summaryJson: '{"frozen":true}', lines: [], stops: { minDwellMinutes: 2, mergeGapMinutes: 10, outOfSequence: [], items: [] } } }));
     const dropped: string[] = [];
     h.files.remove = async (id: string) => void dropped.push(id);
     const res = await h.call("DELETE", `${P}/trips/${trip.id}`, { cookie: w });
@@ -210,7 +210,7 @@ test("a closed trip cannot be deleted", async () => {
     assert.deepEqual(res.json, { error: "trip_closed" });
     // The closed trip is audit evidence: row, snapshot and remitos stay, and no file is dropped.
     const kept = h.store.trips.get(trip.id)!;
-    assert.deepEqual(kept.snapshot, { summary: { frozen: true }, lines: [] });
+    assert.deepEqual(kept.snapshot, { summary: { frozen: true }, lines: [], stops: { minDwellMinutes: 2, mergeGapMinutes: 10, outOfSequence: [], items: [] } });
     assert.equal(kept.remitos.length, 1);
     assert.equal(h.store.trips.getRemito(rem.id)!.number, "1");
     assert.deepEqual(dropped, []);

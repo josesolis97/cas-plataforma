@@ -13,7 +13,7 @@ const SKEW_MS = 60_000;
 
 export type FieldCode =
   | "invalid_body" | "invalid_type" | "required" | "too_long" | "trip_too_long" | "invalid_date" | "in_future" | "too_old" | "before_start"
-  | "invalid_quantity" | "pair_required" | "out_of_range" | "invalid_range" | "too_many_lines" | "empty_patch";
+  | "invalid_quantity" | "pair_required" | "out_of_range" | "invalid_range" | "too_many_lines" | "empty_patch" | "invalid_status" | "invalid_ids" | "range_required";
 
 export interface FieldError {
   code: FieldCode;
@@ -170,4 +170,80 @@ export function parseRemitoPatch(body: unknown): Parsed<RemitoPatch> {
   if ("lines" in body) { any = true; out.lines = parseLines(body.lines, errors); }
   if (!any) return fail("empty_patch", "");
   return done(out, errors);
+}
+
+// --- stops, remito links and the multi-unit listing ---
+
+const isId = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+
+/** `{ geofenceId }` of an "add stop" body, or null when invalid. */
+export function parseStopBody(body: unknown): number | null {
+  return isObject(body) && isId(body.geofenceId) ? body.geofenceId : null;
+}
+
+/** The geofence ids planned at trip creation: absent means none, anything but an array of ids is invalid (null). */
+export function parseStopIds(raw: unknown): number[] | null {
+  if (raw === undefined) return [];
+  return Array.isArray(raw) && raw.every(isId) ? (raw as number[]) : null;
+}
+
+/** `{ stopIds }` of a reorder body, or null when invalid. Whether it matches the trip's stops is the store's call. */
+export function parseStopOrder(body: unknown): number[] | null {
+  return isObject(body) && Array.isArray(body.stopIds) && body.stopIds.every(isId) ? (body.stopIds as number[]) : null;
+}
+
+/** `stopId` of a remito body: absent (keep), null (trip-level) or a stop id. */
+export function parseStopLink(body: unknown): { ok: true; present: boolean; value: number | null } | { ok: false } {
+  if (!isObject(body) || !("stopId" in body) || body.stopId === undefined) return { ok: true, present: false, value: null };
+  if (body.stopId === null) return { ok: true, present: true, value: null };
+  return isId(body.stopId) ? { ok: true, present: true, value: body.stopId } : { ok: false };
+}
+
+/** Widest range a multi-unit listing may cover. */
+export const MAX_LIST_RANGE_MS = 31 * 24 * 3_600_000;
+
+export interface TripListQuery {
+  status: "open" | "closed" | undefined;
+  from: string | undefined;
+  to: string | undefined;
+  /** An optional narrowing; the route always intersects it with the caller's visible devices. */
+  deviceIds: number[] | undefined;
+}
+
+/**
+ * `status`, `from`, `to`, `deviceIds` of GET /trips. Anything that can include closed trips (status closed or absent) needs
+ * both bounds, at most 31 days apart; open trips need no range, but one that is given is validated the same way.
+ */
+export function parseTripListQuery(params: URLSearchParams): Parsed<TripListQuery> {
+  const errors: FieldError[] = [];
+  const rawStatus = params.get("status");
+  if (rawStatus !== null && rawStatus !== "open" && rawStatus !== "closed") errors.push({ code: "invalid_status", field: "status" });
+  const status = rawStatus === "open" || rawStatus === "closed" ? rawStatus : undefined;
+
+  const bound = (key: "from" | "to"): number | null | undefined => {
+    const raw = params.get(key);
+    if (raw === null) return undefined;
+    const ms = timestamp(raw);
+    if (ms === null) errors.push({ code: "invalid_date", field: key });
+    return ms;
+  };
+  const from = bound("from");
+  const to = bound("to");
+  if (errors.length === 0) {
+    if (status !== "open" && (from === undefined || to === undefined)) errors.push({ code: "range_required", field: from === undefined ? "from" : "to" });
+    else if (from !== undefined && to !== undefined && from !== null && to !== null && (to < from || to - from > MAX_LIST_RANGE_MS)) {
+      errors.push({ code: "invalid_range", field: "to" });
+    }
+  }
+
+  let deviceIds: number[] | undefined;
+  const rawIds = params.get("deviceIds");
+  if (rawIds !== null) {
+    const parts = rawIds.split(",");
+    const nums = parts.map((p) => (/^[1-9]\d*$/.test(p) ? Number(p) : NaN));
+    if (nums.some((n) => !Number.isSafeInteger(n))) errors.push({ code: "invalid_ids", field: "deviceIds" });
+    else deviceIds = [...new Set(nums)];
+  }
+  const iso = (ms: number | null | undefined) => (typeof ms === "number" ? new Date(ms).toISOString() : undefined);
+  return done({ status, from: iso(from), to: iso(to), deviceIds }, errors);
 }
