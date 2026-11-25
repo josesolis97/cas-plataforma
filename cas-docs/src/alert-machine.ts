@@ -148,8 +148,11 @@ export function evaluate(input: EvaluateInput): EvaluateResult {
   const pos = input.position;
   const temp = pos ? sanitizeTemp(pos.attributes?.temp1) : null;
   const fix = pos ? Math.min(pos.fixTime, pos.serverTime ?? Infinity) : NaN;
-  const value = temp && temp.ok && Number.isFinite(fix) && nowMs - fix <= STALE_GAP_MS ? temp.value : null;
-  if (value !== null && (st.lastValidFixTime === null || fix >= st.lastValidFixTime)) {
+  // A fix older than the last valid one (out of order or clock going back) is ignored like a duplicate: it must
+  // never recover an excursion or change the reported temperature.
+  const outOfOrder = st.lastValidFixTime !== null && fix < st.lastValidFixTime;
+  const value = temp && temp.ok && Number.isFinite(fix) && !outOfOrder && nowMs - fix <= STALE_GAP_MS ? temp.value : null;
+  if (value !== null) {
     st.lastValidFixTime = fix;
     st.lastValue = value;
   }

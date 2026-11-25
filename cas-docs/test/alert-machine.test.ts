@@ -596,3 +596,105 @@ test("the machine is pure: only imports types and sanitizeTemp, never reads the 
   assert.deepEqual(imports.sort(), ["./alert-store", "./tripsnapshot"]);
   assert.doesNotMatch(src, /Date\.now|new Date\(\)|setTimeout|setInterval|process\.|fetch\(|console\./);
 });
+
+// ---- gate #884 follow-up
+
+test("bounds are inclusive: exactly 2 and exactly 8 on 2-8 are in range after each poll; just outside is not", () => {
+  for (const t of [2, 8]) {
+    const s = new Sim();
+    s.poll(0, t);
+    assert.equal(s.st.phase, "normal", `at ${t}`);
+  }
+  for (const t of [1.99, 8.01]) {
+    const s = new Sim();
+    s.poll(0, t);
+    assert.equal(s.st.phase, "pending", `at ${t}`);
+  }
+  const e = sentExcursion();
+  e.poll(1, 8);
+  assert.equal(e.st.phase, "normal", "exactly tempMax recovers");
+  const f = sentExcursion();
+  f.poll(1, 2);
+  assert.equal(f.st.phase, "normal", "exactly tempMin recovers");
+});
+
+test("a late alert success with the SAME episodeSeq while pending or normal counts but never marks sent", () => {
+  const s = sentExcursion();
+  s.poll(1, 5); // recovery: normal, episodeSeq 1
+  s.flush();
+  const normal = onSendSuccess(s.state, { kind: "excursion", episodeSeq: 1 }, s.now + 5) as MachineState;
+  assert.equal(normal.phase, "normal");
+  assert.equal(normal.counted, 2);
+  assert.equal(normal.alertSent, false);
+  assert.equal(normal.lastNotifiedAt, null);
+
+  s.poll(1, 10); // pending, episodeSeq still 1
+  assert.equal(s.st.phase, "pending");
+  const pending = onSendSuccess(s.state, { kind: "excursion_repeat", episodeSeq: 1 }, s.now + 5) as MachineState;
+  assert.equal(pending.counted, 2);
+  assert.equal(pending.alertSent, false);
+  assert.equal(pending.lastNotifiedAt, null);
+});
+
+test("the notice is counted + pending rows + 1 while rows are pending", () => {
+  const base = sentExcursion().state as MachineState;
+  const st = { ...base, phase: "pending", since: T0, alertSent: false, lastNotifiedAt: null, counted: 2 } as MachineState;
+  const res = evaluate({
+    state: st,
+    trip: { id: 7, startedAt: STARTED, coldLines: [line()] },
+    position: { fixTime: T0 + 6 * MIN, serverTime: null, attributes: { temp1: 10 } },
+    nowMs: T0 + 6 * MIN,
+    hasRecipients: true,
+    pendingAlertEpisodes: [9, 9],
+  });
+  assert.equal(res.alerts[0]!.notice, 5);
+  const plain = new Sim();
+  plain.poll(0, 10);
+  assert.equal(plain.poll(5, 10).alerts[0]!.notice, 1);
+});
+
+test("the no-data intent since is the reference baseline, not now", () => {
+  const never = new Sim();
+  const a = never.poll(15).alerts[0]!;
+  assert.equal(a.since, T0); // trip start
+  const seen = new Sim();
+  seen.poll(0, 5); // valid fix at T0
+  seen.poll(5, "abc");
+  const b = seen.poll(11).alerts[0]!;
+  assert.equal(b.since, T0);
+  assert.notEqual(b.since, seen.now);
+  assert.equal(seen.st.since, T0);
+});
+
+test("the intent's violated lines are copies: mutating them never touches the state", () => {
+  const s = new Sim();
+  s.poll(0, 10);
+  const r = s.poll(5, 10);
+  const intent = r.alerts[0]!;
+  assert.notEqual(intent.violated[0], (r.state as MachineState).violated[0]);
+  intent.violated[0]!.product = "MUTATED";
+  intent.violated.push(line());
+  assert.equal((r.state as MachineState).violated[0]!.product, "Leche");
+  assert.equal((r.state as MachineState).violated.length, 1);
+});
+
+test("a reading whose fix is older than lastValidFixTime is ignored: it cannot recover an excursion or change tempC", () => {
+  const s = sentExcursion(); // last valid fix = T0+5
+  const before = JSON.stringify(s.state);
+  const r = s.poll(1, 5, { ageMs: 2 * MIN }); // fix = T0+4, in range but older
+  assert.deepEqual(r.alerts, []);
+  assert.deepEqual(r.dropEpisodes, []);
+  assert.equal(s.st.phase, "excursion");
+  assert.equal(s.st.lastValue, 10);
+  assert.equal(s.st.lastValidFixTime, T0 + 5 * MIN);
+  assert.equal(JSON.stringify(s.state), before);
+});
+
+test("an older violating fix does not move the pending baseline either", () => {
+  const s = new Sim();
+  s.poll(0, 10); // since = T0
+  s.poll(3, 10);
+  s.poll(1, 10, { ageMs: 3 * MIN }); // fix = T0+1, older than T0+3: ignored
+  assert.equal(s.st.lastValidFixTime, T0 + 3 * MIN);
+  assert.equal(s.st.since, T0);
+});
