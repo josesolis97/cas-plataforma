@@ -9,7 +9,7 @@ import { createApp, type AppDeps } from "../src/server";
 import type { PositionInput } from "../src/tripsnapshot";
 import type { CloseData } from "../src/trips-store";
 import { DocsStore } from "../src/store";
-import { UpstreamError, type Fresh, type UserSession, type UserTraccar } from "../src/session";
+import { UpstreamError, type Fresh, type Geofence, type UserSession, type UserTraccar } from "../src/session";
 
 export const PUBLIC_URL = "https://gps.test";
 /** 12:00 in Buenos Aires on 2026-10-28; the next local midnight is 2026-10-29T03:00:00.000Z. */
@@ -22,6 +22,7 @@ const session = (id: number, name: string, flags: Partial<UserSession> = {}): Us
   administrator: false,
   readonly: false,
   deviceReadonly: false,
+  casTrips: true,
   ...flags,
 });
 
@@ -31,15 +32,17 @@ export const DEVICES = [
   { id: 3, name: "Gamma" },
 ];
 
-/** Cookies: `w` writer, `r` readonly, `d` deviceReadonly (all see devices 1 and 2), `x` writer that sees nothing. */
-export const COOKIES = { w: "JSESSIONID=w", r: "JSESSIONID=r", d: "JSESSIONID=d", x: "JSESSIONID=x" } as const;
+/** Cookies: `w` writer, `r` readonly, `d` deviceReadonly (all see devices 1 and 2), `x` writer that sees nothing, `a` administrator with casTrips (sees devices 1 and 2 only). All have casTrips except `n` (writer), `na` (administrator) and `nr` (readonly), which lack it and see devices 1 and 2. */
+export const COOKIES = { w: "JSESSIONID=w", r: "JSESSIONID=r", d: "JSESSIONID=d", x: "JSESSIONID=x", n: "JSESSIONID=n", na: "JSESSIONID=na", nr: "JSESSIONID=nr", a: "JSESSIONID=a" } as const;
 
 export interface FakeUser extends UserTraccar {
   /** When set, every call fails like an unreachable Traccar. */
   down: boolean;
   /** When set, every call fails with this unexpected error. */
   crash: Error | null;
-  calls: { fn: "session" | "canSeeDevice" | "visibleDevices"; deviceId?: number; fresh: boolean }[];
+  /** Geofences each cookie can see; empty by default. */
+  geofences: Record<string, Geofence[]>;
+  calls: { fn: "session" | "canSeeDevice" | "visibleDevices" | "visibleGeofences" | "geofence"; deviceId?: number; fresh: boolean }[];
 }
 
 export function fakeUser(): FakeUser {
@@ -48,12 +51,20 @@ export function fakeUser(): FakeUser {
     [COOKIES.r]: session(11, "Reader", { readonly: true }),
     [COOKIES.d]: session(12, "DevRO", { deviceReadonly: true }),
     [COOKIES.x]: session(13, "Nobody"),
+    [COOKIES.n]: session(14, "NoTrips", { casTrips: false }),
+    [COOKIES.na]: session(15, "AdminNoTrips", { casTrips: false, administrator: true }),
+    [COOKIES.nr]: session(16, "ReaderNoTrips", { casTrips: false, readonly: true }),
+    [COOKIES.a]: session(17, "AdminTrips", { administrator: true }),
   };
   const visible: Record<string, { id: number; name: string }[]> = {
     [COOKIES.w]: DEVICES.slice(0, 2),
     [COOKIES.r]: DEVICES.slice(0, 2),
     [COOKIES.d]: DEVICES.slice(0, 2),
     [COOKIES.x]: [],
+    [COOKIES.n]: DEVICES.slice(0, 2),
+    [COOKIES.na]: DEVICES.slice(0, 2),
+    [COOKIES.nr]: DEVICES.slice(0, 2),
+    [COOKIES.a]: DEVICES.slice(0, 2),
   };
   const guard = (u: FakeUser) => {
     if (u.crash) throw u.crash;
@@ -62,6 +73,7 @@ export function fakeUser(): FakeUser {
   const user: FakeUser = {
     down: false,
     crash: null,
+    geofences: {},
     calls: [],
     async session(cookie: string | undefined, opts?: Fresh) {
       user.calls.push({ fn: "session", fresh: opts?.fresh === true });
@@ -73,10 +85,21 @@ export function fakeUser(): FakeUser {
       guard(user);
       return (visible[cookie] ?? []).some((d) => d.id === deviceId);
     },
-    async visibleDevices(cookie: string) {
-      user.calls.push({ fn: "visibleDevices", fresh: false });
+    async visibleDevices(cookie: string, opts?: Fresh) {
+      user.calls.push({ fn: "visibleDevices", fresh: opts?.fresh === true });
       guard(user);
       return visible[cookie] ?? [];
+    },
+    async visibleGeofences(cookie: string, opts?: Fresh) {
+      user.calls.push({ fn: "visibleGeofences", fresh: opts?.fresh === true });
+      guard(user);
+      return (user.geofences[cookie] ?? []).map((g) => ({ ...g }));
+    },
+    async geofence(cookie: string, geofenceId: number, opts?: Fresh) {
+      user.calls.push({ fn: "geofence", fresh: opts?.fresh === true });
+      guard(user);
+      const g = (user.geofences[cookie] ?? []).find((x) => x.id === geofenceId);
+      return g ? { ...g } : null;
     },
   };
   return user;
@@ -253,7 +276,7 @@ export const closedData = (over: Partial<CloseData> = {}): CloseData => ({
   verdict: "not_applicable",
   distanceM: null,
   coverage: null,
-  snapshot: { summaryJson: "{}", lines: [] },
-  snapshotVersion: 1,
+  snapshot: { summaryJson: "{}", lines: [], stops: { minDwellMinutes: 2, mergeGapMinutes: 10, outOfSequence: [], items: [] } },
+  snapshotVersion: 2,
   ...over,
 });

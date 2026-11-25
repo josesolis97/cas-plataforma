@@ -86,6 +86,44 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS remito_files_remito ON remito_files(remito_id);
   `,
+  // Step 3 (trip stops). Every statement is IF NOT EXISTS so a rollback via `PRAGMA user_version = 2` can re-apply it.
+  // Rollback: `PRAGMA user_version = 2` (the stop tables stay, ignored by the old build). Positions are dense and renumbered
+  // by the store inside a transaction, hence no UNIQUE on them. The triggers are a backstop for the store's same-trip check.
+  `
+  CREATE TABLE IF NOT EXISTS trip_stops (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trip_id INTEGER NOT NULL REFERENCES trips(id),
+    position INTEGER NOT NULL,
+    geofence_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    area TEXT NOT NULL,
+    shape TEXT CHECK (shape IS NULL OR shape IN ('circle', 'polygon')),
+    added_at TEXT NOT NULL,
+    added_by INTEGER,
+    UNIQUE (trip_id, geofence_id)
+  );
+  CREATE INDEX IF NOT EXISTS trip_stops_trip ON trip_stops(trip_id, position);
+  CREATE TABLE IF NOT EXISTS remito_stops (
+    remito_id INTEGER PRIMARY KEY REFERENCES remitos(id),
+    stop_id INTEGER NOT NULL REFERENCES trip_stops(id)
+  );
+  CREATE INDEX IF NOT EXISTS remito_stops_stop ON remito_stops(stop_id);
+  CREATE TRIGGER IF NOT EXISTS remito_stops_same_trip_insert BEFORE INSERT ON remito_stops
+  WHEN (SELECT trip_id FROM trip_stops WHERE id = NEW.stop_id) IS NOT (SELECT trip_id FROM remitos WHERE id = NEW.remito_id)
+  BEGIN
+    SELECT RAISE(ABORT, 'remito_stop_trip_mismatch');
+  END;
+  CREATE TRIGGER IF NOT EXISTS remito_stops_same_trip_update BEFORE UPDATE ON remito_stops
+  WHEN (SELECT trip_id FROM trip_stops WHERE id = NEW.stop_id) IS NOT (SELECT trip_id FROM remitos WHERE id = NEW.remito_id)
+  BEGIN
+    SELECT RAISE(ABORT, 'remito_stop_trip_mismatch');
+  END;
+  CREATE TRIGGER IF NOT EXISTS remito_stops_stop_trip_immutable BEFORE UPDATE OF trip_id ON trip_stops
+  WHEN OLD.trip_id IS NOT NEW.trip_id AND EXISTS (SELECT 1 FROM remito_stops WHERE stop_id = OLD.id)
+  BEGIN
+    SELECT RAISE(ABORT, 'remito_stop_trip_mismatch');
+  END;
+  `,
 ];
 
 function userVersion(db: DatabaseSync): number {

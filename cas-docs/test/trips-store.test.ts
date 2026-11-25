@@ -235,7 +235,7 @@ const framed = (verdict: "compliant" | "deviation" = "compliant") => ({
   verdict,
   distanceM: 12_500,
   coverage: 0.95,
-  snapshot: { summaryJson: '{"positions":3}', lines: [] },
+  snapshot: { summaryJson: '{"positions":3}', lines: [], stops: { minDwellMinutes: 2, mergeGapMinutes: 10, outOfSequence: [], items: [] } },
   snapshotVersion: 1,
 });
 
@@ -255,7 +255,7 @@ test("close writes verdict, distance, coverage, frozen snapshot and closer in on
   assert.equal(done.distanceM, 12_500);
   assert.equal(done.coverage, 0.95);
   assert.equal(done.snapshotVersion, 1);
-  assert.deepEqual(done.snapshot, { summary: { positions: 3 }, lines: [] });
+  assert.deepEqual(done.snapshot, { summary: { positions: 3 }, lines: [], stops: { minDwellMinutes: 2, mergeGapMinutes: 10, outOfSequence: [], items: [] } });
 });
 
 test("close stores a null distance as NULL, and rejects a second close and a missing trip", () => {

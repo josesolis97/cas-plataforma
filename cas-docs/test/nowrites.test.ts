@@ -71,6 +71,9 @@ test("static: session.ts, which forwards the user's cookie, can only send throug
   assert.match(src, /getOnly\(deps\.fetch\)/);
   // The raw injected fetch must never be called directly: every request goes through `send`.
   assert.doesNotMatch(src, /deps\.fetch\s*\(/);
+  // Geofence reads (trip stops) are plain GETs through the same wrapper.
+  assert.match(src, /\/api\/geofences\?all=true/);
+  assert.deepEqual([...src.matchAll(/get\(\s*["'`]([^"'`]+)["'`]/g)].map((m) => m[1]).sort(), ["/api/geofences?all=true", "/api/session"].sort());
 });
 
 test("static: positions.ts, which forwards the user's cookie, can only send through the GET-only wrapper", () => {
