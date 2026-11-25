@@ -124,6 +124,30 @@ export const MIGRATIONS: string[] = [
     SELECT RAISE(ABORT, 'remito_stop_trip_mismatch');
   END;
   `,
+  // Step 4 (trip temperature alerts). Every statement is IF NOT EXISTS so a rollback via `PRAGMA user_version = 3` can re-apply it.
+  // Rollback: `PRAGMA user_version = 3` (the alert tables stay, ignored by the old build). No FOREIGN KEY to trips on purpose:
+  // foreign_keys is ON, so a reference would make deleting a trip with alert rows fail; trip ids are AUTOINCREMENT, never reused.
+  `
+  CREATE TABLE IF NOT EXISTS trip_alert_state (
+    trip_id INTEGER PRIMARY KEY,
+    state TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS trip_alert_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trip_id INTEGER NOT NULL,
+    episode_seq INTEGER NOT NULL,
+    dedupe_key TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('excursion', 'excursion_repeat', 'excursion_recovered', 'no_data', 'no_data_repeat', 'no_data_recovered')),
+    recipients TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS trip_alert_outbox_trip ON trip_alert_outbox(trip_id, id);
+  `,
 ];
 
 function userVersion(db: DatabaseSync): number {
