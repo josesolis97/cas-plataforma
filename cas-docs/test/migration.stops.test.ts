@@ -25,8 +25,8 @@ test("a v2 database migrates to v3 keeping its rows and adding the stop tables, 
 
   migrate(db);
 
-  assert.equal(MIGRATIONS.length, 4);
-  assert.equal(version(db), 4);
+  assert.equal(MIGRATIONS.length, 5);
+  assert.equal(version(db), 5);
   assert.equal(count(db, "trips"), 1);
   assert.equal(count(db, "remitos"), 1);
   assert.deepEqual(names(db, "table").filter((n) => n.endsWith("stops")), ["remito_stops", "trip_stops"]);
@@ -51,7 +51,7 @@ test("re-applying step 3 after a rollback to user_version 2 is idempotent and ke
 
   migrate(db);
 
-  assert.equal(version(db), 4);
+  assert.equal(version(db), 5);
   assert.equal(count(db, "trip_stops"), 1);
   assert.equal(names(db, "trigger").length, 3);
 });
