@@ -1,4 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
+import { StopAlertStore } from "./stop-alert-store";
+import { detailView, summaryView, type PlannedStopRef, type StopProgressDetail, type StopProgressSummary } from "./stop-progress";
 import { samePlan, type StopPlan, type StopsSection } from "./stopsnapshot";
 import type { LineResult } from "./tripsnapshot";
 
@@ -113,7 +115,8 @@ export interface TripListFilter {
   limit?: number;
 }
 
-export type TripListItem = TripHeader & { remitoCount: number; stopCount: number };
+/** `stopProgress` comes from the saved worker progress only; null when closed, without stops or not evaluated yet. */
+export type TripListItem = TripHeader & { remitoCount: number; stopCount: number; stopProgress: StopProgressSummary | null };
 
 export type TripVerdict = "compliant" | "deviation" | "no_data" | "not_applicable" | "insufficient_coverage";
 
@@ -613,10 +616,35 @@ export class TripsStore {
          FROM trips t ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY t.started_at DESC, t.id DESC LIMIT ?`,
       )
       .all(...args, limit + 1) as unknown as (TripRow & { remito_count: number; stop_count: number })[];
+    const page = rows.slice(0, limit);
+    const progress = this.listProgress(page.filter((r) => r.closed_at === null && r.stop_count > 0).map((r) => r.id));
     return {
-      trips: rows.slice(0, limit).map((r) => ({ ...toHeader(r), remitoCount: r.remito_count, stopCount: r.stop_count })),
+      trips: page.map((r) => ({ ...toHeader(r), remitoCount: r.remito_count, stopCount: r.stop_count, stopProgress: progress.get(r.id) ?? null })),
       truncated: rows.length > limit,
     };
+  }
+
+  /** Saved progress merged with the CURRENT stops of the given open trips; trips without usable progress are absent. No Traccar call. */
+  private listProgress(tripIds: number[]): Map<number, StopProgressSummary> {
+    const out = new Map<number, StopProgressSummary>();
+    const saved = new StopAlertStore(this.db).progressFor(tripIds);
+    if (saved.size === 0) return out;
+    const stops = this.db
+      .prepare("SELECT trip_id, id, shape FROM trip_stops WHERE trip_id IN (SELECT value FROM json_each(?)) ORDER BY trip_id, position, id")
+      .all(JSON.stringify([...saved.keys()])) as unknown as { trip_id: number; id: number; shape: StopShape | null }[];
+    for (const [tripId, row] of saved) {
+      const refs: PlannedStopRef[] = stops.filter((s) => s.trip_id === tripId).map((s) => ({ id: s.id, supported: s.shape !== null }));
+      const summary = summaryView(row, refs);
+      if (summary) out.set(tripId, summary);
+    }
+    return out;
+  }
+
+  /** Detail view of an open trip's progress; null for closed trips and trips without planned stops. Saved state only. */
+  stopProgressOf(trip: Pick<Trip, "id" | "closedAt" | "stops">): StopProgressDetail | null {
+    if (trip.closedAt !== null || trip.stops.length === 0) return null;
+    const saved = new StopAlertStore(this.db).progressFor([trip.id]).get(trip.id);
+    return detailView(saved, trip.stops.map((s) => ({ id: s.id, supported: s.shape !== null })));
   }
 
   /** Open trips only. `null` clears the notes. */
