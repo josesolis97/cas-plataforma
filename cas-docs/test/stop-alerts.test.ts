@@ -130,9 +130,9 @@ test("advance dedupes the overlap between consecutive windows", () => {
 test("progressOf: pending without visits, inside after a qualifying dwell, ignoring short passes", () => {
   let s = mk([stopS(1), stopS(2, 1, WKT_T)]);
   s = advance(s, [far(0), inS(10), far(11)], T0 + 15 * MIN); // 1 min pass < min dwell
-  assert.deepEqual(progressOf(s, T0 + 15 * MIN).stops.map((x) => x.status), ["pending", "pending"]);
+  assert.deepEqual(progressOf(s).stops.map((x) => x.status), ["pending", "pending"]);
   s = advance(s, [inS(30), inS(36), inS(42)], T0 + 43 * MIN);
-  const p = progressOf(s, T0 + 43 * MIN);
+  const p = progressOf(s);
   const st = p.stops[0]!;
   assert.equal(st.stopId, 1);
   assert.equal(st.status, "inside");
@@ -145,9 +145,9 @@ test("progressOf: pending without visits, inside after a qualifying dwell, ignor
 test("progressOf: completed only when the departure mark is handled, with departure time", () => {
   let s = mk();
   s = advance(s, [far(0), inS(10), inS(16), far(40)], T0 + 41 * MIN);
-  assert.equal(progressOf(s, T0 + 41 * MIN).stops[0]!.status, "inside");
+  assert.equal(progressOf(s).stops[0]!.status, "inside");
   s = { ...s, marks: { "1": { baselineMs: T0, arrival: { atMs: T0 + 12 * MIN, how: "queued" }, departure: { atMs: T0 + 26 * MIN, how: "silent", reason: "baseline" } } } };
-  const st = progressOf(s, T0 + 41 * MIN).stops[0]!;
+  const st = progressOf(s).stops[0]!;
   assert.equal(st.status, "completed");
   assert.equal(st.arrivalAt, iso(10));
   assert.equal(st.departureAt, iso(16));
@@ -155,14 +155,14 @@ test("progressOf: completed only when the departure mark is handled, with depart
 
 test("progressOf: arrivalClipped when the stay was already running at the first fix", () => {
   const s = advance(mk(), [inS(0), inS(6)], T0 + 7 * MIN);
-  const st = progressOf(s, T0 + 7 * MIN).stops[0]!;
+  const st = progressOf(s).stops[0]!;
   assert.equal(st.status, "inside");
   assert.equal(st.arrivalClipped, true);
 });
 
 test("progressOf: unsupported geometry is pending with supported false", () => {
   const s = mk([stopS(1, 0, null), stopS(2, 1)]);
-  const p = progressOf(s, T0);
+  const p = progressOf(s);
   assert.deepEqual([p.stops[0]!.supported, p.stops[0]!.status], [false, "pending"]);
   assert.equal(p.stops[1]!.supported, true);
 });
@@ -170,7 +170,7 @@ test("progressOf: unsupported geometry is pending with supported false", () => {
 test("progressOf: later qualifying visits are extraVisits, the open tail has a null departure", () => {
   let s = mk();
   s = advance(s, [inS(0), inS(6), far(10), far(20), far(30), inS(50), inS(56), far(70), inS(100), inS(106)], T0 + 107 * MIN);
-  const st = progressOf(s, T0 + 107 * MIN).stops[0]!;
+  const st = progressOf(s).stops[0]!;
   assert.equal(st.arrivalAt, iso(0));
   assert.deepEqual(st.extraVisits, [
     { arrivalAt: iso(50), departureAt: iso(56) },
@@ -180,7 +180,7 @@ test("progressOf: later qualifying visits are extraVisits, the open tail has a n
 
 test("progressOf: plan order follows the current positions and updatedAt-free shape", () => {
   const s = mk([stopS(1, 1), stopS(2, 0, WKT_T)]);
-  assert.deepEqual(progressOf(s, T0).stops.map((x) => x.stopId), [2, 1]);
+  assert.deepEqual(progressOf(s).stops.map((x) => x.stopId), [2, 1]);
 });
 
 // --- W1 parity against finishStops (R3, S19) ---
@@ -237,7 +237,7 @@ test("parity gapNear: a long hole near the stop leaves visits identical; the tra
   const s = tracked(stops, [{ fixes, toMin: 41 }]);
   assert.deepEqual(visitsOf(s), reference(stops, T0 + 41 * MIN, fixes));
   assert.deepEqual(visitsOf(s)[0], []);
-  assert.equal(progressOf(s, T0 + 41 * MIN).stops[0]!.status, "pending"); // never "inside"/event from a hole
+  assert.equal(progressOf(s).stops[0]!.status, "pending"); // never "inside"/event from a hole
   assert.equal(s.acc.states[0]!.gapNear, finishStops(foldStops(initStops(planned(stops), STARTED, iso(41)), fixes)).stops[0]!.status === "insufficient_data");
 });
 
@@ -248,7 +248,7 @@ test("parity departureClipped: a stay still running at the last fix has departur
   const v = visitsOf(s)[0]!;
   assert.deepEqual(v, reference(stops, T0 + 20 * MIN, fixes)[0]);
   assert.equal(v[0]!.departureClipped, true);
-  assert.equal(progressOf(s, T0 + 20 * MIN).stops[0]!.departureAt, null);
+  assert.equal(progressOf(s).stops[0]!.departureAt, null);
 });
 
 test("parity arrivalClipped: first fix inside reports arrivalClipped like finishStops", () => {
@@ -257,4 +257,53 @@ test("parity arrivalClipped: first fix inside reports arrivalClipped like finish
   const s = tracked(stops, [{ fixes, toMin: 31 }]);
   assert.deepEqual(visitsOf(s), reference(stops, T0 + 31 * MIN, fixes));
   assert.equal(visitsOf(s)[0]![0]!.arrivalClipped, true);
+});
+
+test("parity: a pass-through under the minimum dwell yields no visit on either side", () => {
+  const fixes = [far(0, 1), inS(10, 2), inS(11, 3), far(12, 4), far(30, 5)];
+  const stops = [stopS(1, 0)];
+  const s = tracked(stops, [{ fixes, toMin: 31 }]);
+  assert.deepEqual(visitsOf(s), reference(stops, T0 + 31 * MIN, fixes));
+  assert.deepEqual(visitsOf(s)[0], []);
+  assert.equal(progressOf(s).stops[0]!.status, "pending");
+});
+
+test("parity: an exit and re-entry just over the merge gap are two separate visits", () => {
+  const gap = MERGE_GAP_MS / MIN + 1;
+  const fixes = [far(0, 1), inS(5, 2), inS(11, 3), far(14, 7), inS(11 + gap, 4), inS(11 + gap + 6, 5), far(11 + gap + 20, 6)];
+  const stops = [stopS(1, 0)];
+  const s = tracked(stops, [{ fixes: fixes.slice(0, 4), toMin: 15 }, { fixes: fixes.slice(2), toMin: 11 + gap + 21 }]);
+  const ref = reference(stops, T0 + (11 + gap + 21) * MIN, fixes);
+  assert.deepEqual(visitsOf(s), ref);
+  assert.equal(ref[0]!.length, 2);
+  assert.equal(progressOf(s).stops[0]!.extraVisits.length, 1);
+});
+
+test("parity: several stops are tracked independently and in plan order", () => {
+  const north = (m: number, id: number) => fix(m, -34.7, id);
+  const fixes = [far(0, 1), inS(10, 2), inS(16, 3), far(25, 4), north(40, 5), north(46, 6), far(60, 7)];
+  const stops = [stopS(1, 0), stopS(2, 1, WKT_T)];
+  const s = tracked(stops, [{ fixes: fixes.slice(0, 4), toMin: 30 }, { fixes: fixes.slice(3), toMin: 61 }]);
+  const ref = reference(stops, T0 + 61 * MIN, fixes);
+  assert.deepEqual(visitsOf(s), ref);
+  assert.deepEqual(ref.map((v) => v.length), [1, 1]);
+});
+
+test("parity after reconcilePlan rebuilds because an area changed", () => {
+  const fixes = [far(0, 1), inS(10, 2), inS(16, 3), far(25, 4)];
+  let s = tracked([stopS(1, 0, WKT_T)], [{ fixes: fixes.slice(0, 2), toMin: 12 }]);
+  const moved = [stopS(1, 0)];
+  s = reconcilePlan(s, moved, STARTED, T0 + 13 * MIN);
+  assert.equal(s.readToMs, T0); // rebuilt from the trip start
+  s = advance(s, fixes, T0 + 26 * MIN); // the caller re-reads from the start after a rebuild
+  assert.deepEqual(visitsOf(s), reference(moved, T0 + 26 * MIN, fixes));
+  assert.equal(visitsOf(s)[0]!.length, 1);
+});
+
+test("a fix older than the cursor is dropped (late-buffered fixes), as admitWindow does", () => {
+  const s = advance(mk(), [far(0, 1), inS(20, 2), inS(26, 3)], T0 + 30 * MIN);
+  const late = advance(s, [inS(10, 9)], T0 + 35 * MIN); // older than the last admitted fix (26 min)
+  assert.deepEqual(visitsOf(late), visitsOf(s));
+  assert.deepEqual(late.acc.cursor, s.acc.cursor);
+  assert.equal(visitsOf(late)[0]![0]!.arrival, iso(20));
 });

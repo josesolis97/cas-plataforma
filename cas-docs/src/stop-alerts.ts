@@ -9,7 +9,12 @@
 //  - `gapNear` (a data gap near the area could have hidden a stay) only downgrades a stop WITHOUT qualifying visits
 //    to `insufficient_data` in finishStops. The tracker never reads it: a stop without a qualifying visit is simply
 //    "pending", so a hole in the data can never produce an arrival or departure event.
-// tracker-vs-finishStops parity is locked by test/stop-alerts.test.ts.
+// Tracker-vs-finishStops parity is locked by test/stop-alerts.test.ts.
+//
+// Fingerprint scope. `planFingerprint` covers the stops (id + WKT) and the dwell threshold only. It deliberately does
+// NOT include the trip's `startedAt`: if a trip's start is edited, the fingerprint is unchanged and the state would
+// keep folding from the old start. The caller must detect a `startedAt` change itself and rebuild (initTrack).
+// Late fixes: a fix older than the accumulator cursor is dropped (admitWindow semantics); this is accepted.
 
 import { createHash } from "node:crypto";
 import { DEFAULT_MIN_DWELL_MS, foldStops, initStops, type PlannedStop, type StopsAccumulator, type StopVisit } from "./stopvisits";
@@ -143,7 +148,7 @@ export function visitsOf(state: StopTrackState): StopVisit[][] {
 }
 
 /** Per-stop progress for the screen. `completed` requires the departure to have been handled (queued or silent). */
-export function progressOf(state: StopTrackState, _nowMs: number): StopProgress {
+export function progressOf(state: StopTrackState): StopProgress {
   const visits = visitsOf(state);
   const stops = state.acc.states.map((s, i): StopProgressEntry => {
     const [first, ...rest] = visits[i]!;
