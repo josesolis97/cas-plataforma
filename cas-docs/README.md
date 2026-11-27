@@ -26,8 +26,10 @@ revocación detiene las escrituras de inmediato.
 Un proceso opcional vigila los viajes ABIERTOS que tienen al menos una línea de cadena de frío (una línea de remito con
 `tempMin` y `tempMax`) y envía un correo a los destinatarios de la unidad cuando la temperatura sale del rango, cuando el
 sensor deja de reportar y cuando se recupera. Solo LEE de Traccar (GET `/api/devices` y GET `/api/positions`, con un
-token bearer); nunca escribe. Sin token o sin la configuración SMTP completa queda apagado, registra una única línea
-`docs.alerts.disabled` con el motivo, y el resto del servicio se comporta exactamente igual que antes.
+token bearer); nunca escribe. Sin token queda apagado, registra una única línea `docs.alerts.disabled` con el motivo, y el
+resto del servicio se comporta exactamente igual que antes. Con token pero sin la configuración SMTP completa solo
+funciona el seguimiento de paradas (ver [Alertas de paradas](#alertas-de-paradas-de-viaje)): no se envía ningún correo y
+`docs.alerts.enabled` indica el motivo en `smtpDisabledReason`.
 
 Reglas resumidas: una excursión debe durar 5 minutos (según la hora del fix) antes del primer correo; se repite cada 30
 minutos; 15 minutos sin datos envían un correo de "sin datos"; como máximo 10 correos de alerta por viaje (solo cuentan
@@ -87,16 +89,17 @@ prioridad sobre él.
 
 | Variable | Valor por defecto | Significado |
 |---|---|---|
-| `DOCS_TRACCAR_TOKEN` | vacío | Token bearer del usuario técnico de Traccar. Vacío: alertas apagadas. Se envía solo en el encabezado `Authorization`. |
-| `DOCS_SMTP_HOST` | vacío | Servidor SMTP. Vacío: alertas apagadas. |
-| `DOCS_SMTP_PORT` | `587` | 587 y otros usan STARTTLS (obligatorio); 465 usa TLS implícito. |
-| `DOCS_SMTP_USER` | vacío | Usuario SMTP. Vacío: alertas apagadas. |
-| `DOCS_SMTP_PASSWORD` | vacío | Contraseña SMTP. Vacío: alertas apagadas. |
-| `DOCS_SMTP_FROM` | vacío | Dirección del remitente. Vacío: alertas apagadas. |
+| `DOCS_TRACCAR_TOKEN` | vacío | Token bearer del usuario técnico de Traccar. Vacío: todo apagado (sin alertas ni seguimiento). Se envía solo en el encabezado `Authorization`. |
+| `DOCS_SMTP_HOST` | vacío | Servidor SMTP. Vacío: no se envían correos (el seguimiento de paradas sigue activo). |
+| `DOCS_SMTP_PORT` | `587` | 587 y otros usan STARTTLS (obligatorio); 465 usa TLS implícito. Un valor inválido equivale a no tener SMTP. |
+| `DOCS_SMTP_USER` | vacío | Usuario SMTP. Vacío: no se envían correos. |
+| `DOCS_SMTP_PASSWORD` | vacío | Contraseña SMTP. Vacío: no se envían correos. |
+| `DOCS_SMTP_FROM` | vacío | Dirección del remitente. Vacío: no se envían correos. |
 | `DOCS_ALERT_POLL_MS` | `60000` | Intervalo de consulta; los valores menores a `15000` se elevan a `15000`. |
+| `DOCS_STOP_ALERT_EMAILS` | vacío (activo) | El valor `off` desactiva los correos de paradas sin afectar las alertas de temperatura ni el seguimiento de progreso. Cualquier otro valor los deja activos. |
 
 Los enlaces de los correos usan `DOCS_PUBLIC_URL`; las horas usan `DOCS_TZ`. Los valores faltantes o inválidos
-deshabilitan el proceso; nunca impiden que el servicio arranque. Los logs registran solo ids, cantidades y códigos,
+deshabilitan el proceso o el envío de correos según el caso; nunca impiden que el servicio arranque. Los logs registran solo ids, cantidades y códigos,
 nunca direcciones, el token ni valores SMTP.
 
 ### Destinatarios: el atributo de dispositivo `alertEmails`
@@ -133,11 +136,54 @@ Habilitar: completar las variables en `cas-docs/.env`, luego redesplegar solo es
 
 Reversión, de la más rápida a la más lenta:
 
-1. Vaciar o eliminar `DOCS_TRACCAR_TOKEN` (o cualquier valor `DOCS_SMTP_*`) en `cas-docs/.env` y reiniciar `docs`: el
-   proceso queda apagado.
+1. Vaciar o eliminar `DOCS_TRACCAR_TOKEN` en `cas-docs/.env` y reiniciar `docs`: el proceso queda apagado por completo.
+   Vaciar solo un valor `DOCS_SMTP_*` apaga los correos pero deja activo el seguimiento de paradas.
 2. Revertir el cambio y redesplegar. Las dos tablas de alertas (`trip_alert_state`, `trip_alert_outbox`) quedan en la
    base de datos y las versiones anteriores las ignoran; para deshacer también la marca de migración, ejecutar
    `PRAGMA user_version = 3` en la base de datos.
 
 Un correo en curso al detener el servicio puede volver a enviarse después del reinicio (la entrega es "al menos una
 vez").
+
+## Alertas de paradas de viaje
+
+Además de la temperatura, el mismo proceso sigue el progreso de las paradas planificadas de cada viaje ABIERTO que tenga
+al menos una parada, aunque el viaje no tenga líneas de cadena de frío. Lee de Traccar solo con GET
+(`/api/positions` por rangos, de forma incremental) y aplica las mismas reglas de permanencia mínima y de unión de
+visitas que el resumen del viaje al cerrarse, por lo que lo que se ve durante el viaje coincide con lo que queda al
+cerrarlo. El resultado se guarda y se muestra en `GET /trips` (`stopProgress` con paradas terminadas y totales) y en
+`GET /trips/:id` (estado por parada).
+
+### Cómo usarlas
+
+1. Configurar `DOCS_TRACCAR_TOKEN` (ver [Usuario técnico de Traccar y token](#usuario-técnico-de-traccar-y-token)). El
+   token solo alcanza para habilitar el seguimiento de progreso; no hace falta SMTP.
+2. Abrir un viaje con la unidad y planificar sus paradas. El progreso se calcula en cada ciclo (cada
+   `DOCS_ALERT_POLL_MS`).
+3. Los correos de llegada y salida requieren además la configuración SMTP completa y destinatarios en `alertEmails`
+   (ver [Destinatarios](#destinatarios-el-atributo-de-dispositivo-alertemails)). Esta versión todavía no los envía: los
+   eventos que ocurren mientras tanto se registran como silenciados y no se reenvían al habilitarse los correos.
+
+### Interruptor de correos de paradas
+
+`DOCS_STOP_ALERT_EMAILS=off` en `cas-docs/.env` desactiva solo los correos de paradas; las alertas de temperatura y el
+seguimiento de progreso siguen funcionando. Los eventos ocurridos con el interruptor apagado quedan marcados como
+silenciados, así que al volver a activarlo no se envían de forma retroactiva. Aplicar el cambio reiniciando `docs`
+(`docker compose -f docker-compose.server.yml up -d --no-deps --force-recreate docs`) y verificar en
+`docs.alerts.enabled` el campo `stopEmails`.
+
+### Sin SMTP (solo seguimiento)
+
+Con token y sin SMTP completo, `docs.alerts.enabled` registra `temperature: false`, `stopEmails: false` y
+`smtpDisabledReason` con el nombre de la variable faltante (nunca su valor). En ese modo no se leen posiciones para
+temperatura, no se acumula estado de temperatura y no se envía ningún correo; solo se calcula el progreso de paradas.
+
+### Reversión
+
+1. Más rápida: `DOCS_STOP_ALERT_EMAILS=off` (apaga los correos de paradas) o quitar `DOCS_TRACCAR_TOKEN` (apaga todo).
+2. Revertir el despliegue. Las tablas de paradas (`trip_stop_alert_state`, `trip_stop_outbox`) quedan en la base de datos
+   y las versiones anteriores las ignoran; para deshacer también la marca de migración, ejecutar
+   `PRAGMA user_version = 4`.
+
+Los logs de paradas (`docs.stopalert.*`) registran solo ids de viaje y de parada y cantidades, nunca direcciones, el token
+ni coordenadas.
