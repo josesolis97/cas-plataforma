@@ -2,7 +2,7 @@ import { QueryClient } from '@tanstack/react-query'
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '@/api'
 import { TripsError } from './errors'
-import { CLOSE_MUTATION_OPTIONS, closeFailure, invalidateTrips, tripKeys } from './hooks'
+import { CLOSE_MUTATION_OPTIONS, closeFailure, invalidateTrips, tripKeys, tripOptions, tripsOptions } from './hooks'
 
 describe('tripKeys', () => {
   it('nests every key under ["trips"] so one invalidation refreshes list, detail and history', () => {
@@ -42,5 +42,27 @@ describe('close mutation', () => {
     expect(closeFailure(new TripsError(409, 'trip_closed', 'Cerrado'))).toEqual({ retryable: false, message: 'Cerrado' })
     expect(closeFailure(new ApiError(500, 'server', 'Boom'))).toEqual({ retryable: false, message: 'Boom' })
     expect(closeFailure(null)).toBeNull()
+  })
+})
+
+describe('query options', () => {
+  const query = (data: unknown) => ({ state: { data } }) as never
+
+  it('useTrips refetches by interval only for open trips and keeps retry off (R-U5, S29)', () => {
+    const o = tripsOptions({ status: 'open' }, true)
+    expect(o.retry).toBe(false)
+    expect(o.staleTime).toBe(30_000)
+    const every = o.refetchInterval as (q: never) => number | false
+    expect(every(query({ trips: [{ closedAt: null, stopCount: 2, stopProgress: { completed: 1, total: 2 } }] }))).toBe(60_000)
+    expect(every(query({ trips: [{ closedAt: 'x', stopCount: 2, stopProgress: null }] }))).toBe(false)
+  })
+
+  it('useTrip refetches by interval only for an open trip and keeps retry off', () => {
+    const o = tripOptions(3, true)
+    expect(o.retry).toBe(false)
+    expect(o.staleTime).toBe(15_000)
+    const every = o.refetchInterval as (q: never) => number | false
+    expect(every(query({ trip: { closedAt: null, stops: [{ id: 1 }] } }))).toBe(60_000)
+    expect(every(query({ trip: { closedAt: 'x', stops: [{ id: 1 }] } }))).toBe(false)
   })
 })

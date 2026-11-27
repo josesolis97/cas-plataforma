@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { isRetryableError } from './errors'
+import { detailRefetchInterval, listRefetchInterval } from './progress'
 import {
   addRemito, addStop, closeTrip, deleteRemito, deleteRemitoFile, deleteTrip, getTrip, listDeviceTrips, listGeofences, listTrips, openTrip, patchRemito,
   patchTrip, removeStop, reorderStops, uploadRemitoFile, type OpenTripInput, type RemitoInput, type RemitoPatch, type TripsQuery,
@@ -16,16 +17,33 @@ export const tripKeys = {
 
 export const invalidateTrips = (qc: QueryClient) => qc.invalidateQueries({ queryKey: tripKeys.all })
 
-// No polling and no automatic retries: a missing service shows its message once, and retryable refusals are the user's call
+// No automatic retries: a missing service shows its message once, and retryable refusals are the user's call.
+// The only polling is the 60 s refetch of OPEN trips (stop progress is written by the worker); closed trips never poll.
 
-export const useTrips = (q: TripsQuery, enabled = true) =>
-  useQuery({ queryKey: tripKeys.list(q), queryFn: () => listTrips(q), enabled, staleTime: 30_000, retry: false })
+export const tripsOptions = (q: TripsQuery, enabled = true) => ({
+  queryKey: tripKeys.list(q),
+  queryFn: () => listTrips(q),
+  enabled,
+  staleTime: 30_000,
+  retry: false as const,
+  refetchInterval: (query: { state: { data: Awaited<ReturnType<typeof listTrips>> | undefined } }) => listRefetchInterval(query.state.data),
+})
+
+export const tripOptions = (id: number, enabled = true) => ({
+  queryKey: tripKeys.detail(id),
+  queryFn: () => getTrip(id),
+  enabled,
+  staleTime: 15_000,
+  retry: false as const,
+  refetchInterval: (query: { state: { data: Awaited<ReturnType<typeof getTrip>> | undefined } }) => detailRefetchInterval(query.state.data),
+})
+
+export const useTrips = (q: TripsQuery, enabled = true) => useQuery(tripsOptions(q, enabled))
 
 export const useDeviceTrips = (deviceId: number, enabled = true) =>
   useQuery({ queryKey: tripKeys.device(deviceId), queryFn: () => listDeviceTrips(deviceId), enabled, staleTime: 30_000, retry: false })
 
-export const useTrip = (id: number, enabled = true) =>
-  useQuery({ queryKey: tripKeys.detail(id), queryFn: () => getTrip(id), enabled, staleTime: 15_000, retry: false })
+export const useTrip = (id: number, enabled = true) => useQuery(tripOptions(id, enabled))
 
 /** Geofences change rarely and come from Traccar through the service: keep them while a planner is open */
 export const useGeofences = (enabled = true) =>
