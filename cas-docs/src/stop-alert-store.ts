@@ -38,6 +38,11 @@ export interface StopTrip {
 /** Stored in the `progress` column when the trip has no progress yet; `progressFor` skips such rows. */
 const NO_PROGRESS = "null";
 
+/** Shape stored in the `progress` column: the progress plus the moment it was computed. */
+function isEnvelope(v: unknown): v is { at: string; value: unknown } {
+  return typeof v === "object" && v !== null && typeof (v as { at?: unknown }).at === "string" && "value" in v;
+}
+
 /**
  * Persistence for the trip stop alerts (tracker state, derived progress and the dedicated mail outbox), on the same
  * connection as the trips. The temperature `AlertStore` is intentionally untouched. No foreign key to trips: deleting a
@@ -74,8 +79,10 @@ export class StopAlertStore {
   }
 
   /**
-   * Saves the tracker state and, when given, the derived progress. `progress === undefined` keeps the previous progress
-   * (used while the worker is still catching up) and stores none when the trip had none.
+   * Saves the tracker state and, when given, the derived progress. `updated_at` is bumped on every write: it is the
+   * worker's rotation key (`openTripsForStops`), so a trip that keeps catching up cannot starve the others. The progress
+   * keeps its own timestamp inside the `progress` column, which only moves with progress writes. `progress === undefined`
+   * keeps the previous progress (and its timestamp) and stores none when the trip had none.
    */
   upsert(tripId: number, state: unknown, progress: unknown | undefined, nowIso: string): void {
     const stateJson = JSON.stringify(state);
@@ -83,17 +90,18 @@ export class StopAlertStore {
       this.db
         .prepare(
           `INSERT INTO trip_stop_alert_state(trip_id, state, progress, updated_at) VALUES (?, ?, ?, ?)
-           ON CONFLICT(trip_id) DO UPDATE SET state = excluded.state`,
+           ON CONFLICT(trip_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`,
         )
         .run(tripId, stateJson, NO_PROGRESS, nowIso);
       return;
     }
+    const envelope = JSON.stringify({ at: nowIso, value: progress });
     this.db
       .prepare(
         `INSERT INTO trip_stop_alert_state(trip_id, state, progress, updated_at) VALUES (?, ?, ?, ?)
          ON CONFLICT(trip_id) DO UPDATE SET state = excluded.state, progress = excluded.progress, updated_at = excluded.updated_at`,
       )
-      .run(tripId, stateJson, JSON.stringify(progress), nowIso);
+      .run(tripId, stateJson, envelope, nowIso);
   }
 
   /** Derived progress per trip id; trips without state or without progress are absent from the map. */
@@ -105,7 +113,10 @@ export class StopAlertStore {
       .all(JSON.stringify(tripIds), NO_PROGRESS) as unknown as { trip_id: number; progress: string; updated_at: string }[];
     for (const r of rows) {
       try {
-        out.set(r.trip_id, { progress: JSON.parse(r.progress), updatedAt: r.updated_at });
+        const parsed: unknown = JSON.parse(r.progress);
+        // rows without the envelope (written before it existed) fall back to the row timestamp
+        if (isEnvelope(parsed)) out.set(r.trip_id, { progress: parsed.value, updatedAt: parsed.at });
+        else out.set(r.trip_id, { progress: parsed, updatedAt: r.updated_at });
       } catch {
         // an unreadable progress column is reported as unavailable, never as an error
       }
