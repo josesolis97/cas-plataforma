@@ -46,7 +46,8 @@ export interface AlertsDeps {
   store: AlertStore;
   /** Stop progress tracking (second phase of each cycle). Omitted: the worker only handles temperature. */
   stopStore?: StopAlertStore;
-  mailer: Mailer;
+  /** Null: track-only mode (token without SMTP). The temperature loop and the drain are skipped, the stop phase still runs. */
+  mailer: Mailer | null;
   log: LogFn;
   pollMs: number;
   publicUrl: string;
@@ -60,6 +61,9 @@ export interface AlertsDeps {
 export function createDisabledAlerts(): Alerts {
   return { start() {}, runOnce: async () => {}, idle: async () => {}, stop() {} };
 }
+
+/** Auth (a rejected token) and aborted (shutdown) end the whole run; anything else only fails its own phase. */
+const stopsTheRun = (error: unknown): boolean => error instanceof AlertReaderError && (error.kind === "auth" || error.kind === "aborted");
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 const errorName = (error: unknown): string => (error instanceof Error ? error.name : typeof error);
@@ -236,7 +240,7 @@ export function createAlerts(deps: AlertsDeps): Alerts {
   }
 
   /** Rows go out in id order per trip: a row waits while an older row of its trip is still in the outbox. */
-  async function drain(): Promise<void> {
+  async function drain(mail: Mailer): Promise<void> {
     for (const row of store.dueOutbox(iso(now()))) {
       if (halted()) return;
       const oldest = store.outboxForTrip(row.tripId)[0];
@@ -252,7 +256,7 @@ export function createAlerts(deps: AlertsDeps): Alerts {
       }
       const body = unpackBody(row.body);
       try {
-        await mailer.send({ to: row.recipients, subject: row.subject, text: body.text, ...(body.html !== undefined ? { html: body.html } : {}) });
+        await mail.send({ to: row.recipients, subject: row.subject, text: body.text, ...(body.html !== undefined ? { html: body.html } : {}) });
       } catch (error) {
         failed(row, error);
         continue;
@@ -280,8 +284,18 @@ export function createAlerts(deps: AlertsDeps): Alerts {
       let aborted = false;
       devicesOfRun = null;
       try {
-        await cycle();
+        // W1: a non-fatal temperature failure must not starve the stop phase; it is raised after the phase ran.
+        let cycleFailure: unknown = null;
+        if (mailer) {
+          try {
+            await cycle();
+          } catch (error) {
+            if (stopsTheRun(error)) throw error;
+            cycleFailure = error;
+          }
+        }
         if (deps.stopStore) await runStopPhase({ reader, store: deps.stopStore, devices: loadDevices, log, now, halted });
+        if (cycleFailure !== null) throw cycleFailure;
         if (consecutiveFailures > 0) log("info", "docs.alerts.cycle.recovered", { after: consecutiveFailures });
         consecutiveFailures = 0;
       } catch (error) {
@@ -295,7 +309,7 @@ export function createAlerts(deps: AlertsDeps): Alerts {
         }
       } finally {
         // Pending mail is retried every run, also while Traccar is failing.
-        await drain().catch((error) => log("error", "docs.alerts.drain.failed", { errorName: errorName(error) }));
+        if (mailer) await drain(mailer).catch((error) => log("error", "docs.alerts.drain.failed", { errorName: errorName(error) }));
         current = null;
         if (!aborted) arm(delay);
       }
@@ -334,7 +348,7 @@ export function setupAlerts(deps: SetupAlertsDeps): Alerts {
     log("info", "docs.alerts.disabled", { reason: config.alerts.disabled });
     return createDisabledAlerts();
   }
-  const { token, smtp, pollMs } = config.alerts;
+  const { token, smtp, pollMs, stopEmails, smtpDisabledReason } = config.alerts;
   let reader: AlertReader;
   try {
     reader = createAlertReader({ fetch: deps.fetch, traccarUrl: config.traccarUrl, token, ...(deps.signal ? { signal: deps.signal } : {}) });
@@ -343,12 +357,19 @@ export function setupAlerts(deps: SetupAlertsDeps): Alerts {
     log("info", "docs.alerts.disabled", { reason: "DOCS_TRACCAR_TOKEN has invalid characters" });
     return createDisabledAlerts();
   }
-  log("info", "docs.alerts.enabled", { pollMs, smtpHost: smtp.host, smtpPort: smtp.port });
+  // Reasons and hosts only, never credentials. Without SMTP nothing is emailed, so the stop switch reads off too.
+  log(
+    "info",
+    "docs.alerts.enabled",
+    smtp
+      ? { pollMs, temperature: true, stopEmails, smtpHost: smtp.host, smtpPort: smtp.port }
+      : { pollMs, temperature: false, stopEmails: false, ...(smtpDisabledReason ? { smtpDisabledReason } : {}) },
+  );
   return createAlerts({
     reader,
     store: deps.store,
     ...(deps.stopStore ? { stopStore: deps.stopStore } : {}),
-    mailer: createMailer(smtp),
+    mailer: smtp ? createMailer(smtp) : null,
     log,
     pollMs,
     publicUrl: config.publicUrl,

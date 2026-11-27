@@ -56,6 +56,10 @@ class Harness {
   rangeCalls: { deviceId: number; from: string; to: string }[] = [];
   rangeError: Error | null = null;
   onRange: ((deviceId: number, from: string, to: string) => void) | null = null;
+  /** Error thrown by the temperature positions read only (the stop phase reads through `positionsRange`). */
+  positionsError: Error | null = null;
+  /** Token without SMTP: the worker is built without a mailer. */
+  trackOnly = false;
 
   constructor() {
     this.make();
@@ -75,6 +79,7 @@ class Harness {
       },
       positions: async (ids) => {
         this.positionCalls++;
+        if (this.positionsError) throw this.positionsError;
         return ids.flatMap((id) => (this.positions.has(id) ? [this.positions.get(id)!] : []));
       },
       positionsRange: async (deviceId, from, to) => {
@@ -97,7 +102,7 @@ class Harness {
       reader,
       store: this.store.alerts,
       stopStore: this.store.stopAlerts,
-      mailer,
+      mailer: this.trackOnly ? null : mailer,
       log: (level, event, fields = {}) => this.logs.push({ level, event, fields }),
       pollMs: 60_000,
       publicUrl: "https://gps.test",
@@ -764,20 +769,99 @@ test("setupAlerts: a disabled config logs the reason once and returns an inert w
   }
 });
 
-test("setupAlerts: an enabled config logs host, port and poll interval but never the token or the SMTP credentials", () => {
+const SMTP_CFG = { host: "smtp.test", port: 587, user: "mailer-user", password: "pw-456", from: "alerts@test" };
+const enabledCfg = (over: Partial<{ smtp: typeof SMTP_CFG | null; smtpDisabledReason: string | null; stopEmails: boolean }> = {}): Config["alerts"] => ({
+  token: "tok-123",
+  pollMs: 60_000,
+  smtp: SMTP_CFG,
+  smtpDisabledReason: null,
+  stopEmails: true,
+  ...over,
+});
+
+test("setupAlerts: an enabled config logs poll, temperature and stop email switches, host and port but never the token or the SMTP credentials", () => {
   const h = new Harness();
   try {
     const logs: LogEntry[] = [];
     const alerts = setupAlerts({
-      config: baseConfig({ token: "tok-123", smtp: { host: "smtp.test", port: 587, user: "mailer-user", password: "pw-456", from: "alerts@test" }, pollMs: 60_000 }),
+      config: baseConfig(enabledCfg()),
       store: h.store.alerts,
       fetch: (() => Promise.reject(new Error("offline"))) as unknown as typeof fetch,
       log: (level, event, fields = {}) => logs.push({ level, event, fields }),
     });
-    assert.deepEqual(logs, [{ level: "info", event: "docs.alerts.enabled", fields: { pollMs: 60_000, smtpHost: "smtp.test", smtpPort: 587 } }]);
+    assert.deepEqual(logs, [{ level: "info", event: "docs.alerts.enabled", fields: { pollMs: 60_000, temperature: true, stopEmails: true, smtpHost: "smtp.test", smtpPort: 587 } }]);
     const dump = JSON.stringify(logs);
     for (const leak of ["tok-123", "mailer-user", "pw-456", "alerts@test"]) assert.ok(!dump.includes(leak), leak);
     assert.equal(typeof alerts.stop, "function");
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("setupAlerts: the kill switch is visible in the enabled log line (R12)", () => {
+  const h = new Harness();
+  try {
+    const logs: LogEntry[] = [];
+    setupAlerts({
+      config: baseConfig(enabledCfg({ stopEmails: false })),
+      store: h.store.alerts,
+      fetch: (() => Promise.reject(new Error("offline"))) as unknown as typeof fetch,
+      log: (level, event, fields = {}) => logs.push({ level, event, fields }),
+    });
+    assert.deepEqual(logs, [{ level: "info", event: "docs.alerts.enabled", fields: { pollMs: 60_000, temperature: true, stopEmails: false, smtpHost: "smtp.test", smtpPort: 587 } }]);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("setupAlerts: a token without SMTP starts in track-only mode and the reason names the variable only (R11, S10)", () => {
+  const h = new Harness();
+  try {
+    const logs: LogEntry[] = [];
+    const alerts = setupAlerts({
+      config: baseConfig(enabledCfg({ smtp: null, smtpDisabledReason: "DOCS_SMTP_HOST is not set" })),
+      store: h.store.alerts,
+      stopStore: h.store.stopAlerts,
+      fetch: (() => Promise.reject(new Error("offline"))) as unknown as typeof fetch,
+      log: (level, event, fields = {}) => logs.push({ level, event, fields }),
+    });
+    assert.deepEqual(logs, [
+      { level: "info", event: "docs.alerts.enabled", fields: { pollMs: 60_000, temperature: false, stopEmails: false, smtpDisabledReason: "DOCS_SMTP_HOST is not set" } },
+    ]);
+    assert.ok(!JSON.stringify(logs).includes("tok-123"));
+    assert.equal(typeof alerts.start, "function");
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("setupAlerts: a track-only worker reads devices and stop positions through the token, never the temperature positions, and sends nothing", async () => {
+  const h = new Harness();
+  try {
+    const trip = stopTrip(h, 1);
+    addDevice(h, 2);
+    const coldTrip = h.trip(2, [cold("Vacuna")]);
+    const urls: string[] = [];
+    const fakeFetch = (async (input: unknown) => {
+      const url = String(input);
+      urls.push(url);
+      const body = url.includes("/api/devices") ? [1, 2].map((id) => ({ id, name: `Camion ${id}`, positionId: 50 + id, attributes: { alertEmails: "a@x.com" } })) : [];
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const alerts = setupAlerts({
+      config: baseConfig(enabledCfg({ smtp: null, smtpDisabledReason: "DOCS_SMTP_HOST is not set" })),
+      store: h.store.alerts,
+      stopStore: h.store.stopAlerts,
+      fetch: fakeFetch,
+      log: () => {},
+    });
+    await alerts.runOnce();
+    alerts.stop();
+    assert.ok(urls.some((u) => u.includes("/api/devices")), "devices read for the stop phase");
+    assert.ok(urls.some((u) => u.includes("/api/positions") && u.includes("deviceId=1") && u.includes("from=")), "stop range read");
+    assert.ok(!urls.some((u) => /\/api\/positions\?id=/.test(u)), "temperature positions are not read");
+    assert.notEqual(h.store.stopAlerts.readState(trip.id).state, null, "stop state saved");
+    assert.equal(h.store.alerts.getState(coldTrip.id), null, "no temperature state accrues");
   } finally {
     h.cleanup();
   }
@@ -788,7 +872,7 @@ test("setupAlerts: a token with invalid characters disables the worker without e
   try {
     const logs: LogEntry[] = [];
     setupAlerts({
-      config: baseConfig({ token: "bad token\n", smtp: { host: "smtp.test", port: 587, user: "u", password: "p", from: "f@test" }, pollMs: 60_000 }),
+      config: baseConfig({ ...enabledCfg(), token: "bad token\n" }),
       store: h.store.alerts,
       fetch: (() => Promise.reject(new Error("offline"))) as unknown as typeof fetch,
       log: (level, event, fields = {}) => logs.push({ level, event, fields }),
@@ -1089,4 +1173,86 @@ test("stop phase (R18): logs carry ids and counts only, never addresses, tokens 
     const dump = JSON.stringify(h.logs);
     assert.ok(h.logs.some((l) => l.event.startsWith("docs.stopalert.")));
     for (const leak of ["a@x.com", "-34.6", "-58.38", "CIRCLE"]) assert.ok(!dump.includes(leak), leak);
+  }));
+
+// ---------------------------------------------------------------------------------------------------------------
+// PR2a: track-only mode (token without SMTP) and W1: the stop phase survives a failing temperature cycle.
+// ---------------------------------------------------------------------------------------------------------------
+
+test("track-only: the temperature loop and the drain are skipped, the stop phase still tracks progress (R11, S10)", () =>
+  withHarness(async (h) => {
+    h.trackOnly = true;
+    h.make();
+    addDevice(h, 2);
+    const coldTrip = h.trip(2, [cold("Vacuna")]);
+    h.positions.set(52, { id: 52, fixTime: iso(h.clock), serverTime: iso(h.clock), attributes: { temp1: 40 } } as never);
+    h.devices[1]!.positionId = 52;
+    const trip = stopTrip(h, 1);
+    h.fixes.set(1, [outside(60, h), inside(20, h), inside(10, h)]);
+    h.store.alerts.enqueue({ tripId: coldTrip.id, episodeSeq: 1, dedupeKey: "k", kind: "excursion", recipients: ["a@x.com"], subject: "s", body: packBody({ subject: "s", text: "t" } as never), createdAt: iso(h.clock - MIN), nextAttemptAt: iso(h.clock - MIN) } as never);
+
+    await h.alerts.runOnce();
+
+    assert.equal(h.positionCalls, 0, "temperature positions are not read");
+    assert.equal(h.store.alerts.getState(coldTrip.id), null, "no temperature state accrues");
+    assert.equal(h.mails.length, 0, "nothing is sent, the pending temperature row stays untouched");
+    assert.equal(h.store.alerts.dueOutbox(iso(h.clock)).length, 1);
+    assert.equal(h.rangeCalls.some((c) => c.deviceId === 1), true);
+    assert.equal((progressOfTrip(h, trip.id)!.progress as { stops: { status: string }[] }).stops[0]!.status, "inside");
+    assert.equal(h.logs.filter((l) => l.event === "docs.alerts.cycle.failed").length, 0);
+  }));
+
+test("W1: a transient failure of the temperature cycle does not starve the stop phase, and the failure still backs off", () =>
+  withHarness(async (h) => {
+    addDevice(h, 2);
+    h.trip(2, [cold("Vacuna")]);
+    h.devices[1]!.positionId = 52;
+    const trip = stopTrip(h, 1);
+    h.fixes.set(1, [outside(60, h), inside(20, h), inside(10, h)]);
+    h.positionsError = new AlertReaderError("transient", "x", "/api/positions");
+
+    await h.alerts.runOnce();
+
+    assert.equal(h.positionCalls, 1, "the temperature cycle did run and fail");
+    assert.equal((progressOfTrip(h, trip.id)!.progress as { stops: { status: string }[] }).stops[0]!.status, "inside");
+    const failed = h.logs.filter((l) => l.event === "docs.alerts.cycle.failed");
+    assert.equal(failed.length, 1);
+    assert.equal(failed[0]!.fields.kind, "transient");
+    assert.equal(h.timers.at(-1)!.ms, 30_000, "same backoff as before");
+  }));
+
+test("W1: an unexpected failure of the temperature cycle does not starve the stop phase either", () =>
+  withHarness(async (h) => {
+    addDevice(h, 2);
+    h.trip(2, [cold("Vacuna")]);
+    h.devices[1]!.positionId = 52;
+    const trip = stopTrip(h, 1);
+    h.fixes.set(1, [outside(60, h), inside(20, h), inside(10, h)]);
+    h.positionsError = new Error("boom");
+
+    await h.alerts.runOnce();
+
+    assert.notEqual(progressOfTrip(h, trip.id), undefined);
+    assert.equal(h.logs.find((l) => l.event === "docs.alerts.cycle.failed")!.fields.kind, "unexpected");
+    assert.equal(h.timers.at(-1)!.ms, 5 * 60_000);
+  }));
+
+test("W1: auth and aborted failures of the temperature cycle still stop the whole run, the stop phase does not start", () =>
+  withHarness(async (h) => {
+    addDevice(h, 2);
+    h.trip(2, [cold("Vacuna")]);
+    h.devices[1]!.positionId = 52;
+    stopTrip(h, 1);
+    h.fixes.set(1, [inside(10, h)]);
+
+    h.positionsError = new AlertReaderError("auth", "x", "/api/positions", 401);
+    await h.alerts.runOnce();
+    assert.deepEqual(h.rangeCalls, [], "auth stops the run");
+    assert.equal(h.timers.at(-1)!.ms, 15 * 60_000);
+
+    h.positionsError = new AlertReaderError("aborted", "x", "/api/positions");
+    const timersBefore = h.timers.length;
+    await h.alerts.runOnce();
+    assert.deepEqual(h.rangeCalls, [], "aborted stops the run");
+    assert.equal(h.timers.length, timersBefore, "no re-arm after an abort");
   }));
