@@ -6,8 +6,14 @@ export interface SmtpConfig {
   from: string;
 }
 
-/** Enabled only with the technical Traccar token AND a complete SMTP set; otherwise `disabled` carries a log-safe reason. */
-export type AlertsConfig = { token: string; smtp: SmtpConfig; pollMs: number } | { disabled: string };
+/**
+ * The token alone enables stop progress tracking (`smtp: null`, `smtpDisabledReason` says which variable is missing).
+ * Emails (temperature and stop) need a complete SMTP set on top. `stopEmails` is the kill switch for stop emails only.
+ * Without a token the worker is inert and `disabled` carries a log-safe reason.
+ */
+export type AlertsConfig =
+  | { token: string; pollMs: number; smtp: SmtpConfig | null; smtpDisabledReason: string | null; stopEmails: boolean }
+  | { disabled: string };
 
 export interface Config {
   port: number;
@@ -66,26 +72,35 @@ function timeZone(key: string, raw: string): string {
   return raw;
 }
 
+const SMTP_FIELDS = [["host", "DOCS_SMTP_HOST"], ["user", "DOCS_SMTP_USER"], ["password", "DOCS_SMTP_PASSWORD"], ["from", "DOCS_SMTP_FROM"]] as const;
+
+/** Complete SMTP set, or null plus the name of the variable to fix. */
+function loadSmtp(get: (key: string, fallback?: string) => string): { smtp: SmtpConfig; reason: null } | { smtp: null; reason: string } {
+  const values: Record<"host" | "user" | "password" | "from", string> = {
+    host: get("DOCS_SMTP_HOST"),
+    user: get("DOCS_SMTP_USER"),
+    password: get("DOCS_SMTP_PASSWORD"),
+    from: get("DOCS_SMTP_FROM"),
+  };
+  for (const [field, key] of SMTP_FIELDS) {
+    if (!values[field]) return { smtp: null, reason: `${key} is not set` };
+  }
+  const rawPort = get("DOCS_SMTP_PORT");
+  const port = rawPort ? positiveInt(rawPort, 0) : DEFAULT_SMTP_PORT;
+  if (port < 1 || port > 65_535) return { smtp: null, reason: "DOCS_SMTP_PORT is not a valid port" };
+  return { smtp: { ...values, port }, reason: null };
+}
+
 /**
  * Reasons name the variable only, never its value: they are logged.
  */
 function loadAlerts(get: (key: string, fallback?: string) => string): AlertsConfig {
   const token = get("DOCS_TRACCAR_TOKEN");
   if (!token) return { disabled: "DOCS_TRACCAR_TOKEN is not set" };
-  const smtp: Record<"host" | "user" | "password" | "from", string> = {
-    host: get("DOCS_SMTP_HOST"),
-    user: get("DOCS_SMTP_USER"),
-    password: get("DOCS_SMTP_PASSWORD"),
-    from: get("DOCS_SMTP_FROM"),
-  };
-  for (const [field, key] of [["host", "DOCS_SMTP_HOST"], ["user", "DOCS_SMTP_USER"], ["password", "DOCS_SMTP_PASSWORD"], ["from", "DOCS_SMTP_FROM"]] as const) {
-    if (!smtp[field]) return { disabled: `${key} is not set` };
-  }
-  const rawPort = get("DOCS_SMTP_PORT");
-  const port = rawPort ? positiveInt(rawPort, 0) : DEFAULT_SMTP_PORT;
-  if (port < 1 || port > 65_535) return { disabled: "DOCS_SMTP_PORT is not a valid port" };
   const pollMs = Math.max(MIN_ALERT_POLL_MS, positiveInt(get("DOCS_ALERT_POLL_MS"), DEFAULT_ALERT_POLL_MS));
-  return { token, smtp: { ...smtp, port }, pollMs };
+  const { smtp, reason } = loadSmtp(get);
+  const stopEmails = get("DOCS_STOP_ALERT_EMAILS").toLowerCase() !== "off";
+  return { token, pollMs, smtp, smtpDisabledReason: reason, stopEmails };
 }
 
 /** The day boundary comes from the dedicated DOCS_TZ; the generic TZ variable is deliberately NOT read. */
