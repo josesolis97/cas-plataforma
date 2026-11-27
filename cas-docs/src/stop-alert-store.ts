@@ -21,6 +21,40 @@ export interface StopStateRead {
   invalid: boolean;
 }
 
+/** A pending stop mail as stored in `trip_stop_outbox`. */
+export interface StopOutboxRow extends NewStopOutbox {
+  id: number;
+  attempts: number;
+}
+
+interface StopOutboxDbRow {
+  id: number;
+  trip_id: number;
+  stop_id: number;
+  dedupe_key: string;
+  kind: string;
+  recipients: string;
+  subject: string;
+  body: string;
+  created_at: string;
+  attempts: number;
+  next_attempt_at: string;
+}
+
+const toStopOutbox = (r: StopOutboxDbRow): StopOutboxRow => ({
+  id: r.id,
+  tripId: r.trip_id,
+  stopId: r.stop_id,
+  dedupeKey: r.dedupe_key,
+  kind: r.kind as StopAlertKind,
+  recipients: JSON.parse(r.recipients) as string[],
+  subject: r.subject,
+  body: r.body,
+  createdAt: r.created_at,
+  attempts: r.attempts,
+  nextAttemptAt: r.next_attempt_at,
+});
+
 export interface StopProgressRow {
   progress: unknown;
   updatedAt: string;
@@ -31,8 +65,8 @@ export interface StopTrip {
   id: number;
   deviceId: number;
   startedAt: string;
-  /** Planned stops in order; `areaWkt` is the WKT exactly as stored. */
-  stops: { id: number; position: number; areaWkt: string }[];
+  /** Planned stops in order; `areaWkt` is the WKT exactly as stored. `remitos` are the ones linked to the stop (for the email). */
+  stops: { id: number; position: number; name: string; areaWkt: string; remitos: { number: string; customer: string }[] }[];
 }
 
 /** Stored in the `progress` column when the trip has no progress yet; `progressFor` skips such rows. */
@@ -139,13 +173,27 @@ export class StopAlertStore {
       .all() as unknown as { id: number; device_id: number; started_at: string }[];
     if (trips.length === 0) return [];
     const stops = this.db
-      .prepare("SELECT id, trip_id, position, area FROM trip_stops WHERE trip_id IN (SELECT value FROM json_each(?)) ORDER BY trip_id, position, id")
-      .all(JSON.stringify(trips.map((t) => t.id))) as unknown as { id: number; trip_id: number; position: number; area: string }[];
+      .prepare("SELECT id, trip_id, position, name, area FROM trip_stops WHERE trip_id IN (SELECT value FROM json_each(?)) ORDER BY trip_id, position, id")
+      .all(JSON.stringify(trips.map((t) => t.id))) as unknown as { id: number; trip_id: number; position: number; name: string; area: string }[];
+    const links = this.db
+      .prepare(
+        `SELECT rs.stop_id, r.number, r.customer FROM remito_stops rs JOIN remitos r ON r.id = rs.remito_id
+         WHERE r.trip_id IN (SELECT value FROM json_each(?)) ORDER BY r.id`,
+      )
+      .all(JSON.stringify(trips.map((t) => t.id))) as unknown as { stop_id: number; number: string; customer: string }[];
     return trips.map((t) => ({
       id: t.id,
       deviceId: t.device_id,
       startedAt: t.started_at,
-      stops: stops.filter((p) => p.trip_id === t.id).map((p) => ({ id: p.id, position: p.position, areaWkt: p.area })),
+      stops: stops
+        .filter((p) => p.trip_id === t.id)
+        .map((p) => ({
+          id: p.id,
+          position: p.position,
+          name: p.name,
+          areaWkt: p.area,
+          remitos: links.filter((l) => l.stop_id === p.id).map((l) => ({ number: l.number, customer: l.customer })),
+        })),
     }));
   }
 
@@ -157,6 +205,29 @@ export class StopAlertStore {
       )
       .run(row.tripId, row.stopId, row.dedupeKey, row.kind, JSON.stringify(row.recipients), row.subject, row.body, row.createdAt, row.nextAttemptAt);
     return Number(res.changes) === 1;
+  }
+
+  /** Mails whose retry time has come, oldest first. */
+  dueOutbox(nowIso: string): StopOutboxRow[] {
+    const rows = this.db.prepare("SELECT * FROM trip_stop_outbox WHERE next_attempt_at <= ? ORDER BY id").all(nowIso) as unknown as StopOutboxDbRow[];
+    return rows.map(toStopOutbox);
+  }
+
+  outboxForTrip(tripId: number): StopOutboxRow[] {
+    const rows = this.db.prepare("SELECT * FROM trip_stop_outbox WHERE trip_id = ? ORDER BY id").all(tripId) as unknown as StopOutboxDbRow[];
+    return rows.map(toStopOutbox);
+  }
+
+  recordFailure(id: number, attempts: number, nextAttemptAt: string): void {
+    this.db.prepare("UPDATE trip_stop_outbox SET attempts = ?, next_attempt_at = ? WHERE id = ?").run(attempts, nextAttemptAt, id);
+  }
+
+  deleteOutbox(id: number): void {
+    this.db.prepare("DELETE FROM trip_stop_outbox WHERE id = ?").run(id);
+  }
+
+  isTripOpen(tripId: number): boolean {
+    return this.db.prepare("SELECT 1 FROM trips WHERE id = ? AND closed_at IS NULL").get(tripId) !== undefined;
   }
 
   /** Deletes state and pending mails of closed or deleted trips; returns their ids. Open trips are never touched. */
