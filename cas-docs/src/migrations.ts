@@ -148,6 +148,31 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS trip_alert_outbox_trip ON trip_alert_outbox(trip_id, id);
   `,
+  // Step 5 (trip stop alerts). Every statement is IF NOT EXISTS so a rollback via `PRAGMA user_version = 4` can re-apply it.
+  // Rollback: `PRAGMA user_version = 4` (the tables stay, ignored by the old build; queued stop mails are simply not sent).
+  // Dedicated outbox: the temperature outbox and its cap counters stay untouched. No FOREIGN KEY to trips, same reason as step 4.
+  `
+  CREATE TABLE IF NOT EXISTS trip_stop_alert_state (
+    trip_id INTEGER PRIMARY KEY,
+    state TEXT NOT NULL,
+    progress TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS trip_stop_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trip_id INTEGER NOT NULL,
+    stop_id INTEGER NOT NULL,
+    dedupe_key TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('stop_arrival', 'stop_departure')),
+    recipients TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS trip_stop_outbox_trip ON trip_stop_outbox(trip_id, id);
+  `,
 ];
 
 function userVersion(db: DatabaseSync): number {

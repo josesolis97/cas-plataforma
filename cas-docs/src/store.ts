@@ -4,6 +4,7 @@ import { DOC_TYPES, isDocType, type DocType } from "./expiry";
 import { log as defaultLog, type LogFn } from "./log";
 import { migrate } from "./migrations";
 import { AlertStore } from "./alert-store";
+import { StopAlertStore } from "./stop-alert-store";
 import { TripsStore } from "./trips-store";
 
 export interface DocFile {
@@ -118,6 +119,8 @@ export class DocsStore {
   readonly trips: TripsStore;
   /** Temperature alert state and mail outbox, on the same connection. */
   readonly alerts: AlertStore;
+  /** Stop alert tracker state, derived progress and mail outbox, on the same connection. */
+  readonly stopAlerts: StopAlertStore;
 
   constructor(
     path: string,
@@ -128,6 +131,7 @@ export class DocsStore {
     migrate(this.db);
     this.trips = new TripsStore(this.db);
     this.alerts = new AlertStore(this.db);
+    this.stopAlerts = new StopAlertStore(this.db);
   }
 
   close(): void {

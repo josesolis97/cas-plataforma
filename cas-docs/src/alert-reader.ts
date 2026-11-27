@@ -1,4 +1,5 @@
 import { getOnly } from "./traccar";
+import type { PositionInput } from "./tripsnapshot";
 
 /** Ids per `positions?id=` request: keeps the URL far below typical request-line limits (cas-wait method). */
 const CHUNK = 50;
@@ -51,6 +52,8 @@ export interface AlertReader {
   listDevices(): Promise<AlertDevice[]>;
   /** Positions by id, in chunks of 50 (GET /api/positions?id=). */
   positions(ids: number[]): Promise<AlertPosition[]>;
+  /** A device's positions between two ISO instants (GET /api/positions?deviceId&from&to), ready for the stop fold. */
+  positionsRange(deviceId: number, from: string, to: string): Promise<PositionInput[]>;
 }
 
 export interface AlertReaderDeps {
@@ -151,6 +154,11 @@ export function createAlertReader(deps: AlertReaderDeps): AlertReader {
         }
       }
       return out;
+    },
+
+    async positionsRange(deviceId, from, to) {
+      const raw = await get("/api/positions", [["deviceId", String(deviceId)], ["from", from], ["to", to]]);
+      return raw.filter((p): p is PositionInput => isRecord(p) && typeof p.id === "number" && typeof p.fixTime === "string");
     },
   };
 }

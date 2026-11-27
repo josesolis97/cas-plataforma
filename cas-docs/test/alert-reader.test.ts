@@ -160,3 +160,54 @@ test("chunk boundary: 50 ids make one request, 51 make two", async () => {
   assert.deepEqual(await count(51), [50, 1]);
   assert.deepEqual(await count(100), [50, 50]);
 });
+
+test("positionsRange sends GET /api/positions?deviceId&from&to with the bearer header and returns fold-ready positions", async () => {
+  const from = "2026-10-28T10:00:00.000Z";
+  const to = "2026-10-28T16:00:00.000Z";
+  const { f, calls } = fake(() => ({
+    body: [
+      { id: 1, deviceId: 7, fixTime: "2026-10-28T10:01:00.000Z", latitude: -34.6, longitude: -58.4, attributes: { temp1: 5 } },
+      { id: 2, deviceId: 7, fixTime: "2026-10-28T10:02:00.000Z" },
+      { id: "x", fixTime: "2026-10-28T10:03:00.000Z" },
+      { id: 4 },
+      null,
+    ],
+  }));
+
+  const out = await make(f).positionsRange(7, from, to);
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.url.pathname, "/api/positions");
+  assert.equal(calls[0]!.url.searchParams.get("deviceId"), "7");
+  assert.equal(calls[0]!.url.searchParams.get("from"), from);
+  assert.equal(calls[0]!.url.searchParams.get("to"), to);
+  assert.equal(calls[0]!.init?.method, "GET");
+  assert.equal((calls[0]!.init?.headers as Record<string, string>).authorization, "Bearer tok-secret");
+  assert.ok(!calls[0]!.url.href.includes("tok-secret"));
+  assert.deepEqual(out.map((p) => p.id), [1, 2]);
+  assert.equal(out[0]!.latitude, -34.6);
+  assert.equal(out[0]!.longitude, -58.4);
+  assert.deepEqual(out[0]!.attributes, { temp1: 5 });
+});
+
+test("positionsRange classifies errors like the other reads and never leaks the token or query", async () => {
+  const cases: [number, string][] = [[401, "auth"], [403, "auth"], [500, "transient"], [400, "protocol"]];
+  for (const [status, kind] of cases) {
+    const { f } = fake(() => ({ status, raw: "body tok-secret" }));
+    await assert.rejects(make(f).positionsRange(7, "2026-10-28T10:00:00.000Z", "2026-10-28T11:00:00.000Z"), (e: unknown) => {
+      assert.ok(e instanceof AlertReaderError);
+      assert.equal(e.kind, kind);
+      assert.equal(e.path, "/api/positions");
+      assert.doesNotMatch(e.message, /tok-secret|deviceId|from=/);
+      return true;
+    });
+  }
+  const { f: obj } = fake(() => ({ body: { a: 1 } }));
+  await assert.rejects(make(obj).positionsRange(7, "a", "b"), (e: unknown) => e instanceof AlertReaderError && e.kind === "protocol");
+});
+
+test("positionsRange honours the request timeout as kind transient", async () => {
+  const f = (async (_u: unknown, init?: RequestInit) =>
+    new Promise<Response>((_res, rej) => init?.signal?.addEventListener("abort", () => rej(init.signal!.reason)))) as typeof fetch;
+  await assert.rejects(make(f, { timeoutMs: 20 }).positionsRange(7, "a", "b"), (e: unknown) => e instanceof AlertReaderError && e.kind === "transient");
+});
