@@ -55,7 +55,7 @@ let stopSnapshots = (): void => {};
 // Aborts in-flight Traccar reads of the alert worker on shutdown. Without a token or SMTP settings the worker is inert
 // (one log line with the reason) and the HTTP app behaves exactly as before.
 const alertsAbort = new AbortController();
-const alerts = setupAlerts({ config, store: store.alerts, fetch, log, signal: alertsAbort.signal });
+const alerts = setupAlerts({ config, store: store.alerts, stopStore: store.stopAlerts, fetch, log, signal: alertsAbort.signal });
 
 // Clean up first: nothing serves requests yet, so no upload can be mistaken for a leftover.
 files

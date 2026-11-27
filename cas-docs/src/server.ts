@@ -608,7 +608,8 @@ export function createApp(deps: AppDeps): Server {
     const { id } = await resolveTrip(ctx, rawId, { fresh: true });
     const trip = store.trips.get(id);
     if (!trip) throw NOT_FOUND;
-    ctx.send(200, { canEdit: canWrite(ctx.session), trip });
+    // Additive: progress written by the worker's stop phase, read from saved state only (no Traccar call here).
+    ctx.send(200, { canEdit: canWrite(ctx.session), trip: { ...trip, stopProgress: store.trips.stopProgressOf(trip) } });
   }
 
   async function patchTrip(ctx: TripCtx, rawId: string): Promise<void> {

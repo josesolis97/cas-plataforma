@@ -133,3 +133,31 @@ test("tx rolls back every write when the callback throws", () => {
   assert.equal(a.readState(t.id).state, null);
   assert.equal(outboxCount(db), 0);
 });
+
+test("a trip that keeps catching up (progress undefined) rotates behind the others instead of starving them", () => {
+  const { s, a } = mk();
+  const t1 = openTrip(s);
+  const t2 = openTrip(s, 2);
+  for (const t of [t1, t2]) s.trips.addStop(t.id, { geofenceId: 1, name: "S", area: "CIRCLE (-34.6 -58.4, 100)", shape: "circle" }, 9, NOW);
+  const order = () => a.openTripsForStops().map((t) => t.id);
+
+  // both never evaluated: by id
+  assert.deepEqual(order(), [t1.id, t2.id]);
+  a.upsert(t1.id, { n: 1 }, undefined, T0);
+  a.upsert(t2.id, { n: 1 }, undefined, T1);
+  assert.deepEqual(order(), [t1.id, t2.id]);
+
+  // t1 is still catching up and is saved again: it must now sort after t2
+  a.upsert(t1.id, { n: 2 }, undefined, "2026-10-28T15:10:00.000Z");
+  assert.deepEqual(order(), [t2.id, t1.id]);
+});
+
+test("catching-up writes keep the progress and its timestamp honest (the timestamp only moves with progress writes)", () => {
+  const { s, a } = mk();
+  const t = openTrip(s);
+  a.upsert(t.id, { n: 1 }, { inside: true }, T0);
+  a.upsert(t.id, { n: 2 }, undefined, T1);
+  assert.deepEqual(a.progressFor([t.id]).get(t.id), { progress: { inside: true }, updatedAt: T0 });
+  a.upsert(t.id, { n: 3 }, { inside: false }, "2026-10-28T15:10:00.000Z");
+  assert.deepEqual(a.progressFor([t.id]).get(t.id), { progress: { inside: false }, updatedAt: "2026-10-28T15:10:00.000Z" });
+});

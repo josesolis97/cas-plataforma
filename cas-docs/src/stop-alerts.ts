@@ -12,8 +12,13 @@
 // Tracker-vs-finishStops parity is locked by test/stop-alerts.test.ts.
 //
 // Fingerprint scope. `planFingerprint` covers the stops (id + WKT) and the dwell threshold only. It deliberately does
-// NOT include the trip's `startedAt`: if a trip's start is edited, the fingerprint is unchanged and the state would
-// keep folding from the old start. The caller must detect a `startedAt` change itself and rebuild (initTrack).
+// NOT include the trip's `startedAt`, so `reconcilePlan` also compares the accumulator start with `startedAt` and
+// rebuilds (marks carried over by stopId) when the start was edited.
+//
+// Geometry edit mid-stay. Marks are keyed by stopId and survive a rebuild. If an area is edited while the arrival is
+// handled and the departure is not, the rebuilt history may yield a different first qualifying visit (v0). The rule is
+// first-visit-only per stop id: the arrival is never emailed again and the departure is taken from the NEW v0, at most
+// once. The departure email can therefore carry an arrival time that differs from the arrival email. Locked by test.
 // Late fixes: a fix older than the accumulator cursor is dropped (admitWindow semantics); this is accepted.
 
 import { createHash } from "node:crypto";
@@ -99,14 +104,16 @@ export function initTrack(stops: readonly TrackedStop[], startedAt: string, nowM
 }
 
 /**
- * Aligns the state with the current plan. Same fingerprint: keep everything, only refresh positions. Changed: new
+ * Aligns the state with the current plan. Same fingerprint and same start: keep everything, only refresh positions. Changed
+ * fingerprint or an edited `startedAt`: new
  * accumulator from startedAt (readToMs = start), marks of kept stops survive, new stops get baselineMs = nowMs, removed
  * stops are dropped.
  */
 export function reconcilePlan(state: StopTrackState | null, stops: readonly TrackedStop[], startedAt: string, nowMs: number, minDwellMs: number = DEFAULT_MIN_DWELL_MS): StopTrackState {
   if (!state) return initTrack(stops, startedAt, nowMs, minDwellMs);
   const fingerprint = planFingerprint(stops, minDwellMs);
-  if (fingerprint === state.fingerprint) {
+  // startedAt is not in the fingerprint: an edited start must also rebuild (marks are carried over by stopId below).
+  if (fingerprint === state.fingerprint && state.acc.startMs === Date.parse(startedAt)) {
     const position = new Map(stops.map((s) => [s.id, s.position]));
     const states = state.acc.states.map((s) => ({ ...s, stop: { ...s.stop, position: position.get(s.stop.id) ?? s.stop.position } }));
     states.sort((a, b) => a.stop.position - b.stop.position || a.stop.id - b.stop.id);
