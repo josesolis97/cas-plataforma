@@ -129,7 +129,9 @@ minutos y registre `docs.alerts.cycle.failed` con `kind: auth`.
 
 ### Habilitación y reversión
 
-Habilitar: completar las variables en `cas-docs/.env`, luego redesplegar solo este servicio
+Habilitar: completar las variables en `cas-docs/.env`. `DOCS_TRACCAR_TOKEN` es la única obligatoria y por sí sola
+activa el seguimiento de paradas; las alertas de temperatura y los correos requieren además la configuración SMTP
+completa (`DOCS_SMTP_*`). Luego redesplegar solo este servicio
 (`docker compose -f docker-compose.server.yml up -d --no-deps --force-recreate docs`) y buscar la línea de log
 `docs.alerts.enabled`. Cada línea de `.env` debe ser `NOMBRE=valor`, sin espacios alrededor del `=` y sin el prefijo
 `export`. Encerrar entre comillas simples cualquier valor que contenga `$`.
