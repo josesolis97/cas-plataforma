@@ -100,7 +100,7 @@ function formatterFor(tz: string): Intl.DateTimeFormat {
   return f;
 }
 
-function formatTime(ms: number | string | null, tz: string): string {
+export function formatTime(ms: number | string | null, tz: string): string {
   const t = typeof ms === "string" ? Date.parse(ms) : ms;
   if (t === null || !Number.isFinite(t)) return typeof ms === "string" ? ms : "";
   const f = formatterFor(tz);
@@ -117,9 +117,9 @@ function formatAgo(fromMs: number, nowMs: number): string {
 const num = (n: number): string => String(Math.round(n * 100) / 100).replace(".", ",");
 
 /** Header-safe single line: every control or line-separator run becomes one space. */
-const oneLine = (s: string): string => s.replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, " ").trim();
+export const oneLine = (s: string): string => s.replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, " ").trim();
 
-const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+export const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 const family = (kind: AlertKind): "excursion" | "no_data" => (kind.startsWith("no_data") ? "no_data" : "excursion");
 
