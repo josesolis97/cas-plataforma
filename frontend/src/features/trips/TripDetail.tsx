@@ -54,6 +54,13 @@ function NotesEditor({ trip }: { trip: Trip }) {
   )
 }
 
+/** Progress props of the planner for an open trip: a map by stop id when available, the unavailable flag otherwise */
+function progressProps(trip: Trip) {
+  const p = trip.stopProgress
+  if (!p || !p.available) return { progressUnavailable: true }
+  return { progress: new Map(p.stops.map((e) => [e.stopId, e] as const)) }
+}
+
 function PlannedStops({ trip }: { trip: Trip }) {
   const geofences = useGeofences()
   const add = useAddStop(trip.id)
@@ -73,6 +80,7 @@ function PlannedStops({ trip }: { trip: Trip }) {
         onAdd={(gid) => add.mutate(gid)}
         onMove={(from, to) => reorder.mutate(moveItem(stops, from, to).map((s) => s.id))}
         onRemove={(i) => remove.mutate(stops[i]!.id)}
+        {...progressProps(trip)}
       />
       {failed && (
         <p role="alert" className="text-xs text-red-400">
@@ -129,6 +137,7 @@ export function TripDetail({ trip, readonly, initialClosing = false }: { trip: T
             onAdd={() => {}}
             onMove={() => {}}
             onRemove={() => {}}
+            {...progressProps(trip)}
           />
         )}
       </section>

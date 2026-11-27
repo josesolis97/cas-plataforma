@@ -4,7 +4,8 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/input'
 import { MAX_STOPS } from './form'
 import { geofenceOptions, UNSUPPORTED_WARNING, type PlannedStop } from './planner'
-import type { Geofence } from './service'
+import type { Geofence, StopProgressEntry } from './service'
+import { ExtraVisits, StopProgressBadge } from './StopProgressBadge'
 
 interface Props {
   stops: PlannedStop[]
@@ -19,24 +20,36 @@ interface Props {
   onAdd: (geofenceId: number) => void
   onMove: (from: number, to: number) => void
   onRemove: (index: number) => void
+  /** Live progress by stop key (open trips); a stop it does not know yet is shown as pending */
+  progress?: ReadonlyMap<number, StopProgressEntry>
+  /** Open trip whose progress is not available: the plan is shown and says so once */
+  progressUnavailable?: boolean
 }
 
+const pendingEntry = (stopId: number): StopProgressEntry => ({
+  stopId, status: 'pending', supported: true, arrivalAt: null, arrivalClipped: false, departureAt: null, extraVisits: [],
+})
+
 /** Ordered list of planned stops with a geofence picker. Presentational: the parent owns the plan. */
-export function StopPlanner({ stops, geofences, geofencesError, canEdit, busy, takenIds = [], onAdd, onMove, onRemove }: Props) {
+export function StopPlanner({ stops, geofences, geofencesError, canEdit, busy, takenIds = [], onAdd, onMove, onRemove, progress, progressUnavailable = false }: Props) {
   const full = stops.length >= MAX_STOPS
   return (
     <div className="space-y-2">
+      {progressUnavailable && stops.length > 0 && <p className="text-xs text-faint">Progreso no disponible</p>}
       {stops.length === 0 ? (
         <p className="text-xs text-faint">Sin paradas planificadas</p>
       ) : (
         <ol className="space-y-1.5">
-          {stops.map((s, i) => (
+          {stops.map((s, i) => {
+            const state = progress ? (progress.get(s.key) ?? pendingEntry(s.key)) : null
+            return (
             <li key={s.key} className="rounded-xl border border-line bg-elevated p-2">
               <div className="flex items-center gap-2">
                 <span className="data w-5 shrink-0 text-center text-xs text-muted">{i + 1}</span>
                 <span className="min-w-0 flex-1 truncate text-sm font-medium" title={s.name}>
                   {s.name}
                 </span>
+                {state && <StopProgressBadge entry={state} />}
                 {canEdit && (
                   <div className="flex shrink-0 gap-0.5">
                     <Button variant="ghost" size="icon-sm" disabled={busy || i === 0} onClick={() => onMove(i, i - 1)} aria-label={`Subir ${s.name}`} title="Subir">
@@ -57,8 +70,10 @@ export function StopPlanner({ stops, geofences, geofencesError, canEdit, busy, t
                   {UNSUPPORTED_WARNING}
                 </p>
               )}
+              {state && <ExtraVisits visits={state.extraVisits} />}
             </li>
-          ))}
+            )
+          })}
         </ol>
       )}
       {canEdit &&

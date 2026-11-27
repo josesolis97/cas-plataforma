@@ -15,6 +15,7 @@ import { defaultFilter, MAX_RANGE_DAYS, toQuery, validateFilter, type ListFilter
 import { useTrips } from './hooks'
 import { OpenTripDialog } from './OpenTripDialog'
 import type { TripListItem } from './service'
+import { rowStopsText } from './progress'
 import { tripVerdictMeta } from './status'
 
 export const TRUNCATED_TEXT = 'Hay más viajes de los que se muestran. Acotá el rango de fechas o elegí una unidad.'
@@ -131,7 +132,7 @@ export function TripRow({ trip }: { trip: TripListItem }) {
           {trip.deviceName}
         </Link>
         <p className="text-xs text-muted">
-          {dayjs(trip.startedAt).format('DD/MM/YYYY HH:mm')} · {plural(trip.stopCount, 'parada', 'paradas')} · {plural(trip.remitoCount, 'remito', 'remitos')}
+          {dayjs(trip.startedAt).format('DD/MM/YYYY HH:mm')} · {rowStopsText(trip)} · {plural(trip.remitoCount, 'remito', 'remitos')}
         </p>
       </div>
       <Badge meta={tripVerdictMeta(trip.verdict)} />
