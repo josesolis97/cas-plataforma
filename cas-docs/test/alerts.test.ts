@@ -1558,3 +1558,131 @@ test("W1: when the stop phase also fails, the temperature cycle failure is still
     );
     assert.equal(h.timers.at(-1)!.ms, 5 * 60_000, "the backoff still follows the error that ended the run");
   }));
+
+// ---------------------------------------------------------------------------------------------------------------
+// PR2b review fixes: kill switch discards queued stop mails (W1), removed stops are never mailed (W2), end-to-end
+// coverage of the switch wiring and the stale case (W3).
+// ---------------------------------------------------------------------------------------------------------------
+
+/** One arrival mail left in the stop outbox: the send fails once, then the failure is cleared. */
+async function queuedArrival(h: Harness) {
+  h.stopEmails = true;
+  h.make();
+  h.sendError = new MailError({ code: "ETIMEDOUT" });
+  const { trip } = await arriveAfterBaseline(h);
+  h.sendError = null;
+  assert.equal(stopOutboxCount(h), 1);
+  return trip;
+}
+
+test("stop emails: with the switch off, mails already queued are discarded and never sent, also after turning it back on (W1, R12)", () =>
+  withHarness(async (h) => {
+    const trip = await queuedArrival(h);
+    h.stopEmails = false;
+    h.make();
+    h.advance(5);
+    await h.alerts.runOnce();
+
+    assert.equal(h.mails.length, 0);
+    assert.equal(stopOutboxCount(h), 0);
+    assert.deepEqual(h.events("docs.stopalert.discarded").map((e) => e.fields), [{ count: 1, reason: "emails_off" }]);
+    assert.equal(h.events("docs.stopalert.sent").length, 0);
+
+    h.stopEmails = true;
+    h.make();
+    h.advance(5);
+    await h.alerts.runOnce();
+    assert.equal(h.mails.length, 0, "turning it back on sends nothing stale");
+    assert.equal(trackState(h, trip.id).marks[String(trip.stops[0]!.id)]!.arrival!.how, "queued");
+  }));
+
+test("stop emails: the switch off leaves the temperature port untouched (W1, R16)", () =>
+  withHarness(async (h) => {
+    await queuedArrival(h);
+    const cold = h.trip(2, [dry]);
+    addDevice(h, 2);
+    h.store.alerts.enqueue({ tripId: cold.id, episodeSeq: 1, dedupeKey: "t", kind: "excursion", recipients: ["a@x.com"], subject: "temp", body: "temp", createdAt: iso(h.clock), nextAttemptAt: iso(h.clock) });
+    h.stopEmails = false;
+    h.make();
+    h.advance(5);
+    await h.alerts.runOnce();
+    assert.deepEqual(h.mails.map((m) => m.subject), ["temp"]);
+    assert.equal(stopOutboxCount(h), 0);
+  }));
+
+test("stop emails: with the switch off and no mailer the queued stop mails are still discarded (W1)", () =>
+  withHarness(async (h) => {
+    await queuedArrival(h);
+    h.stopEmails = false;
+    h.trackOnly = true;
+    h.make();
+    h.advance(5);
+    await h.alerts.runOnce();
+    assert.equal(stopOutboxCount(h), 0);
+  }));
+
+test("stop emails: a queued mail whose stop was removed from the plan is deleted, not sent, and the other mails still go (W2, R13)", () =>
+  withHarness(async (h) => {
+    h.stopEmails = true;
+    h.make();
+    h.sendError = new MailError({ code: "ETIMEDOUT" });
+    const { trip } = await arriveAfterBaseline(h, [WKT_S, WKT_S_BIG]);
+    h.sendError = null;
+    const removed = trip.stops[0]!.id;
+    const kept = trip.stops[1]!.id;
+    h.store.stopAlerts.enqueue({ tripId: trip.id, stopId: kept, dedupeKey: `stop:::departure`, kind: "stop_departure", recipients: ["a@x.com"], subject: "kept", body: "kept", createdAt: iso(h.clock), nextAttemptAt: iso(h.clock) });
+    h.db.prepare("DELETE FROM trip_stops WHERE id = ?").run(removed);
+    h.advance(5);
+    await h.alerts.runOnce();
+
+    assert.ok(!h.mails.some((m) => /Stop 0/.test(m.text)), "no mail of the removed stop");
+    assert.ok(h.mails.some((m) => m.subject === "kept"));
+    assert.equal(h.events("docs.stopalert.discarded").some((e) => e.fields.stopId === removed && e.fields.reason === "stop_removed"), true);
+    assert.ok(!JSON.stringify(h.logs).includes("a@x.com"));
+  }));
+
+test("setupAlerts: the stop email switch off in the config discards queued stop mails and sends none (W3, R12)", async () => {
+  const h = new Harness();
+  try {
+    const trip = stopTrip(h, 1);
+    h.store.stopAlerts.enqueue({ tripId: trip.id, stopId: trip.stops[0]!.id, dedupeKey: "k", kind: "stop_arrival", recipients: ["a@x.com"], subject: "S", body: "B", createdAt: new Date().toISOString(), nextAttemptAt: new Date().toISOString() });
+    const logs: LogEntry[] = [];
+    const fakeFetch = (async (input: unknown) => {
+      const body = String(input).includes("/api/devices") ? [{ id: 1, name: "Camion 1", positionId: null, attributes: { alertEmails: "a@x.com" } }] : [];
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const alerts = setupAlerts({
+      config: baseConfig(enabledCfg({ stopEmails: false })),
+      store: h.store.alerts,
+      stopStore: h.store.stopAlerts,
+      fetch: fakeFetch,
+      log: (level, event, fields = {}) => logs.push({ level, event, fields }),
+    });
+    await alerts.runOnce();
+    alerts.stop();
+    assert.equal(stopOutboxCount(h), 0, "the queued row is discarded, not attempted");
+    assert.equal(logs.filter((l) => l.event === "docs.stopalert.discarded").length, 1);
+    assert.equal(logs.filter((l) => l.event === "docs.stopalert.send_failed" || l.event === "docs.stopalert.sent").length, 0);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("stop emails: an event confirmed more than 24 hours before it is processed is silent and enqueues nothing (stale)", () =>
+  withHarness(async (h) => {
+    h.stopEmails = true;
+    h.make();
+    const trip = stopTrip(h, 1);
+    const c0 = h.clock;
+    h.fixes.set(1, [at(c0 - 60 * MIN, FAR_LAT)]);
+    await h.alerts.runOnce();
+    h.advance(48 * 60);
+    h.fixes.set(1, [at(c0 - 60 * MIN, FAR_LAT), at(c0 + 5 * MIN, S_LAT), at(c0 + 10 * MIN, S_LAT), at(c0 + 25 * MIN, S_LAT), at(c0 + 35 * MIN, FAR_LAT), at(c0 + 40 * MIN, FAR_LAT)]);
+    for (let i = 0; i < 4; i++) await h.alerts.runOnce();
+
+    assert.equal(h.mails.length, 0);
+    assert.equal(stopOutboxCount(h), 0);
+    const mark = trackState(h, trip.id).marks[String(trip.stops[0]!.id)]!;
+    assert.equal(mark.arrival!.reason, "stale");
+    assert.equal(mark.departure!.reason, "stale");
+  }));

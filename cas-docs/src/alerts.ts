@@ -6,7 +6,7 @@ import type { Config } from "./config";
 import type { LogFn } from "./log";
 import { createMailer, MailError, type Mailer } from "./mailer";
 import type { StopAlertStore, StopOutboxRow } from "./stop-alert-store";
-import { runStopPhase } from "./stop-phase";
+import { discardRemovedStopMails, runStopPhase } from "./stop-phase";
 
 /** Same shape as the cas-wait detector: a self-rearming loop, an overlap guard and backoff by failure kind. */
 const TRANSIENT_BASE_MS = 30_000;
@@ -323,7 +323,17 @@ export function createAlerts(deps: AlertsDeps): Alerts {
   /** Temperature port first, stop port second, one mailer. A failing port never starves the other. */
   async function drain(mail: Mailer): Promise<void> {
     const ports: { name: string; run: () => Promise<void> }[] = [{ name: "temperature", run: () => drainPort(mail, temperaturePort) }];
-    if (stopPort) ports.push({ name: "stop", run: () => drainPort(mail, stopPort) });
+    // Switch off: the stop outbox is not drained at all (the stop phase discards what is queued). Removed stops are re-checked
+    // right before sending, in case the plan changed after the phase ran.
+    if (stopPort && deps.stopEmails === true) {
+      ports.push({
+        name: "stop",
+        run: async () => {
+          discardRemovedStopMails(deps.stopStore!, log);
+          await drainPort(mail, stopPort);
+        },
+      });
+    }
     for (const port of ports) {
       await port.run().catch((error) => log("error", "docs.alerts.drain.failed", { port: port.name, errorName: errorName(error) }));
     }
