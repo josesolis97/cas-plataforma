@@ -498,3 +498,63 @@ test("detect is pure: the module imports no email, mailer or store code", () => 
   const imports = src.split("\n").filter((l) => l.startsWith("import "));
   for (const l of imports) assert.doesNotMatch(l, /alert-email|mailer|nodemailer|alerts"|store|better-sqlite|node:fs/);
 });
+
+test("reconcilePlan rebuilds when startedAt is edited (same fingerprint) and carries marks over by stopId", () => {
+  const first = run(mk(), [far(0), inS(10), inS(12)], 14);
+  assert.equal(first.events.length, 1);
+  const newStart = iso(-30);
+  const rebuilt = reconcilePlan(first.state, [stopS(1)], newStart, T0 + 20 * MIN);
+  assert.equal(rebuilt.fingerprint, first.state.fingerprint, "startedAt is not part of the fingerprint");
+  assert.equal(rebuilt.acc.startMs, Date.parse(newStart));
+  assert.equal(rebuilt.readToMs, Date.parse(newStart));
+  assert.equal(rebuilt.acc.cursor.lastFixMs, null);
+  assert.deepEqual(rebuilt.marks["1"], first.state.marks["1"]);
+  // Folding the history again never emails the arrival a second time.
+  const again = detect(advance(rebuilt, [far(-30), inS(10, 91), inS(12, 92)], T0 + 20 * MIN), { ...OPTS, nowMs: T0 + 20 * MIN });
+  assert.deepEqual(again.events, []);
+});
+
+test("reconcilePlan keeps the state when only the unchanged startedAt is passed again (JSON round trip)", () => {
+  const first = run(mk(), [far(0), inS(10), inS(12)], 14);
+  const saved = JSON.parse(JSON.stringify(first.state)) as StopTrackState;
+  const same = reconcilePlan(saved, [stopS(1)], STARTED, T0 + HOUR);
+  assert.equal(same.readToMs, saved.readToMs);
+  assert.deepEqual(same.acc.states[0]!.visits, saved.acc.states[0]!.visits);
+});
+
+test("baseline is created once: marks persisted by the caller keep their baselineMs across cycles (carry-over)", () => {
+  // Cycle 1 at T0+5: the worker first sees the trip. The state is saved as JSON.
+  const c1 = reconcilePlan(null, [stopS(1)], STARTED, T0 + 5 * MIN);
+  const first = detect(advance(c1, [far(0)], T0 + 5 * MIN), { ...OPTS, nowMs: T0 + 5 * MIN });
+  assert.deepEqual(first.events, []);
+  const saved = JSON.parse(JSON.stringify(first.state)) as StopTrackState;
+  assert.equal(saved.marks["1"]!.baselineMs, T0 + 5 * MIN);
+  // Cycle 2 at T0+30: reconcile with the saved state keeps the baseline; an arrival confirmed after first sight emails.
+  const c2 = reconcilePlan(saved, [stopS(1)], STARTED, T0 + 30 * MIN);
+  assert.equal(c2.marks["1"]!.baselineMs, T0 + 5 * MIN);
+  const second = detect(advance(c2, [inS(10), inS(12), inS(20)], T0 + 30 * MIN), { ...OPTS, nowMs: T0 + 30 * MIN });
+  assert.deepEqual(second.events.map((e) => e.kind), ["arrival"]);
+  // A caller that forgot to persist the marks would silence it as baseline: this is what the worker must never do.
+  const lost = detect(advance(reconcilePlan(null, [stopS(1)], STARTED, T0 + 30 * MIN), [far(0), inS(10), inS(12), inS(20)], T0 + 30 * MIN), { ...OPTS, nowMs: T0 + 30 * MIN });
+  assert.deepEqual(lost.events, []);
+  assert.equal(lost.state.marks["1"]!.arrival!.reason, "baseline");
+});
+
+test("geometry edit mid-stay: arrival marked, departure not; the rebuild may pick another v0 and still emails at most one departure", () => {
+  const OFF = S_LAT + 0.0015; // about 167 m from the centre: inside the 200 m area, outside the 100 m one
+  const off = (m: number, id?: number) => fix(m, OFF, id);
+  const big = run(mk([stopS(1, 0, WKT_S_BIG)]), [far(0), off(10), off(12)], 14);
+  assert.deepEqual(big.events.map((e) => e.kind), ["arrival"]);
+  // The area shrinks while the unit is inside: the old visit no longer exists in the rebuilt history.
+  const rebuilt = reconcilePlan(big.state, [stopS(1, 0, WKT_S)], STARTED, T0 + 15 * MIN);
+  assert.deepEqual(rebuilt.marks["1"], big.state.marks["1"]);
+  const fixes = [far(0), off(10), off(12), inS(20), inS(22), far(23), far(50)];
+  const next = run(rebuilt, fixes, 51, 51);
+  // No second arrival (first visit only per stop); one departure, taken from the first qualifying visit of the NEW geometry.
+  assert.deepEqual(next.events.map((e) => e.kind), ["departure"]);
+  assert.equal(next.events[0]!.arrivalMs, T0 + 20 * MIN);
+  assert.equal(next.state.marks["1"]!.arrival!.how, "queued");
+  assert.equal(progressOf(next.state).stops[0]!.status, "completed");
+  const repeat = detect(next.state, { ...OPTS, nowMs: T0 + 52 * MIN });
+  assert.deepEqual(repeat.events, []);
+});
