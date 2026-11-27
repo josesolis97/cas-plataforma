@@ -17,7 +17,7 @@
 // Late fixes: a fix older than the accumulator cursor is dropped (admitWindow semantics); this is accepted.
 
 import { createHash } from "node:crypto";
-import { DEFAULT_MIN_DWELL_MS, foldStops, initStops, type PlannedStop, type StopsAccumulator, type StopVisit } from "./stopvisits";
+import { DEFAULT_MIN_DWELL_MS, foldStops, initStops, MERGE_GAP_MS, type PlannedStop, type StopsAccumulator, type StopVisit } from "./stopvisits";
 import type { PositionInput } from "./tripsnapshot";
 import { parseWkt } from "./wkt";
 
@@ -26,6 +26,9 @@ const MINUTE = 60_000;
 export const OVERLAP_MS = 5 * MINUTE;
 /** Maximum span of one positions read. */
 export const MAX_WINDOW_MS = 6 * 60 * MINUTE;
+
+/** Events confirmed longer ago than this are marked handled but never emailed. Same value as alerts.ts MAX_SEND_AGE_MS (locked by test). */
+export const STOP_MAX_SEND_AGE_MS = 24 * 60 * MINUTE;
 
 export interface Handled {
   atMs: number;
@@ -165,4 +168,72 @@ export function progressOf(state: StopTrackState): StopProgress {
     };
   });
   return { stops };
+}
+
+/** A first-visit event to email. Silent events only update the marks and are not returned. */
+export interface StopEvent {
+  kind: "arrival" | "departure";
+  stopId: number;
+  arrivalMs: number;
+  /** Last in-area fix of the visit; null for an arrival event. */
+  departureMs: number | null;
+  /** Instant the event became true: arrival = arrival + min dwell, departure = last in-area fix + merge gap. */
+  confirmedMs: number;
+}
+
+export interface DetectOptions {
+  emailsOn: boolean;
+  hasRecipients: boolean;
+  nowMs: number;
+}
+
+/**
+ * Detects first-visit arrival/departure events and records them in the marks (never revisits: those only show up as
+ * `extraVisits`). Returns a NEW state plus the events that must be emailed. Evaluated "as of" `readToMs` (the data
+ * actually read), never the wall clock, so nothing is confirmed on data not yet read. Idempotent: an event whose mark is
+ * set is skipped. Silent reason precedence: clipped, baseline, stale, emails_off, no_recipients.
+ */
+export function detect(state: StopTrackState, opts: DetectOptions): { state: StopTrackState; events: StopEvent[] } {
+  const { acc } = state;
+  const evalMs = state.readToMs;
+  const marks: Record<string, StopMark> = { ...state.marks };
+  const events: StopEvent[] = [];
+
+  const handle = (mark: StopMark, confirmedMs: number, clipped: boolean): Handled => {
+    const silent = (reason: NonNullable<Handled["reason"]>): Handled => ({ atMs: confirmedMs, how: "silent", reason });
+    if (clipped) return silent("clipped");
+    if (confirmedMs < mark.baselineMs) return silent("baseline");
+    if (opts.nowMs - confirmedMs > STOP_MAX_SEND_AGE_MS) return silent("stale");
+    if (!opts.emailsOn) return silent("emails_off");
+    if (!opts.hasRecipients) return silent("no_recipients");
+    return { atMs: confirmedMs, how: "queued" };
+  };
+
+  for (const s of acc.states) {
+    const key = String(s.stop.id);
+    let mark = marks[key] ?? { baselineMs: opts.nowMs, arrival: null, departure: null };
+    const v0 = s.visits.find((v) => v.departureMs - v.arrivalMs >= acc.minDwellMs);
+    if (!v0 || (mark.arrival && mark.departure)) {
+      marks[key] = mark;
+      continue;
+    }
+    if (!mark.arrival) {
+      const confirmedMs = v0.arrivalMs + acc.minDwellMs;
+      const arrival = handle(mark, confirmedMs, v0.arrivalClipped);
+      mark = { ...mark, arrival };
+      if (arrival.how === "queued") events.push({ kind: "arrival", stopId: s.stop.id, arrivalMs: v0.arrivalMs, departureMs: null, confirmedMs });
+    }
+    if (!mark.departure) {
+      const laterVisit = s.visits[s.visits.length - 1] !== v0;
+      const left = laterVisit || (!s.inside && evalMs - v0.departureMs > MERGE_GAP_MS);
+      if (left) {
+        const confirmedMs = v0.departureMs + MERGE_GAP_MS;
+        const departure = handle(mark, confirmedMs, false);
+        mark = { ...mark, departure };
+        if (departure.how === "queued") events.push({ kind: "departure", stopId: s.stop.id, arrivalMs: v0.arrivalMs, departureMs: v0.departureMs, confirmedMs });
+      }
+    }
+    marks[key] = mark;
+  }
+  return { state: { ...state, marks }, events };
 }
