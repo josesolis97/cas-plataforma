@@ -161,3 +161,69 @@ test("catching-up writes keep the progress and its timestamp honest (the timesta
   a.upsert(t.id, { n: 3 }, { inside: false }, "2026-10-28T15:10:00.000Z");
   assert.deepEqual(a.progressFor([t.id]).get(t.id), { progress: { inside: false }, updatedAt: "2026-10-28T15:10:00.000Z" });
 });
+
+test("openTripsForStops carries the stop name and the remitos linked to each stop (for the email)", () => {
+  const { s, a } = mk();
+  const t = openTrip(s);
+  const north = s.trips.addStop(t.id, { geofenceId: 1, name: "Norte", area: "CIRCLE (-34.6 -58.4, 100)", shape: "circle" }, 9, NOW)!;
+  s.trips.addStop(t.id, { geofenceId: 2, name: "Sur", area: "CIRCLE (-34.7 -58.4, 100)", shape: "circle" }, 9, NOW);
+  s.trips.addRemito(t.id, { number: "R2", customer: "Beta", lines: [{ product: "Caja", quantity: 1 }] as never, stopId: north.id }, 9, NOW);
+  s.trips.addRemito(t.id, { number: "R1", customer: "Alfa", lines: [{ product: "Caja", quantity: 1 }] as never, stopId: north.id }, 9, NOW);
+  s.trips.addRemito(t.id, { number: "R3", customer: "Gamma", lines: [{ product: "Caja", quantity: 1 }] as never }, 9, NOW);
+
+  const [trip] = a.openTripsForStops();
+
+  assert.deepEqual(trip!.stops.map((p) => [p.name, p.remitos]), [
+    ["Norte", [{ number: "R2", customer: "Beta" }, { number: "R1", customer: "Alfa" }]],
+    ["Sur", []],
+  ]);
+});
+
+test("stop outbox: due rows in id order, per-trip order, failure bookkeeping, delete and isTripOpen", () => {
+  const { s, a, db } = mk();
+  const t = openTrip(s);
+  a.enqueue(row(t.id, "k1"));
+  a.enqueue(row(t.id, "k2", { kind: "stop_departure", nextAttemptAt: T1 }));
+
+  const due = a.dueOutbox(T0);
+  assert.deepEqual(due.map((r) => [r.dedupeKey, r.kind, r.recipients, r.attempts]), [["k1", "stop_arrival", ["a@x.com"], 0]]);
+  assert.deepEqual(a.outboxForTrip(t.id).map((r) => r.dedupeKey), ["k1", "k2"]);
+
+  a.recordFailure(due[0]!.id, 2, T1);
+  assert.deepEqual(a.dueOutbox(T0), []);
+  assert.equal(a.dueOutbox(T1)[0]!.attempts, 2);
+
+  assert.equal(a.isTripOpen(t.id), true);
+  closeTrip(db, t.id);
+  assert.equal(a.isTripOpen(t.id), false);
+  assert.equal(a.isTripOpen(9999), false);
+
+  a.deleteOutbox(due[0]!.id);
+  assert.equal(outboxCount(db), 1);
+});
+
+test("discardPendingOutbox deletes every pending stop mail and returns the row count", () => {
+  const { s, a, db } = mk();
+  const t = openTrip(s);
+  const u = openTrip(s, 2);
+  a.enqueue(row(t.id, "k1"));
+  a.enqueue(row(t.id, "k2", { kind: "stop_departure" }));
+  a.enqueue(row(u.id, "k3"));
+
+  assert.equal(a.discardPendingOutbox(), 3);
+  assert.equal(outboxCount(db), 0);
+  assert.equal(a.discardPendingOutbox(), 0);
+});
+
+test("discardStaleOutbox deletes only the rows whose stop is no longer in the plan of their trip and returns trip and stop ids", () => {
+  const { s, a, db } = mk();
+  const t = s.trips.open({ deviceId: 1, startedAt: START, userId: 9, stops: [{ geofenceId: 1, name: "A", area: "CIRCLE (-34.6 -58.38, 100)", shape: null }, { geofenceId: 2, name: "B", area: "CIRCLE (-34.7 -58.38, 100)", shape: null }] } as never, NOW);
+  const [a1, b1] = t.stops;
+  a.enqueue(row(t.id, "kA", { stopId: a1!.id }));
+  a.enqueue(row(t.id, "kB", { stopId: b1!.id }));
+  db.prepare("DELETE FROM trip_stops WHERE id = ?").run(b1!.id);
+
+  assert.deepEqual(a.discardStaleOutbox(), [{ tripId: t.id, stopId: b1!.id }]);
+  assert.deepEqual(a.outboxForTrip(t.id).map((r) => r.dedupeKey), ["kA"]);
+  assert.deepEqual(a.discardStaleOutbox(), []);
+});

@@ -163,14 +163,36 @@ cerrarlo. El resultado se guarda y se muestra en `GET /trips` (`stopProgress` co
 2. Abrir un viaje con la unidad y planificar sus paradas. El progreso se calcula en cada ciclo (cada
    `DOCS_ALERT_POLL_MS`).
 3. Los correos de llegada y salida requieren además la configuración SMTP completa y destinatarios en `alertEmails`
-   (ver [Destinatarios](#destinatarios-el-atributo-de-dispositivo-alertemails)). Esta versión todavía no los envía: los
-   eventos que ocurren mientras tanto se registran como silenciados y no se reenvían al habilitarse los correos.
+   (ver [Destinatarios](#destinatarios-el-atributo-de-dispositivo-alertemails)). Los eventos que ocurren sin correos
+   habilitados (sin SMTP, con el interruptor apagado o sin destinatarios) se registran como silenciados y no se envían
+   de forma retroactiva al habilitarlos.
+
+### Qué correos se envían
+
+- Asunto `[CAS] Llegada a parada - <unidad> - Viaje #<id>` cuando la unidad permanece al menos 2 minutos dentro del
+  área de la parada, y `[CAS] Salida de parada - <unidad> - Viaje #<id>` cuando la salida queda confirmada (hay un
+  punto fuera del área y pasaron más de 10 minutos sin volver a entrar, es decir, unos 10 minutos después de la salida
+  real). Cada correo indica la unidad, el viaje, la parada, las horas (en `DOCS_TZ`), la permanencia en la salida, los
+  remitos de la parada y los enlaces al mapa y al detalle del viaje.
+- Solo la primera visita a cada parada envía correos: como máximo 2 por parada. Las visitas posteriores se muestran en
+  el detalle del viaje, sin correo.
+- Si el viaje empezó con la unidad ya dentro de la parada, no hay correo de llegada pero sí de salida.
+- Los eventos que ya estaban confirmados cuando el proceso vio el viaje por primera vez (o cuando se agregó la parada)
+  y los confirmados hace más de 24 horas se muestran pero no se envían.
+- Sin destinatarios válidos en `alertEmails` no se encola nada; se registra `docs.stopalert.no_recipients`.
+- No hay límite de correos de paradas y no cuentan para el límite de 10 alertas de temperatura.
+- Al cerrar o eliminar el viaje se descartan en silencio los correos pendientes; no se envía ningún correo de "viaje
+  completado" y el proceso nunca cierra viajes.
+- Los envíos fallidos se reintentan con la misma política que los de temperatura (espera creciente, 10 intentos o 24
+  horas).
+- Si una parada se quita del viaje después de encolar su correo, ese correo se descarta y no se envía.
 
 ### Interruptor de correos de paradas
 
 `DOCS_STOP_ALERT_EMAILS=off` en `cas-docs/.env` desactiva solo los correos de paradas; las alertas de temperatura y el
 seguimiento de progreso siguen funcionando. Los eventos ocurridos con el interruptor apagado quedan marcados como
-silenciados, así que al volver a activarlo no se envían de forma retroactiva. Aplicar el cambio reiniciando `docs`
+silenciados, y los correos de paradas que ya estaban en cola al apagarlo se descartan sin enviarse (se registra
+`docs.stopalert.discarded` con la cantidad), así que al volver a activarlo no se envía nada de forma retroactiva. Aplicar el cambio reiniciando `docs`
 (`docker compose -f docker-compose.server.yml up -d --no-deps --force-recreate docs`) y verificar en
 `docs.alerts.enabled` el campo `stopEmails`.
 

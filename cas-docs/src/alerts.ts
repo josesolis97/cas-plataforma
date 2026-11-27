@@ -5,8 +5,8 @@ import type { AlertStore, OutboxRow } from "./alert-store";
 import type { Config } from "./config";
 import type { LogFn } from "./log";
 import { createMailer, MailError, type Mailer } from "./mailer";
-import type { StopAlertStore } from "./stop-alert-store";
-import { runStopPhase } from "./stop-phase";
+import type { StopAlertStore, StopOutboxRow } from "./stop-alert-store";
+import { discardRemovedStopMails, runStopPhase } from "./stop-phase";
 
 /** Same shape as the cas-wait detector: a self-rearming loop, an overlap guard and backoff by failure kind. */
 const TRANSIENT_BASE_MS = 30_000;
@@ -48,6 +48,8 @@ export interface AlertsDeps {
   stopStore?: StopAlertStore;
   /** Null: track-only mode (token without SMTP). The temperature loop and the drain are skipped, the stop phase still runs. */
   mailer: Mailer | null;
+  /** DOCS_STOP_ALERT_EMAILS: stop mails are queued only when this is true and there is a mailer (default false). */
+  stopEmails?: boolean;
   log: LogFn;
   pollMs: number;
   publicUrl: string;
@@ -64,6 +66,29 @@ export function createDisabledAlerts(): Alerts {
 
 /** Auth (a rejected token) and aborted (shutdown) end the whole run; anything else only fails its own phase. */
 const stopsTheRun = (error: unknown): boolean => error instanceof AlertReaderError && (error.kind === "auth" || error.kind === "aborted");
+
+/** What the drain needs of an outbox; the temperature and the stop outboxes both fit. */
+interface PortRow {
+  id: number;
+  tripId: number;
+  kind: string;
+  recipients: string[];
+  subject: string;
+  body: string;
+  createdAt: string;
+  attempts: number;
+}
+interface OutboxPort<R extends PortRow> {
+  /** Log event prefix: `docs.alert` (temperature) or `docs.stopalert`. */
+  prefix: string;
+  due(nowIso: string): R[];
+  forTrip(tripId: number): R[];
+  isTripOpen(tripId: number): boolean;
+  recordFailure(id: number, attempts: number, nextAttemptAt: string): void;
+  delete(id: number): void;
+  /** The send went out: the temperature port counts it toward the cap, the stop port only deletes the row. */
+  onDelivered(row: R): void;
+}
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 const errorName = (error: unknown): string => (error instanceof Error ? error.name : typeof error);
@@ -199,12 +224,42 @@ export function createAlerts(deps: AlertsDeps): Alerts {
     }
   }
 
-  function dropRow(row: OutboxRow, attempts: number): void {
-    store.deleteOutbox(row.id);
-    log("error", "docs.alert.dropped", { tripId: row.tripId, kind: row.kind, attempts });
+  const temperaturePort: OutboxPort<OutboxRow> = {
+    prefix: "docs.alert",
+    due: (nowIso) => store.dueOutbox(nowIso),
+    forTrip: (tripId) => store.outboxForTrip(tripId),
+    isTripOpen: (tripId) => store.isTripOpen(tripId),
+    recordFailure: (id, attempts, nextAttemptAt) => store.recordFailure(id, attempts, nextAttemptAt),
+    delete: (id) => store.deleteOutbox(id),
+    onDelivered: delivered,
+  };
+
+  const stopPort: OutboxPort<StopOutboxRow> | null = deps.stopStore
+    ? {
+        prefix: "docs.stopalert",
+        due: (nowIso) => deps.stopStore!.dueOutbox(nowIso),
+        forTrip: (tripId) => deps.stopStore!.outboxForTrip(tripId),
+        isTripOpen: (tripId) => deps.stopStore!.isTripOpen(tripId),
+        recordFailure: (id, attempts, nextAttemptAt) => deps.stopStore!.recordFailure(id, attempts, nextAttemptAt),
+        delete: (id) => deps.stopStore!.deleteOutbox(id),
+        onDelivered(row) {
+          try {
+            deps.stopStore!.deleteOutbox(row.id);
+            log("info", "docs.stopalert.sent", { tripId: row.tripId, stopId: row.stopId, kind: row.kind });
+          } catch (error) {
+            // The mail is out but the row stays: a rare duplicate on the next pass (at-least-once).
+            log("error", "docs.stopalert.complete_failed", { tripId: row.tripId, kind: row.kind, errorName: errorName(error) });
+          }
+        },
+      }
+    : null;
+
+  function dropRow<R extends PortRow>(port: OutboxPort<R>, row: R, attempts: number): void {
+    port.delete(row.id);
+    log("error", `${port.prefix}.dropped`, { tripId: row.tripId, kind: row.kind, attempts });
   }
 
-  function failed(row: OutboxRow, error: unknown): void {
+  function failed<R extends PortRow>(port: OutboxPort<R>, row: R, error: unknown): void {
     const attempts = row.attempts + 1;
     const retryInMs = sendBackoffMs(attempts);
     const fields: Record<string, unknown> = { tripId: row.tripId, kind: row.kind, attempts, retryInMs };
@@ -212,9 +267,9 @@ export function createAlerts(deps: AlertsDeps): Alerts {
       if (error.code !== undefined) fields.code = error.code;
       if (error.responseCode !== undefined) fields.responseCode = error.responseCode;
     }
-    log("warn", "docs.alert.send_failed", fields);
-    if (attempts >= MAX_SEND_ATTEMPTS) dropRow(row, attempts);
-    else store.recordFailure(row.id, attempts, iso(now() + retryInMs));
+    log("warn", `${port.prefix}.send_failed`, fields);
+    if (attempts >= MAX_SEND_ATTEMPTS) dropRow(port, row, attempts);
+    else port.recordFailure(row.id, attempts, iso(now() + retryInMs));
   }
 
   /** The success tx: the row goes away and an alert counts toward the cap (the machine decides how). */
@@ -240,30 +295,51 @@ export function createAlerts(deps: AlertsDeps): Alerts {
   }
 
   /** Rows go out in id order per trip: a row waits while an older row of its trip is still in the outbox. */
-  async function drain(mail: Mailer): Promise<void> {
-    for (const row of store.dueOutbox(iso(now()))) {
+  async function drainPort<R extends PortRow>(mail: Mailer, port: OutboxPort<R>): Promise<void> {
+    for (const row of port.due(iso(now()))) {
       if (halted()) return;
-      const oldest = store.outboxForTrip(row.tripId)[0];
+      const oldest = port.forTrip(row.tripId)[0];
       if (!oldest || oldest.id !== row.id) continue;
-      if (!store.isTripOpen(row.tripId)) {
-        store.deleteOutbox(row.id);
-        log("info", "docs.alert.discarded", { tripId: row.tripId, reason: "closed_or_deleted" });
+      if (!port.isTripOpen(row.tripId)) {
+        port.delete(row.id);
+        log("info", `${port.prefix}.discarded`, { tripId: row.tripId, reason: "closed_or_deleted" });
         continue;
       }
       if (now() - Date.parse(row.createdAt) >= MAX_SEND_AGE_MS) {
-        dropRow(row, row.attempts);
+        dropRow(port, row, row.attempts);
         continue;
       }
       const body = unpackBody(row.body);
       try {
         await mail.send({ to: row.recipients, subject: row.subject, text: body.text, ...(body.html !== undefined ? { html: body.html } : {}) });
       } catch (error) {
-        failed(row, error);
+        failed(port, row, error);
         continue;
       }
-      delivered(row);
+      port.onDelivered(row);
     }
   }
+
+  /** Temperature port first, stop port second, one mailer. A failing port never starves the other. */
+  async function drain(mail: Mailer): Promise<void> {
+    const ports: { name: string; run: () => Promise<void> }[] = [{ name: "temperature", run: () => drainPort(mail, temperaturePort) }];
+    // Switch off: the stop outbox is not drained at all (the stop phase discards what is queued). Removed stops are re-checked
+    // right before sending, in case the plan changed after the phase ran.
+    if (stopPort && deps.stopEmails === true) {
+      ports.push({
+        name: "stop",
+        run: async () => {
+          discardRemovedStopMails(deps.stopStore!, log);
+          await drainPort(mail, stopPort);
+        },
+      });
+    }
+    for (const port of ports) {
+      await port.run().catch((error) => log("error", "docs.alerts.drain.failed", { port: port.name, errorName: errorName(error) }));
+    }
+  }
+
+  const failureKind = (error: unknown): FailureKind => (error instanceof AlertReaderError && error.kind !== "aborted" ? error.kind : "unexpected");
 
   function failureFields(error: unknown, kind: FailureKind, retryInMs: number): Record<string, unknown> {
     const fields: Record<string, unknown> = { kind, consecutiveFailures, retryInMs };
@@ -276,6 +352,12 @@ export function createAlerts(deps: AlertsDeps): Alerts {
     return fields;
   }
 
+  /** Same class and path as a cycle failure, without backoff fields: it is not the failure that sets the delay. */
+  function supersededFields(error: unknown): Record<string, unknown> {
+    const { consecutiveFailures: _c, retryInMs: _r, ...fields } = failureFields(error, failureKind(error), 0);
+    return { ...fields, superseded: true };
+  }
+
   function runOnce(): Promise<void> {
     if (current) return current;
     if (halted()) return Promise.resolve();
@@ -285,24 +367,35 @@ export function createAlerts(deps: AlertsDeps): Alerts {
       devicesOfRun = null;
       try {
         // W1: a non-fatal temperature failure must not starve the stop phase; it is raised after the phase ran.
-        let cycleFailure: unknown = null;
+        // A flag, not a sentinel value: a cycle that throws null or undefined is still a failure.
+        let cycleFailed = false;
+        let cycleFailure: unknown;
         if (mailer) {
           try {
             await cycle();
           } catch (error) {
             if (stopsTheRun(error)) throw error;
+            cycleFailed = true;
             cycleFailure = error;
           }
         }
-        if (deps.stopStore) await runStopPhase({ reader, store: deps.stopStore, devices: loadDevices, log, now, halted });
-        if (cycleFailure !== null) throw cycleFailure;
+        if (deps.stopStore) {
+          try {
+            await runStopPhase({ reader, store: deps.stopStore, devices: loadDevices, log, now, halted, emailsOn: deps.stopEmails === true && mailer !== null, publicUrl: deps.publicUrl, tz: deps.tz });
+          } catch (error) {
+            // The stop failure ends the run; the temperature failure it supersedes must not vanish unlogged.
+            if (cycleFailed) log("warn", "docs.alerts.cycle.failed", supersededFields(cycleFailure));
+            throw error;
+          }
+        }
+        if (cycleFailed) throw cycleFailure;
         if (consecutiveFailures > 0) log("info", "docs.alerts.cycle.recovered", { after: consecutiveFailures });
         consecutiveFailures = 0;
       } catch (error) {
         if (error instanceof AlertReaderError && error.kind === "aborted") {
           aborted = true;
         } else {
-          const kind: FailureKind = error instanceof AlertReaderError && error.kind !== "aborted" ? error.kind : "unexpected";
+          const kind = failureKind(error);
           consecutiveFailures++;
           delay = backoffMs(kind, consecutiveFailures);
           log(kind === "transient" ? "warn" : "error", "docs.alerts.cycle.failed", failureFields(error, kind, delay));
@@ -370,6 +463,7 @@ export function setupAlerts(deps: SetupAlertsDeps): Alerts {
     store: deps.store,
     ...(deps.stopStore ? { stopStore: deps.stopStore } : {}),
     mailer: smtp ? createMailer(smtp) : null,
+    stopEmails,
     log,
     pollMs,
     publicUrl: config.publicUrl,
