@@ -1,10 +1,12 @@
 import { renderAlertEmail, packBody, parseRecipients, unpackBody } from "./alert-email";
 import { evaluate, onSendSuccess, type MachinePosition } from "./alert-machine";
-import { AlertReaderError, createAlertReader, type AlertPosition, type AlertReader } from "./alert-reader";
+import { AlertReaderError, createAlertReader, type AlertDevice, type AlertPosition, type AlertReader } from "./alert-reader";
 import type { AlertStore, OutboxRow } from "./alert-store";
 import type { Config } from "./config";
 import type { LogFn } from "./log";
 import { createMailer, MailError, type Mailer } from "./mailer";
+import type { StopAlertStore } from "./stop-alert-store";
+import { runStopPhase } from "./stop-phase";
 
 /** Same shape as the cas-wait detector: a self-rearming loop, an overlap guard and backoff by failure kind. */
 const TRANSIENT_BASE_MS = 30_000;
@@ -42,6 +44,8 @@ export interface Alerts {
 export interface AlertsDeps {
   reader: AlertReader;
   store: AlertStore;
+  /** Stop progress tracking (second phase of each cycle). Omitted: the worker only handles temperature. */
+  stopStore?: StopAlertStore;
   mailer: Mailer;
   log: LogFn;
   pollMs: number;
@@ -99,13 +103,17 @@ export function createAlerts(deps: AlertsDeps): Alerts {
     }
   }
 
+  /** One device list per run, shared by the temperature cycle and the stop phase. */
+  let devicesOfRun: Promise<AlertDevice[]> | null = null;
+  const loadDevices = (): Promise<AlertDevice[]> => (devicesOfRun ??= reader.listDevices());
+
   async function cycle(): Promise<void> {
     const nowMs = now();
     discardOrphans();
     const trips = store.openTripsForAlerts();
     if (trips.length === 0) return;
 
-    const devices = new Map((await reader.listDevices()).map((d) => [d.id, d]));
+    const devices = new Map((await loadDevices()).map((d) => [d.id, d]));
     const wanted = new Set<number>();
     for (const trip of trips) {
       const positionId = devices.get(trip.deviceId)?.positionId;
@@ -270,8 +278,10 @@ export function createAlerts(deps: AlertsDeps): Alerts {
     current = (async () => {
       let delay = deps.pollMs;
       let aborted = false;
+      devicesOfRun = null;
       try {
         await cycle();
+        if (deps.stopStore) await runStopPhase({ reader, store: deps.stopStore, devices: loadDevices, log, now, halted });
         if (consecutiveFailures > 0) log("info", "docs.alerts.cycle.recovered", { after: consecutiveFailures });
         consecutiveFailures = 0;
       } catch (error) {
@@ -311,6 +321,7 @@ export function createAlerts(deps: AlertsDeps): Alerts {
 export interface SetupAlertsDeps {
   config: Pick<Config, "alerts" | "traccarUrl" | "publicUrl" | "tz">;
   store: AlertStore;
+  stopStore?: StopAlertStore;
   fetch: typeof fetch;
   log: LogFn;
   signal?: AbortSignal;
@@ -336,6 +347,7 @@ export function setupAlerts(deps: SetupAlertsDeps): Alerts {
   return createAlerts({
     reader,
     store: deps.store,
+    ...(deps.stopStore ? { stopStore: deps.stopStore } : {}),
     mailer: createMailer(smtp),
     log,
     pollMs,

@@ -10,6 +10,8 @@ import { MailError, type MailMessage, type Mailer } from "../src/mailer";
 import { packBody } from "../src/alert-email";
 import type { MachineState } from "../src/alert-machine";
 import type { Config } from "../src/config";
+import type { PositionInput } from "../src/tripsnapshot";
+import type { StopTrackState } from "../src/stop-alerts";
 import { backoffMs, createAlerts, createDisabledAlerts, setupAlerts, type Alerts } from "../src/alerts";
 
 const MIN = 60_000;
@@ -49,6 +51,11 @@ class Harness {
   onSend: ((m: MailMessage) => void) | null = null;
   logs: LogEntry[] = [];
   timers: FakeTimer[] = [];
+  /** Stop phase fakes: fixes served by `positionsRange`, a hook per read and a forced error. */
+  fixes = new Map<number, PositionInput[]>();
+  rangeCalls: { deviceId: number; from: string; to: string }[] = [];
+  rangeError: Error | null = null;
+  onRange: ((deviceId: number, from: string, to: string) => void) | null = null;
 
   constructor() {
     this.make();
@@ -70,8 +77,14 @@ class Harness {
         this.positionCalls++;
         return ids.flatMap((id) => (this.positions.has(id) ? [this.positions.get(id)!] : []));
       },
-      // The temperature worker never reads ranges; the stop phase (later slice) will drive its own fake.
-      positionsRange: async () => [],
+      positionsRange: async (deviceId, from, to) => {
+        this.rangeCalls.push({ deviceId, from, to });
+        this.onRange?.(deviceId, from, to);
+        if (this.rangeError) throw this.rangeError;
+        const f = Date.parse(from);
+        const t = Date.parse(to);
+        return (this.fixes.get(deviceId) ?? []).filter((p) => Date.parse(p.fixTime) >= f && Date.parse(p.fixTime) <= t);
+      },
     };
     const mailer: Mailer = {
       send: async (m) => {
@@ -83,6 +96,7 @@ class Harness {
     this.alerts = createAlerts({
       reader,
       store: this.store.alerts,
+      stopStore: this.store.stopAlerts,
       mailer,
       log: (level, event, fields = {}) => this.logs.push({ level, event, fields }),
       pollMs: 60_000,
@@ -784,3 +798,295 @@ test("setupAlerts: a token with invalid characters disables the worker without e
     h.cleanup();
   }
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// Stop phase (PR1d): tracks progress for open trips with planned stops; it never sends or enqueues email yet.
+// ---------------------------------------------------------------------------------------------------------------
+
+const HOUR = 60 * MIN;
+const S_LAT = -34.6;
+const LON = -58.38;
+const FAR_LAT = -34.65;
+const WKT_S = `CIRCLE (${S_LAT} ${LON}, 100)`;
+const WKT_S_BIG = `CIRCLE (${S_LAT} ${LON}, 200)`;
+let fixId = 1;
+const fixAt = (ms: number, lat: number): PositionInput => ({ id: fixId++, fixTime: iso(ms), latitude: lat, longitude: LON });
+const inside = (agoMin: number, h: Harness) => fixAt(h.clock - agoMin * MIN, S_LAT);
+const outside = (agoMin: number, h: Harness) => fixAt(h.clock - agoMin * MIN, FAR_LAT);
+
+/** Opens a trip started `startedAgoMin` minutes ago with one planned stop per area (no cold lines needed). */
+function stopTrip(h: Harness, deviceId: number, areas: string[] = [WKT_S], startedAgoMin = 60) {
+  const stops = areas.map((area, i) => ({ geofenceId: 100 + deviceId * 10 + i, name: `Stop ${i}`, area, shape: null }));
+  return h.store.trips.open({ deviceId, startedAt: iso(h.clock - startedAgoMin * MIN), userId: 9, stops } as never, new Date(h.clock));
+}
+const stopOutboxCount = (h: Harness): number => (h.db.prepare("SELECT COUNT(*) AS n FROM trip_stop_outbox").get() as { n: number }).n;
+const trackState = (h: Harness, tripId: number): StopTrackState => h.store.stopAlerts.readState(tripId).state as StopTrackState;
+const progressOfTrip = (h: Harness, tripId: number) => h.store.stopAlerts.progressFor([tripId]).get(tripId);
+const addDevice = (h: Harness, id: number) => h.devices.push({ id, name: `Camion ${id}`, positionId: null, alertEmails: "a@x.com" });
+
+test("stop phase: evaluates an open trip with stops and no cold lines, reading from startedAt, and saves state and progress", () =>
+  withHarness(async (h) => {
+    const trip = stopTrip(h, 1);
+    h.fixes.set(1, [outside(60, h), inside(20, h), inside(10, h)]);
+    await h.alerts.runOnce();
+
+    assert.equal(h.rangeCalls.length, 1);
+    assert.equal(h.rangeCalls[0]!.deviceId, 1);
+    assert.equal(h.rangeCalls[0]!.from, iso(h.clock - 60 * MIN));
+    assert.equal(h.rangeCalls[0]!.to, iso(h.clock));
+    const state = trackState(h, trip.id);
+    assert.equal(state.readToMs, h.clock);
+    const progress = progressOfTrip(h, trip.id)!;
+    assert.equal((progress.progress as { stops: { status: string }[] }).stops[0]!.status, "inside");
+    assert.equal(progress.updatedAt, iso(h.clock));
+    assert.equal(h.mails.length, 0);
+    assert.equal(stopOutboxCount(h), 0, "PR1 enqueues nothing");
+    assert.equal(h.store.alerts.getState(trip.id), null, "temperature state untouched");
+  }));
+
+test("stop phase: marks are persisted so the baseline is created once; an event after first sight is silent for emails_off, never baseline", () =>
+  withHarness(async (h) => {
+    const trip = stopTrip(h, 1);
+    h.fixes.set(1, [outside(60, h)]);
+    await h.alerts.runOnce();
+    const firstBaseline = trackState(h, trip.id).marks[String(trip.stops[0]!.id)]!.baselineMs;
+    assert.equal(firstBaseline, h.clock);
+
+    h.advance(30);
+    h.fixes.set(1, [outside(90, h), inside(25, h), inside(20, h), inside(5, h)]);
+    await h.alerts.runOnce();
+
+    const mark = trackState(h, trip.id).marks[String(trip.stops[0]!.id)]!;
+    assert.equal(mark.baselineMs, firstBaseline, "the baseline is never re-created on a later cycle");
+    assert.equal(mark.arrival!.how, "silent");
+    assert.equal(mark.arrival!.reason, "emails_off");
+    assert.equal(stopOutboxCount(h), 0);
+  }));
+
+test("stop phase: later cycles read incrementally with the overlap, not the whole history", () =>
+  withHarness(async (h) => {
+    stopTrip(h, 1);
+    await h.alerts.runOnce();
+    h.advance(1);
+    await h.alerts.runOnce();
+    assert.equal(h.rangeCalls.length, 2);
+    assert.equal(h.rangeCalls[1]!.from, iso(h.clock - MIN - 5 * MIN));
+    assert.equal(h.rangeCalls[1]!.to, iso(h.clock));
+  }));
+
+test("stop phase: nothing is read when the cursor is already at now", () =>
+  withHarness(async (h) => {
+    stopTrip(h, 1);
+    await h.alerts.runOnce();
+    await h.alerts.runOnce();
+    assert.equal(h.rangeCalls.length, 1);
+  }));
+
+test("stop phase: trips without stops, closed trips and deleted trips are skipped and their rows discarded", () =>
+  withHarness(async (h) => {
+    addDevice(h, 2);
+    addDevice(h, 3);
+    h.trip(1, [cold("Vacuna")]);
+    const closed = stopTrip(h, 2);
+    const gone = stopTrip(h, 3);
+    await h.alerts.runOnce();
+    assert.deepEqual(h.rangeCalls.map((c) => c.deviceId).sort(), [2, 3]);
+    h.db.prepare("UPDATE trips SET closed_at = ? WHERE id = ?").run(iso(h.clock), closed.id);
+    h.store.trips.remove(gone.id);
+    h.advance(2);
+    h.rangeCalls.length = 0;
+    await h.alerts.runOnce();
+    assert.deepEqual(h.rangeCalls, []);
+    assert.equal(h.store.stopAlerts.readState(closed.id).state, null);
+    assert.equal(h.store.stopAlerts.readState(gone.id).state, null);
+    assert.equal(h.events("docs.stopalert.discarded").length, 2);
+    assert.deepEqual(h.events("docs.stopalert.discarded").map((e) => e.fields.tripId).sort(), [closed.id, gone.id].sort());
+  }));
+
+test("stop phase: no device call is made when no trip has stops (temperature cycle cost unchanged)", () =>
+  withHarness(async (h) => {
+    h.trip(1, [cold("Vacuna")]);
+    await h.alerts.runOnce();
+    assert.equal(h.deviceCalls, 1);
+    assert.equal(h.rangeCalls.length, 0);
+  }));
+
+test("stop phase: shares the device list with the temperature cycle (one listDevices per run)", () =>
+  withHarness(async (h) => {
+    h.trip(1, [cold("Vacuna")]);
+    addDevice(h, 2);
+    stopTrip(h, 2);
+    await h.alerts.runOnce();
+    assert.equal(h.deviceCalls, 1);
+    assert.equal(h.rangeCalls.length, 1);
+  }));
+
+test("stop phase: at most 4 windows of 6 h per trip per cycle, then it resumes where it stopped", () =>
+  withHarness(async (h) => {
+    const trip = stopTrip(h, 1, [WKT_S], 30 * 60);
+    const start = h.clock - 30 * HOUR;
+    await h.alerts.runOnce();
+    assert.equal(h.rangeCalls.length, 4);
+    assert.equal(trackState(h, trip.id).readToMs, start + 24 * HOUR - 15 * MIN, "each window re-reads 5 minutes of the previous one");
+    assert.equal(h.rangeCalls[1]!.from, iso(start + 6 * HOUR - 5 * MIN), "windows overlap by 5 minutes");
+    await h.alerts.runOnce();
+    assert.equal(h.rangeCalls.length, 6, "two more windows reach now");
+    assert.equal(trackState(h, trip.id).readToMs, h.clock);
+  }));
+
+test("stop phase: a 30 s budget ends the phase and trips never evaluated go first next cycle", () =>
+  withHarness(async (h) => {
+    for (const id of [2, 3]) addDevice(h, id);
+    stopTrip(h, 1);
+    stopTrip(h, 2);
+    stopTrip(h, 3);
+    h.onRange = () => {
+      h.clock += 20_000;
+    };
+    await h.alerts.runOnce();
+    assert.deepEqual(h.rangeCalls.map((c) => c.deviceId), [1, 2], "the third read would start past the 30 s budget");
+    assert.equal(h.events("docs.stopalert.budget_exhausted").length, 1);
+    h.rangeCalls.length = 0;
+    await h.alerts.runOnce();
+    assert.equal(h.rangeCalls[0]!.deviceId, 3, "never evaluated first");
+    assert.deepEqual(h.rangeCalls.map((c) => c.deviceId), [3, 1], "then the least recently updated");
+  }));
+
+test("stop phase: auth and aborted errors rethrow to the cycle backoff, a transient error ends the phase, a protocol error skips the trip", async () => {
+  await withHarness(async (h) => {
+    stopTrip(h, 1);
+    h.rangeError = new AlertReaderError("auth", "x", "/api/positions", 401);
+    await h.alerts.runOnce();
+    assert.equal(h.events("docs.alerts.cycle.failed")[0]!.fields.kind, "auth");
+    assert.equal(h.timers.at(-1)!.ms, backoffMs("auth", 1));
+  });
+  await withHarness(async (h) => {
+    addDevice(h, 2);
+    stopTrip(h, 1);
+    stopTrip(h, 2);
+    h.rangeError = new AlertReaderError("transient", "x", "/api/positions");
+    await h.alerts.runOnce();
+    assert.equal(h.rangeCalls.length, 1, "the phase ended after the first transient failure");
+    assert.equal(h.events("docs.stopalert.read_failed").length, 1);
+    assert.equal(h.events("docs.alerts.cycle.failed").length, 0, "no cycle backoff for a transient stop read");
+  });
+  await withHarness(async (h) => {
+    addDevice(h, 2);
+    stopTrip(h, 1);
+    stopTrip(h, 2);
+    h.onRange = (deviceId) => {
+      h.rangeError = deviceId === 1 ? new AlertReaderError("protocol", "x", "/api/positions") : null;
+    };
+    await h.alerts.runOnce();
+    assert.deepEqual(h.rangeCalls.map((c) => c.deviceId), [1, 2], "the second trip is still evaluated");
+    assert.equal(h.events("docs.stopalert.read_failed")[0]!.fields.kind, "protocol");
+  });
+});
+
+test("stop phase: a trip with an unreadable saved state is skipped and its state is never reset", () =>
+  withHarness(async (h) => {
+    const trip = stopTrip(h, 1);
+    h.db.prepare("INSERT INTO trip_stop_alert_state(trip_id, state, progress, updated_at) VALUES (?, ?, ?, ?)").run(trip.id, "{not json", "null", iso(h.clock));
+    await h.alerts.runOnce();
+    assert.equal(h.rangeCalls.length, 0);
+    assert.equal(h.events("docs.stopalert.state_invalid").length, 1);
+    assert.equal((h.db.prepare("SELECT state FROM trip_stop_alert_state WHERE trip_id = ?").get(trip.id) as { state: string }).state, "{not json");
+  }));
+
+test("stop phase (W2): during catch-up the previous progress is kept; the progress is written once caught up", () =>
+  withHarness(async (h) => {
+    const trip = stopTrip(h, 1, [WKT_S], 30 * 60);
+    // The unit has been inside since 4 h ago (the stay is still open now).
+    h.fixes.set(1, [outside(30 * 60, h), inside(4 * 60, h), inside(2 * 60, h), inside(60, h), inside(2, h)]);
+    await h.alerts.runOnce();
+    assert.equal(progressOfTrip(h, trip.id), undefined, "first catch-up: no previous progress, so none is invented");
+    assert.equal(trackState(h, trip.id).readToMs < h.clock, true);
+
+    await h.alerts.runOnce();
+    const caught = progressOfTrip(h, trip.id)!;
+    assert.equal((caught.progress as { stops: { status: string }[] }).stops[0]!.status, "inside");
+
+    // Edit the area: the tracker rebuilds from startedAt and needs several cycles to catch up again.
+    h.db.prepare("UPDATE trip_stops SET area = ? WHERE trip_id = ?").run(WKT_S_BIG, trip.id);
+    h.advance(1);
+    await h.alerts.runOnce();
+    const state = trackState(h, trip.id);
+    assert.equal(state.readToMs < h.clock, true, "still catching up after the rebuild");
+    assert.equal(h.events("docs.stopalert.rebuilt").length, 1);
+    assert.deepEqual(progressOfTrip(h, trip.id), caught, "the previous progress is neither regressed nor re-stamped");
+
+    await h.alerts.runOnce();
+    const after = progressOfTrip(h, trip.id)!;
+    assert.equal((after.progress as { stops: { status: string }[] }).stops[0]!.status, "inside");
+    assert.equal(after.updatedAt, iso(h.clock));
+  }));
+
+test("stop phase: marks survive a plan rebuild and an edited startedAt", () =>
+  withHarness(async (h) => {
+    const trip = stopTrip(h, 1);
+    h.fixes.set(1, [outside(60, h), inside(30, h), inside(25, h), inside(20, h)]);
+    await h.alerts.runOnce();
+    const key = String(trip.stops[0]!.id);
+    const before = trackState(h, trip.id).marks[key]!;
+    assert.equal(before.arrival!.how, "silent");
+    // Edit the start 10 minutes earlier: the fingerprint is the same but the tracker must rebuild.
+    h.db.prepare("UPDATE trips SET started_at = ? WHERE id = ?").run(iso(h.clock - 70 * MIN), trip.id);
+    h.advance(1);
+    await h.alerts.runOnce();
+    const state = trackState(h, trip.id);
+    assert.equal(state.acc.startMs, h.clock - 71 * MIN);
+    assert.deepEqual(state.marks[key], before);
+    assert.equal(h.events("docs.stopalert.rebuilt").length, 1);
+  }));
+
+test("stop phase (W3): a stop-phase auth failure never suppresses the temperature drain", () =>
+  withHarness(async (h) => {
+    const trip = h.trip(1, [cold("Vacuna")]);
+    h.reading(1, 10);
+    await h.alerts.runOnce();
+    h.advance(5);
+    h.reading(1, 10);
+    h.sendError = new MailError({ code: "ETIMEDOUT" });
+    await h.alerts.runOnce();
+    assert.equal(h.store.alerts.outboxForTrip(trip.id).length, 1, "the excursion mail is waiting in the outbox");
+    assert.equal(h.mails.length, 0);
+
+    h.sendError = null;
+    addDevice(h, 2);
+    stopTrip(h, 2);
+    h.rangeError = new AlertReaderError("auth", "x", "/api/positions", 401);
+    h.advance(2);
+    h.reading(1, 10);
+    await h.alerts.runOnce();
+    assert.equal(h.events("docs.alerts.cycle.failed").some((e) => e.fields.kind === "auth"), true);
+    assert.equal(h.store.alerts.outboxForTrip(trip.id).length, 0, "the drain ran in finally");
+    assert.equal(h.mails.length, 1);
+  }));
+
+test("stop phase: temperature behavior is unchanged when the same trip also has stops", () =>
+  withHarness(async (h) => {
+    const t = h.trip(1, [cold("Vacuna")]);
+    h.store.trips.addStops(t.id, [{ geofenceId: 500, name: "A", area: WKT_S, shape: null }], 9, new Date(h.clock));
+    h.reading(1, 10);
+    await h.alerts.runOnce();
+    h.advance(5);
+    h.reading(1, 10);
+    await h.alerts.runOnce();
+    assert.equal(h.mails.length, 1);
+    assert.match(h.mails[0]!.subject, /Temperatura fuera de rango/);
+    assert.equal(h.state(t.id).counted, 1);
+    assert.equal(stopOutboxCount(h), 0);
+  }));
+
+test("stop phase (R18): logs carry ids and counts only, never addresses, tokens or coordinates", () =>
+  withHarness(async (h) => {
+    const trip = stopTrip(h, 1);
+    h.fixes.set(1, [outside(60, h), inside(20, h), inside(10, h)]);
+    await h.alerts.runOnce();
+    h.db.prepare("UPDATE trip_stops SET area = ? WHERE trip_id = ?").run(WKT_S_BIG, trip.id);
+    h.advance(1);
+    await h.alerts.runOnce();
+    const dump = JSON.stringify(h.logs);
+    assert.ok(h.logs.some((l) => l.event.startsWith("docs.stopalert.")));
+    for (const leak of ["a@x.com", "-34.6", "-58.38", "CIRCLE"]) assert.ok(!dump.includes(leak), leak);
+  }));
