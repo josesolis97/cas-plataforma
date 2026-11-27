@@ -201,3 +201,29 @@ test("stop outbox: due rows in id order, per-trip order, failure bookkeeping, de
   a.deleteOutbox(due[0]!.id);
   assert.equal(outboxCount(db), 1);
 });
+
+test("discardPendingOutbox deletes every pending stop mail and returns the row count", () => {
+  const { s, a, db } = mk();
+  const t = openTrip(s);
+  const u = openTrip(s, 2);
+  a.enqueue(row(t.id, "k1"));
+  a.enqueue(row(t.id, "k2", { kind: "stop_departure" }));
+  a.enqueue(row(u.id, "k3"));
+
+  assert.equal(a.discardPendingOutbox(), 3);
+  assert.equal(outboxCount(db), 0);
+  assert.equal(a.discardPendingOutbox(), 0);
+});
+
+test("discardStaleOutbox deletes only the rows whose stop is no longer in the plan of their trip and returns trip and stop ids", () => {
+  const { s, a, db } = mk();
+  const t = s.trips.open({ deviceId: 1, startedAt: START, userId: 9, stops: [{ geofenceId: 1, name: "A", area: "CIRCLE (-34.6 -58.38, 100)", shape: null }, { geofenceId: 2, name: "B", area: "CIRCLE (-34.7 -58.38, 100)", shape: null }] } as never, NOW);
+  const [a1, b1] = t.stops;
+  a.enqueue(row(t.id, "kA", { stopId: a1!.id }));
+  a.enqueue(row(t.id, "kB", { stopId: b1!.id }));
+  db.prepare("DELETE FROM trip_stops WHERE id = ?").run(b1!.id);
+
+  assert.deepEqual(a.discardStaleOutbox(), [{ tripId: t.id, stopId: b1!.id }]);
+  assert.deepEqual(a.outboxForTrip(t.id).map((r) => r.dedupeKey), ["kA"]);
+  assert.deepEqual(a.discardStaleOutbox(), []);
+});

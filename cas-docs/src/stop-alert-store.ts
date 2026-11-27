@@ -226,6 +226,26 @@ export class StopAlertStore {
     this.db.prepare("DELETE FROM trip_stop_outbox WHERE id = ?").run(id);
   }
 
+  /** Kill switch: deletes every pending stop mail so turning the switch back on never sends stale queued mail. Returns the count. */
+  discardPendingOutbox(): number {
+    return Number(this.db.prepare("DELETE FROM trip_stop_outbox").run().changes);
+  }
+
+  /** R13: deletes the pending mails of stops that are no longer in the plan of their trip; returns their trip and stop ids. */
+  discardStaleOutbox(): { tripId: number; stopId: number }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT o.id, o.trip_id, o.stop_id FROM trip_stop_outbox o
+         WHERE NOT EXISTS (SELECT 1 FROM trip_stops p WHERE p.id = o.stop_id AND p.trip_id = o.trip_id) ORDER BY o.id`,
+      )
+      .all() as unknown as { id: number; trip_id: number; stop_id: number }[];
+    if (rows.length === 0) return [];
+    this.tx(() => {
+      for (const r of rows) this.db.prepare("DELETE FROM trip_stop_outbox WHERE id = ?").run(r.id);
+    });
+    return rows.map((r) => ({ tripId: r.trip_id, stopId: r.stop_id }));
+  }
+
   isTripOpen(tripId: number): boolean {
     return this.db.prepare("SELECT 1 FROM trips WHERE id = ? AND closed_at IS NULL").get(tripId) !== undefined;
   }

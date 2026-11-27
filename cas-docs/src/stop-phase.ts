@@ -47,6 +47,11 @@ function readFailed(log: LogFn, tripId: number | null, error: unknown): void {
   log("warn", "docs.stopalert.read_failed", fields);
 }
 
+/** R13: a mail whose stop left the plan after it was queued is never sent. Ids only in the log. */
+export function discardRemovedStopMails(store: StopAlertStore, log: LogFn): void {
+  for (const { tripId, stopId } of store.discardStaleOutbox()) log("info", "docs.stopalert.discarded", { tripId, stopId, reason: "stop_removed" });
+}
+
 /**
  * Stop phase of the alert cycle: for every open trip with planned stops, fold the new positions into the persisted
  * tracker, mark the first-visit events, enqueue their emails (when enabled and the device has recipients) and save the
@@ -55,7 +60,13 @@ function readFailed(log: LogFn, tripId: number | null, error: unknown): void {
 export async function runStopPhase(deps: StopPhaseDeps): Promise<void> {
   const { store, log } = deps;
   const phaseStartMs = deps.now();
+  if (!deps.emailsOn) {
+    // Kill switch (R12): mails queued while it was on must not go out later, so they are dropped, not kept.
+    const count = store.discardPendingOutbox();
+    if (count > 0) log("info", "docs.stopalert.discarded", { count, reason: "emails_off" });
+  }
   for (const tripId of store.discardOrphans()) log("info", "docs.stopalert.discarded", { tripId, reason: "closed_or_deleted" });
+  discardRemovedStopMails(store, log);
   const trips = store.openTripsForStops();
   if (trips.length === 0) return;
 
