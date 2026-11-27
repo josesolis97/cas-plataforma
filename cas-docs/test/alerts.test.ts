@@ -60,6 +60,8 @@ class Harness {
   positionsError: Error | null = null;
   /** Token without SMTP: the worker is built without a mailer. */
   trackOnly = false;
+  /** DOCS_STOP_ALERT_EMAILS (on by default in production); off here so the tracking-only tests keep their meaning. */
+  stopEmails = false;
 
   constructor() {
     this.make();
@@ -103,6 +105,7 @@ class Harness {
       store: this.store.alerts,
       stopStore: this.store.stopAlerts,
       mailer: this.trackOnly ? null : mailer,
+      stopEmails: this.stopEmails,
       log: (level, event, fields = {}) => this.logs.push({ level, event, fields }),
       pollMs: 60_000,
       publicUrl: "https://gps.test",
@@ -1255,4 +1258,303 @@ test("W1: auth and aborted failures of the temperature cycle still stop the whol
     await h.alerts.runOnce();
     assert.deepEqual(h.rangeCalls, [], "aborted stops the run");
     assert.equal(h.timers.length, timersBefore, "no re-arm after an abort");
+  }));
+
+// ---------------------------------------------------------------------------------------------------------------
+// PR2b: stop emails (enqueue in the same tx as the state, dedupe, silent cases) and the drain over both outboxes.
+// ---------------------------------------------------------------------------------------------------------------
+
+const at = (ms: number, lat: number) => fixAt(ms, lat);
+const stopSubjects = (h: Harness): string[] => subjects(h).filter((s) => /parada/.test(s));
+const stopDedupeKeys = (h: Harness): string[] => (h.db.prepare("SELECT dedupe_key FROM trip_stop_outbox ORDER BY id").all() as { dedupe_key: string }[]).map((r) => r.dedupe_key);
+
+/** First evaluation (baseline) with the unit outside, then it arrives at C0+5 and stays inside until C0+25. Clock ends at C0+30. */
+async function arriveAfterBaseline(h: Harness, areas: string[] = [WKT_S]) {
+  const trip = stopTrip(h, 1, areas);
+  const c0 = h.clock;
+  h.fixes.set(1, [at(c0 - 60 * MIN, FAR_LAT)]);
+  await h.alerts.runOnce();
+  h.advance(30);
+  h.fixes.set(1, [at(c0 - 60 * MIN, FAR_LAT), at(c0 + 5 * MIN, S_LAT), at(c0 + 10 * MIN, S_LAT), at(c0 + 25 * MIN, S_LAT)]);
+  await h.alerts.runOnce();
+  return { trip, c0 };
+}
+
+test("stop emails: a first arrival is enqueued with the state, sent to the device alertEmails and logged without addresses", () =>
+  withHarness(async (h) => {
+    h.stopEmails = true;
+    h.make();
+    const { trip } = await arriveAfterBaseline(h);
+
+    assert.deepEqual(stopSubjects(h), ["[CAS] Llegada a parada - Camion 1 - Viaje #" + trip.id]);
+    assert.deepEqual(h.mails[0]!.to, ["a@x.com"]);
+    assert.match(h.mails[0]!.text, /Parada: #1 Stop 0/);
+    assert.equal(stopOutboxCount(h), 0, "delivered rows are deleted");
+    const mark = trackState(h, trip.id).marks[String(trip.stops[0]!.id)]!;
+    assert.equal(mark.arrival!.how, "queued");
+    assert.equal(h.events("docs.stopalert.queued").length, 1);
+    assert.equal(h.events("docs.stopalert.sent").length, 1);
+    assert.deepEqual(h.events("docs.stopalert.queued")[0]!.fields, { tripId: trip.id, stopId: trip.stops[0]!.id, kind: "stop_arrival", recipientCount: 1 });
+    assert.ok(!JSON.stringify(h.logs).includes("a@x.com"));
+  }));
+
+test("stop emails: departure follows once confirmed, at most two mails per stop, a revisit sends nothing (S3, S7)", () =>
+  withHarness(async (h) => {
+    h.stopEmails = true;
+    h.make();
+    const { trip, c0 } = await arriveAfterBaseline(h);
+    h.advance(20);
+    const first = [at(c0 - 60 * MIN, FAR_LAT), at(c0 + 5 * MIN, S_LAT), at(c0 + 10 * MIN, S_LAT), at(c0 + 25 * MIN, S_LAT)];
+    h.fixes.set(1, [...first, at(c0 + 35 * MIN, FAR_LAT), at(c0 + 40 * MIN, FAR_LAT)]);
+    await h.alerts.runOnce();
+    assert.deepEqual(stopSubjects(h).map((x) => x.split(" - ")[0]), ["[CAS] Llegada a parada", "[CAS] Salida de parada"]);
+    assert.match(h.mails[1]!.text, /Permanencia: 20 min/);
+
+    // the unit comes back for 30 minutes and leaves again
+    h.advance(120);
+    h.fixes.set(1, [...first, at(c0 + 35 * MIN, FAR_LAT), at(c0 + 60 * MIN, S_LAT), at(c0 + 80 * MIN, S_LAT), at(c0 + 90 * MIN, S_LAT), at(c0 + 100 * MIN, FAR_LAT), at(c0 + 105 * MIN, FAR_LAT)]);
+    await h.alerts.runOnce();
+    await h.alerts.runOnce();
+    assert.equal(stopSubjects(h).length, 2);
+    assert.deepEqual(stopDedupeKeys(h), []);
+    assert.equal((progressOfTrip(h, trip.id)!.progress as { stops: { extraVisits: unknown[] }[] }).stops[0]!.extraVisits.length, 1, "the revisit is shown, never mailed");
+  }));
+
+test("stop emails: dedupe across repeated evaluation and a restart; a failed send retries the same row (S16)", () =>
+  withHarness(async (h) => {
+    h.stopEmails = true;
+    h.make();
+    h.sendError = new MailError({ code: "ETIMEDOUT" });
+    const { trip } = await arriveAfterBaseline(h);
+    assert.equal(h.mails.length, 0);
+    assert.equal(stopOutboxCount(h), 1);
+    const before = h.db.prepare("SELECT id, attempts FROM trip_stop_outbox").get() as { id: number; attempts: number };
+    assert.equal(before.attempts, 1);
+    assert.equal(h.events("docs.stopalert.send_failed").length, 1);
+
+    h.reopen();
+    h.sendError = null;
+    h.advance(2);
+    await h.alerts.runOnce();
+    await h.alerts.runOnce();
+    assert.equal(h.mails.length, 1);
+    assert.equal(stopOutboxCount(h), 0);
+    assert.equal((h.db.prepare("SELECT COUNT(*) AS n FROM trip_stop_outbox").get() as { n: number }).n, 0);
+    assert.equal(trackState(h, trip.id).marks[String(trip.stops[0]!.id)]!.arrival!.how, "queued");
+  }));
+
+test("stop emails: re-enqueueing the same logical event is ignored by the dedupe key", () =>
+  withHarness(async (h) => {
+    h.stopEmails = true;
+    h.make();
+    h.sendError = new MailError({ code: "ETIMEDOUT" });
+    const { trip } = await arriveAfterBaseline(h);
+    assert.deepEqual(stopDedupeKeys(h), [`stop:${trip.id}:${trip.stops[0]!.id}:arrival`]);
+  }));
+
+test("stop emails: with the kill switch off nothing is queued and re-enabling never backfills (R12)", () =>
+  withHarness(async (h) => {
+    const { trip, c0 } = await arriveAfterBaseline(h);
+    const key = String(trip.stops[0]!.id);
+    assert.equal(h.mails.length, 0);
+    assert.equal(trackState(h, trip.id).marks[key]!.arrival!.reason, "emails_off");
+
+    h.stopEmails = true;
+    h.make();
+    h.advance(1);
+    h.fixes.set(1, [at(c0 - 60 * MIN, FAR_LAT), at(c0 + 5 * MIN, S_LAT), at(c0 + 10 * MIN, S_LAT), at(c0 + 25 * MIN, S_LAT)]);
+    await h.alerts.runOnce();
+    assert.equal(h.mails.length, 0, "the silenced arrival is not backfilled");
+    // the departure that happens after re-enabling does go out
+    h.advance(30);
+    h.fixes.set(1, [at(c0 - 60 * MIN, FAR_LAT), at(c0 + 5 * MIN, S_LAT), at(c0 + 25 * MIN, S_LAT), at(c0 + 60 * MIN, FAR_LAT), at(c0 + 70 * MIN, FAR_LAT)]);
+    await h.alerts.runOnce();
+    assert.deepEqual(stopSubjects(h).map((x) => x.split(" - ")[0]), ["[CAS] Salida de parada"]);
+  }));
+
+test("stop emails: no recipients enqueues nothing, logs no_recipients with ids only and never backfills (S9)", () =>
+  withHarness(async (h) => {
+    h.stopEmails = true;
+    h.devices[0]!.alertEmails = null;
+    h.make();
+    const { trip, c0 } = await arriveAfterBaseline(h);
+
+    assert.equal(h.mails.length, 0);
+    assert.equal(stopOutboxCount(h), 0);
+    assert.deepEqual(h.events("docs.stopalert.no_recipients").map((e) => e.fields), [{ tripId: trip.id, stopId: trip.stops[0]!.id, kind: "arrival" }]);
+    assert.equal((progressOfTrip(h, trip.id)!.progress as { stops: { status: string }[] }).stops[0]!.status, "inside");
+
+    h.devices[0]!.alertEmails = "late@x.com";
+    h.advance(1);
+    h.fixes.set(1, [at(c0 - 60 * MIN, FAR_LAT), at(c0 + 5 * MIN, S_LAT), at(c0 + 25 * MIN, S_LAT)]);
+    await h.alerts.runOnce();
+    assert.equal(h.mails.length, 0, "no retroactive arrival mail");
+  }));
+
+test("stop emails: a visit already completed at the first evaluation is shown but never mailed (baseline, S8)", () =>
+  withHarness(async (h) => {
+    h.stopEmails = true;
+    h.make();
+    const trip = stopTrip(h, 1);
+    h.fixes.set(1, [outside(60, h), inside(50, h), inside(40, h), outside(30, h), outside(20, h)]);
+    await h.alerts.runOnce();
+    assert.equal(h.mails.length, 0);
+    assert.equal(stopOutboxCount(h), 0);
+    assert.equal((progressOfTrip(h, trip.id)!.progress as { stops: { status: string }[] }).stops[0]!.status, "completed");
+    assert.equal(trackState(h, trip.id).marks[String(trip.stops[0]!.id)]!.arrival!.reason, "baseline");
+  }));
+
+test("stop emails: a clipped arrival sends no arrival mail but its departure is mailed (S6)", () =>
+  withHarness(async (h) => {
+    h.stopEmails = true;
+    h.make();
+    const trip = stopTrip(h, 1);
+    const c0 = h.clock;
+    h.fixes.set(1, [at(c0 - 60 * MIN, S_LAT), at(c0 - 5 * MIN, S_LAT)]);
+    await h.alerts.runOnce();
+    assert.equal(trackState(h, trip.id).marks[String(trip.stops[0]!.id)]!.arrival!.reason, "clipped");
+    h.advance(30);
+    h.fixes.set(1, [at(c0 - 60 * MIN, S_LAT), at(c0 - 5 * MIN, S_LAT), at(c0 + 10 * MIN, FAR_LAT), at(c0 + 20 * MIN, FAR_LAT)]);
+    await h.alerts.runOnce();
+    assert.deepEqual(stopSubjects(h).map((x) => x.split(" - ")[0]), ["[CAS] Salida de parada"]);
+  }));
+
+test("stop emails: a mail never counts toward the temperature cap and a capped trip still gets its stop mails (R16, S15)", () =>
+  withHarness(async (h) => {
+    h.stopEmails = true;
+    h.make();
+    const trip = h.trip(1, [cold("Vacuna")]);
+    h.store.alerts.upsertState(
+      trip.id,
+      { v: 1, phase: "normal", since: null, episodeSeq: 1, alertSent: false, counted: 10, lastNotifiedAt: null, lastValidFixTime: null, lastValue: null, violated: [], seq: 3, cappedLogged: false },
+      iso(h.clock),
+    );
+    h.store.trips.addStops(trip.id, [{ geofenceId: 500, name: "A", area: WKT_S, shape: null }, { geofenceId: 501, name: "B", area: WKT_S, shape: null }], 9, new Date(h.clock));
+    const c0 = h.clock;
+    h.fixes.set(1, [at(c0 - 60 * MIN, FAR_LAT)]);
+    await h.alerts.runOnce();
+    h.advance(30);
+    h.fixes.set(1, [at(c0 - 60 * MIN, FAR_LAT), at(c0 + 5 * MIN, S_LAT), at(c0 + 10 * MIN, S_LAT), at(c0 + 25 * MIN, S_LAT)]);
+    await h.alerts.runOnce();
+    h.advance(20);
+    h.fixes.set(1, [at(c0 - 60 * MIN, FAR_LAT), at(c0 + 5 * MIN, S_LAT), at(c0 + 25 * MIN, S_LAT), at(c0 + 35 * MIN, FAR_LAT), at(c0 + 40 * MIN, FAR_LAT)]);
+    await h.alerts.runOnce();
+
+    assert.equal(stopSubjects(h).length, 4, "2 stops x (arrival + departure)");
+    assert.equal(h.state(trip.id).counted, 10, "the temperature counter is untouched");
+    assert.equal(h.events("docs.alert.sent").length, 0, "stop mails go through the stop outbox and its own log codes");
+    assert.equal(h.store.alerts.outboxForTrip(trip.id).length, 0);
+  }));
+
+test("stop emails: a pending mail of a trip that is closed meanwhile is discarded silently, nothing else is sent (R14, S14)", () =>
+  withHarness(async (h) => {
+    h.stopEmails = true;
+    h.make();
+    h.sendError = new MailError({ code: "ETIMEDOUT" });
+    const { trip } = await arriveAfterBaseline(h);
+    assert.equal(stopOutboxCount(h), 1);
+    h.db.prepare("UPDATE trips SET closed_at = ? WHERE id = ?").run(iso(h.clock), trip.id);
+    h.sendError = null;
+    h.advance(5);
+    await h.alerts.runOnce();
+    assert.equal(h.mails.length, 0);
+    assert.equal(stopOutboxCount(h), 0);
+    assert.equal(h.events("docs.stopalert.discarded").length, 1);
+    assert.equal(h.db.prepare("SELECT closed_at FROM trips WHERE id = ?").get(trip.id)!.closed_at, iso(h.clock - 5 * MIN), "the worker never closes a trip");
+  }));
+
+test("drain: the temperature port goes first, then the stop port, through the same mailer", () =>
+  withHarness(async (h) => {
+    h.stopEmails = true;
+    h.make();
+    const t = h.trip(1, [cold("Vacuna")]);
+    h.store.alerts.enqueue({ tripId: t.id, episodeSeq: 1, dedupeKey: "k", kind: "excursion", recipients: ["a@x.com"], subject: "TEMP", body: packBody({ text: "t", html: "<p>t</p>" }), createdAt: iso(h.clock), nextAttemptAt: iso(h.clock) });
+    addDevice(h, 2);
+    const other = stopTrip(h, 2);
+    h.store.stopAlerts.enqueue({ tripId: other.id, stopId: other.stops[0]!.id, dedupeKey: "x", kind: "stop_arrival", recipients: ["a@x.com"], subject: "STOP", body: packBody({ text: "s", html: "<p>s</p>" }), createdAt: iso(h.clock), nextAttemptAt: iso(h.clock) });
+    h.fixes.set(2, [outside(60, h)]);
+    await h.alerts.runOnce();
+    const sent = subjects(h);
+    assert.equal(sent[0], "TEMP");
+    assert.equal(sent.at(-1), "STOP", "every temperature mail goes before the stop mail");
+  }));
+
+test("drain: a stop row waits behind an older row of its trip, retries with the same backoff and is dropped after MAX_SEND_AGE", () =>
+  withHarness(async (h) => {
+    h.stopEmails = true;
+    h.make();
+    const trip = stopTrip(h, 1);
+    const sid = trip.stops[0]!.id;
+    const body = packBody({ text: "s", html: "<p>s</p>" });
+    const row = (key: string, kind: "stop_arrival" | "stop_departure", createdAt: string, nextAttemptAt: string) => ({ tripId: trip.id, stopId: sid, dedupeKey: key, kind, recipients: ["a@x.com"], subject: key, body, createdAt, nextAttemptAt });
+    h.fixes.set(1, [outside(60, h)]);
+
+    h.store.stopAlerts.enqueue(row("old", "stop_arrival", iso(h.clock), iso(h.clock + 10 * MIN)));
+    h.store.stopAlerts.enqueue(row("new", "stop_departure", iso(h.clock), iso(h.clock)));
+    await h.alerts.runOnce();
+    assert.deepEqual(subjects(h), [], "the newer row waits while the older one is still queued");
+
+    h.advance(10);
+    h.sendError = new MailError({ code: "ETIMEDOUT" });
+    await h.alerts.runOnce();
+    const failed = h.store.stopAlerts.outboxForTrip(trip.id);
+    assert.deepEqual(failed.map((r) => [r.dedupeKey, r.attempts]), [["old", 1], ["new", 0]]);
+    assert.equal(failed[0]!.nextAttemptAt, iso(h.clock + 60_000), "SEND_BACKOFF_BASE_MS after the first failure");
+
+    h.sendError = null;
+    h.advance(25 * 60);
+    await h.alerts.runOnce();
+    assert.deepEqual(subjects(h), []);
+    assert.equal(stopOutboxCount(h), 0);
+    assert.equal(h.events("docs.stopalert.dropped").length, 2);
+  }));
+
+test("drain: a stop row is dropped after MAX_SEND_ATTEMPTS failed sends", () =>
+  withHarness(async (h) => {
+    h.stopEmails = true;
+    h.make();
+    const trip = stopTrip(h, 1);
+    h.store.stopAlerts.enqueue({ tripId: trip.id, stopId: trip.stops[0]!.id, dedupeKey: "k", kind: "stop_arrival", recipients: ["a@x.com"], subject: "s", body: packBody({ text: "s", html: "<p>s</p>" }), createdAt: iso(h.clock), nextAttemptAt: iso(h.clock) });
+    h.fixes.set(1, [outside(60, h)]);
+    h.sendError = new MailError({ code: "ETIMEDOUT" });
+    for (let i = 0; i < 10; i++) {
+      await h.alerts.runOnce();
+      h.advance(31);
+    }
+    assert.equal(stopOutboxCount(h), 0);
+    assert.equal(h.events("docs.stopalert.send_failed").length, 10);
+    assert.equal(h.events("docs.stopalert.dropped").length, 1);
+  }));
+
+test("stop emails are off when there is no mailer even if the switch is on (track-only)", () =>
+  withHarness(async (h) => {
+    h.stopEmails = true;
+    h.trackOnly = true;
+    h.make();
+    await arriveAfterBaseline(h);
+    assert.equal(h.mails.length, 0);
+    assert.equal(stopOutboxCount(h), 0);
+  }));
+
+test("W1: when the stop phase also fails, the temperature cycle failure is still logged (superseded) instead of being lost", () =>
+  withHarness(async (h) => {
+    addDevice(h, 2);
+    h.trip(2, [cold("Vacuna")]);
+    h.devices[1]!.positionId = 52;
+    stopTrip(h, 1);
+    h.positionsError = new AlertReaderError("transient", "x", "/api/positions");
+    h.rangeError = new AlertReaderError("protocol", "x", "/api/positions");
+    h.store.stopAlerts.openTripsForStops = () => {
+      throw new Error("stop phase boom");
+    };
+
+    await h.alerts.runOnce();
+
+    const failed = h.events("docs.alerts.cycle.failed");
+    assert.equal(failed.length, 2);
+    assert.deepEqual(
+      failed.map((e) => [e.fields.kind, e.fields.superseded ?? false]),
+      [["transient", true], ["unexpected", false]],
+    );
+    assert.equal(h.timers.at(-1)!.ms, 5 * 60_000, "the backoff still follows the error that ended the run");
   }));

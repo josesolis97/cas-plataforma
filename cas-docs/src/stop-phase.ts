@@ -1,6 +1,7 @@
-import { parseRecipients } from "./alert-email";
+import { packBody, parseRecipients } from "./alert-email";
 import { AlertReaderError, type AlertDevice, type AlertReader } from "./alert-reader";
 import type { LogFn } from "./log";
+import { renderStopEmail } from "./stop-alert-email";
 import type { StopAlertStore, StopTrip } from "./stop-alert-store";
 import { advance, detect, nextRange, progressOf, reconcilePlan, type StopTrackState } from "./stop-alerts";
 
@@ -17,6 +18,10 @@ export interface StopPhaseDeps {
   log: LogFn;
   now: () => number;
   halted: () => boolean;
+  /** Stop emails enabled: DOCS_STOP_ALERT_EMAILS is not off and SMTP is configured. Off: events are silent (never backfilled). */
+  emailsOn: boolean;
+  publicUrl: string;
+  tz: string;
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -44,8 +49,8 @@ function readFailed(log: LogFn, tripId: number | null, error: unknown): void {
 
 /**
  * Stop phase of the alert cycle: for every open trip with planned stops, fold the new positions into the persisted
- * tracker, mark the first-visit events and save the state and the derived progress. This slice never enqueues or sends
- * email (`emailsOn` is false, so events are marked silent). Logs carry ids and counts only.
+ * tracker, mark the first-visit events, enqueue their emails (when enabled and the device has recipients) and save the
+ * state, the progress and the new mail rows in one transaction. Logs carry ids and counts only.
  */
 export async function runStopPhase(deps: StopPhaseDeps): Promise<void> {
   const { store, log } = deps;
@@ -70,8 +75,9 @@ export async function runStopPhase(deps: StopPhaseDeps): Promise<void> {
       return;
     }
     try {
-      const hasRecipients = parseRecipients(devices.get(trip.deviceId)?.alertEmails ?? null).valid.length > 0;
-      if ((await evaluateTrip(deps, trip, hasRecipients, phaseStartMs)) === "end") return;
+      const device = devices.get(trip.deviceId);
+      const recipients = parseRecipients(device?.alertEmails ?? null).valid;
+      if ((await evaluateTrip(deps, trip, { recipients, unitName: device?.name || `Unidad ${trip.deviceId}` }, phaseStartMs)) === "end") return;
     } catch (error) {
       if (rethrows(error)) throw error;
       // Ids and the error class only: a message may carry data from the row.
@@ -80,7 +86,7 @@ export async function runStopPhase(deps: StopPhaseDeps): Promise<void> {
   }
 }
 
-async function evaluateTrip(deps: StopPhaseDeps, trip: StopTrip, hasRecipients: boolean, phaseStartMs: number): Promise<"continue" | "end"> {
+async function evaluateTrip(deps: StopPhaseDeps, trip: StopTrip, unit: { recipients: string[]; unitName: string }, phaseStartMs: number): Promise<"continue" | "end"> {
   const { store, log } = deps;
   const nowMs = deps.now();
   const saved = store.readState(trip.id);
@@ -116,16 +122,58 @@ async function evaluateTrip(deps: StopPhaseDeps, trip: StopTrip, hasRecipients: 
   }
 
   // Windows folded before a failure are kept: the marks and the cursor are saved either way.
-  const { state: detected } = detect(state, { emailsOn: false, hasRecipients, nowMs });
+  const { state: detected, events } = detect(state, { emailsOn: deps.emailsOn, hasRecipients: unit.recipients.length > 0, nowMs });
+  const silenced: { stopId: number; kind: "arrival" | "departure"; reason: string | undefined }[] = [];
   for (const [stopId, mark] of Object.entries(detected.marks)) {
     for (const kind of ["arrival", "departure"] as const) {
       const handled = mark[kind];
-      if (handled && !state.marks[stopId]?.[kind]) log("info", "docs.stopalert.silenced", { tripId: trip.id, stopId: Number(stopId), kind, reason: handled.reason });
+      if (handled && handled.how === "silent" && !state.marks[stopId]?.[kind]) silenced.push({ stopId: Number(stopId), kind, reason: handled.reason });
     }
   }
+  const mails = events.flatMap((event) => {
+    const stop = trip.stops.find((p) => p.id === event.stopId);
+    if (!stop) return [];
+    const mail = renderStopEmail({
+      kind: event.kind,
+      unitName: unit.unitName,
+      deviceId: trip.deviceId,
+      trip: { id: trip.id, startedAt: trip.startedAt },
+      stop: { position: stop.position, name: stop.name, remitos: stop.remitos },
+      arrivalMs: event.arrivalMs,
+      departureMs: event.departureMs,
+      publicUrl: deps.publicUrl,
+      tz: deps.tz,
+    });
+    return [{ event, mail }];
+  });
   // W2: the progress is overwritten only once the fold caught up; while catching up the previous one stays.
   const caughtUp = nextRange(detected, nowMs) === null;
-  store.tx(() => store.upsert(trip.id, detected, caughtUp ? progressOf(detected) : undefined, iso(nowMs)));
+  // One transaction: the marks that say "queued" and the mail rows exist together or not at all. The dedupe key keeps a
+  // logical event to one row even if it were evaluated twice.
+  const queued = store.tx(() => {
+    const out = mails.map(({ event, mail }) =>
+      store.enqueue({
+        tripId: trip.id,
+        stopId: event.stopId,
+        dedupeKey: `stop:${trip.id}:${event.stopId}:${event.kind}`,
+        kind: event.kind === "arrival" ? "stop_arrival" : "stop_departure",
+        recipients: unit.recipients,
+        subject: mail.subject,
+        body: packBody(mail),
+        createdAt: iso(nowMs),
+        nextAttemptAt: iso(nowMs),
+      }),
+    );
+    store.upsert(trip.id, detected, caughtUp ? progressOf(detected) : undefined, iso(nowMs));
+    return out;
+  });
+  mails.forEach(({ event }, i) => {
+    if (queued[i]) log("info", "docs.stopalert.queued", { tripId: trip.id, stopId: event.stopId, kind: event.kind === "arrival" ? "stop_arrival" : "stop_departure", recipientCount: unit.recipients.length });
+  });
+  for (const { stopId, kind, reason } of silenced) {
+    if (reason === "no_recipients") log("warn", "docs.stopalert.no_recipients", { tripId: trip.id, stopId, kind });
+    else log("info", "docs.stopalert.silenced", { tripId: trip.id, stopId, kind, reason });
+  }
 
   if (failure !== null) {
     if (rethrows(failure)) throw failure;
