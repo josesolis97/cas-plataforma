@@ -1,128 +1,143 @@
 # cas-docs
 
-Documents, expiries and trips/remitos service behind `/docs-api`.
+Servicio de documentos, vencimientos y viajes/remitos detrás de `/docs-api`.
 
-## Trips access (`casTrips`)
+## Acceso a viajes (`casTrips`)
 
-Every trip, remito, stop and remito-file route requires the Traccar user attribute `casTrips`.
+Toda ruta de viajes, remitos, paradas y archivos de remito requiere el atributo de usuario de Traccar `casTrips`.
 
-- Enabled only by boolean `true` or a string that trims and lowercases to `"true"`. `"1"`, `"yes"`, `false`, absent: disabled.
-- No administrator bypass. Document and expiry routes are unaffected.
-- Check order: known route, same-origin, session (401), `casTrips` (403 `trips_forbidden`), readonly (403 `readonly`), device visibility.
-  The gate runs before any lookup, so a refused user cannot tell whether a trip, remito or device exists.
-- The attribute is only read, never written.
+- Se habilita solo con el booleano `true` o con un texto que, sin espacios y en minúsculas, sea `"true"`. `"1"`, `"yes"`,
+  `false` o ausente: deshabilitado.
+- No hay excepción para administradores. Las rutas de documentos y vencimientos no se ven afectadas.
+- Orden de verificación: ruta conocida, mismo origen, sesión (401), `casTrips` (403 `trips_forbidden`), solo lectura
+  (403 `readonly`), visibilidad del dispositivo.
+  La verificación se ejecuta antes de cualquier búsqueda, por lo que un usuario rechazado no puede saber si un viaje,
+  remito o dispositivo existe.
+- El atributo solo se lee, nunca se escribe.
 
-### Staleness
+### Desactualización
 
-The flag comes from the session user held in the session cache (default TTL 10 s). Granting or revoking it for READS takes
-effect within one TTL. Mutations resolve the session fresh, so a revocation stops writes immediately.
+El valor proviene del usuario de la sesión guardado en la caché de sesiones (TTL por defecto de 10 s). Otorgarlo o
+revocarlo para LECTURAS tiene efecto dentro de un TTL. Las escrituras resuelven la sesión en el momento, por lo que una
+revocación detiene las escrituras de inmediato.
 
-## Temperature alerts
+## Alertas de temperatura
 
-An optional worker watches OPEN trips that carry at least one cold-chain line (a remito line with both `tempMin` and
-`tempMax`) and emails the unit's recipients when the temperature leaves the range, when the sensor goes silent, and when
-it recovers. It only READS Traccar (GET `/api/devices` and GET `/api/positions`, with a bearer token); it never writes.
-Without a token or complete SMTP settings it stays off, logs one `docs.alerts.disabled` line with the reason, and the
-rest of the service behaves exactly as before.
+Un proceso opcional vigila los viajes ABIERTOS que tienen al menos una línea de cadena de frío (una línea de remito con
+`tempMin` y `tempMax`) y envía un correo a los destinatarios de la unidad cuando la temperatura sale del rango, cuando el
+sensor deja de reportar y cuando se recupera. Solo LEE de Traccar (GET `/api/devices` y GET `/api/positions`, con un
+token bearer); nunca escribe. Sin token o sin la configuración SMTP completa queda apagado, registra una única línea
+`docs.alerts.disabled` con el motivo, y el resto del servicio se comporta exactamente igual que antes.
 
-Rules in short: an excursion must last 5 minutes of fix time before the first email; repeats every 30 minutes; no data
-for 15 minutes sends a "sin datos" email; at most 10 alert emails per trip (only emails actually sent count, recoveries
-never do); one recovery email only when an alert of that episode was sent. Closing or deleting a trip stops everything
-silently.
+Reglas resumidas: una excursión debe durar 5 minutos (según la hora del fix) antes del primer correo; se repite cada 30
+minutos; 15 minutos sin datos envían un correo de "sin datos"; como máximo 10 correos de alerta por viaje (solo cuentan
+los correos efectivamente enviados, las recuperaciones nunca cuentan); un único correo de recuperación, solo si se envió
+una alerta de ese episodio. Cerrar o eliminar un viaje detiene todo sin enviar correos.
 
-### How to use it
+### Cómo usarlas
 
-Alerts need two things on the same unit: **who** gets the emails, set in Traccar, and **which range** applies, set on
-the trip's remitos. The worker must be enabled first (see Configuration below).
+Las alertas necesitan dos cosas en la misma unidad: **quién** recibe los correos, configurado en Traccar, y **qué rango**
+aplica, configurado en los remitos del viaje. Primero hay que habilitar el proceso (ver Configuración más abajo).
 
-1. **Recipients (Traccar, once per unit).** As an administrator, edit the unit in Traccar, open **Attributes** and add
-   `alertEmails` with one or more addresses separated by commas, for example `ops@example.com, cold@example.com`.
-   Save. See [Recipients](#recipients-the-alertemails-device-attribute) for the accepted format.
-2. **Trip (CAS platform).** Go to **Viajes**, click **Abrir viaje** and pick that unit. Alerts only run while the
-   trip is open.
-3. **Range (CAS platform, per remito line).** In the trip, click **Agregar remito** and, on each product line that must
-   stay cold, fill **both** **Temp. mín. °C** and **Temp. máx. °C**. A line with only one of them, or neither, never
-   triggers alerts. Ranges can be edited while the trip is open; the next check uses the new values.
-4. **Wait.** The worker checks every minute. The unit's temperature sensor (`temp1`) is compared with every cold-chain
-   line of the trip; leaving any of their ranges counts as out of range.
-5. **Close the trip** when the delivery ends. That stops the alerts; no email is sent for closing or deleting a trip.
+1. **Destinatarios (Traccar, una vez por unidad).** Como administrador, editar la unidad en Traccar, abrir **Atributos** y
+   agregar `alertEmails` con una o más direcciones separadas por comas, por ejemplo `ops@example.com, cold@example.com`.
+   Guardar. Ver [Destinatarios](#destinatarios-el-atributo-de-dispositivo-alertemails) para el formato aceptado.
+2. **Viaje (plataforma CAS).** Ir a **Viajes**, hacer clic en **Abrir viaje** y elegir esa unidad. Las alertas solo
+   funcionan mientras el viaje está abierto.
+3. **Rango (plataforma CAS, por línea de remito).** En el viaje, hacer clic en **Agregar remito** y, en cada línea de
+   producto que deba mantenerse refrigerada, completar **ambos** campos: **Temp. mín. °C** y **Temp. máx. °C**. Una línea
+   con solo uno de ellos, o con ninguno, nunca dispara alertas. Los rangos se pueden editar mientras el viaje está
+   abierto; la siguiente verificación usa los valores nuevos.
+4. **Esperar.** El proceso verifica cada minuto. El sensor de temperatura de la unidad (`temp1`) se compara con cada
+   línea de cadena de frío del viaje; salir de cualquiera de sus rangos cuenta como fuera de rango.
+5. **Cerrar el viaje** cuando termina la entrega. Eso detiene las alertas; no se envía ningún correo al cerrar o
+   eliminar un viaje.
 
-**Emails sent.** The subject reads `[CAS] <event> - <unit> - Viaje #<id>`, and the body includes the unit, the trip,
-the remitos, the affected lines and their ranges, the last temperature, and links to the unit and the trip.
+**Correos enviados.** El asunto es `[CAS] <evento> - <unidad> - Viaje #<id>`, y el cuerpo incluye la unidad, el viaje,
+los remitos, las líneas afectadas y sus rangos, la última temperatura y enlaces a la unidad y al viaje.
 
-| Event | When |
+| Evento | Cuándo |
 |---|---|
-| `Temperatura fuera de rango` | The temperature has been out of range for 5 minutes. |
-| `Temperatura fuera de rango (continúa)` | Every 30 minutes while it stays out of range. |
-| `Sin datos de temperatura` | No valid reading for 15 minutes (sensor unplugged, unit offline, invalid values). |
-| `Sin datos de temperatura (continúa)` | Every 30 minutes while there is still no data. |
-| `Temperatura normalizada` | Back in range, only if an out-of-range alert was sent for that episode. |
-| `Datos de temperatura restablecidos` | Valid readings are back, only if a no-data alert was sent for that episode. |
+| `Temperatura fuera de rango` | La temperatura lleva 5 minutos fuera de rango. |
+| `Temperatura fuera de rango (continúa)` | Cada 30 minutos mientras siga fuera de rango. |
+| `Sin datos de temperatura` | Sin lecturas válidas durante 15 minutos (sensor desconectado, unidad sin conexión, valores inválidos). |
+| `Sin datos de temperatura (continúa)` | Cada 30 minutos mientras sigan sin llegar datos. |
+| `Temperatura normalizada` | Vuelve al rango, solo si se envió una alerta de fuera de rango en ese episodio. |
+| `Datos de temperatura restablecidos` | Vuelven las lecturas válidas, solo si se envió una alerta de sin datos en ese episodio. |
 
-At most 10 alert emails are sent per trip; recovery emails do not count. Once the limit is reached, no more alerts are
-sent for that trip, so open a new trip if the unit keeps traveling.
+Se envían como máximo 10 correos de alerta por viaje; los correos de recuperación no cuentan. Una vez alcanzado el
+límite, no se envían más alertas para ese viaje, así que hay que abrir un viaje nuevo si la unidad sigue viajando.
 
-**Quick test.** On a unit that has a sensor and `alertEmails`, open a trip and add a remito line whose range the
-current temperature already breaks (for example min 50, max 60). The first email should arrive about 5 minutes later.
-Then close the trip, or fix the range to get the recovery email.
+**Prueba rápida.** En una unidad que tenga sensor y `alertEmails`, abrir un viaje y agregar una línea de remito cuyo
+rango la temperatura actual ya incumpla (por ejemplo mín. 50, máx. 60). El primer correo debería llegar unos 5 minutos
+después. Luego cerrar el viaje, o corregir el rango para recibir el correo de recuperación.
 
-**Nothing arrives?** Check, in this order:
-- The unit has `alertEmails` with a plain `name@domain.tld` address.
-- The trip is open, and the line has both min and max.
-- The unit is visible to the technical Traccar user (see below).
-- The logs: `docker logs cas-docs | grep alert` shows `docs.alerts.enabled`, `docs.alert.sent`, `docs.alert.no_recipients` or `docs.alert.send_failed`.
+**¿No llega nada?** Verificar, en este orden:
+- La unidad tiene `alertEmails` con una dirección simple `nombre@dominio.tld`.
+- El viaje está abierto y la línea tiene mínimo y máximo.
+- La unidad es visible para el usuario técnico de Traccar (ver más abajo).
+- Los logs: `docker logs cas-docs | grep alert` muestra `docs.alerts.enabled`, `docs.alert.sent`,
+  `docs.alert.no_recipients` o `docs.alert.send_failed`.
 
-### Configuration
+### Configuración
 
-Set these in `cas-docs/.env` (gitignored; `.env.example` lists the names). The file is optional: compose loads it with
-`required: false`, and `environment:` entries in `docker-compose.server.yml` win over it.
+Definir estas variables en `cas-docs/.env` (ignorado por git; `.env.example` lista los nombres). El archivo es opcional:
+compose lo carga con `required: false`, y las entradas de `environment:` en `docker-compose.server.yml` tienen
+prioridad sobre él.
 
-| Variable | Default | Meaning |
+| Variable | Valor por defecto | Significado |
 |---|---|---|
-| `DOCS_TRACCAR_TOKEN` | empty | Bearer token of the technical Traccar user. Empty: alerts off. Sent only in the `Authorization` header. |
-| `DOCS_SMTP_HOST` | empty | SMTP server. Empty: alerts off. |
-| `DOCS_SMTP_PORT` | `587` | 587 and others use STARTTLS (required); 465 uses implicit TLS. |
-| `DOCS_SMTP_USER` | empty | SMTP user. Empty: alerts off. |
-| `DOCS_SMTP_PASSWORD` | empty | SMTP password. Empty: alerts off. |
-| `DOCS_SMTP_FROM` | empty | Sender address. Empty: alerts off. |
-| `DOCS_ALERT_POLL_MS` | `60000` | Poll interval; values under `15000` are raised to `15000`. |
+| `DOCS_TRACCAR_TOKEN` | vacío | Token bearer del usuario técnico de Traccar. Vacío: alertas apagadas. Se envía solo en el encabezado `Authorization`. |
+| `DOCS_SMTP_HOST` | vacío | Servidor SMTP. Vacío: alertas apagadas. |
+| `DOCS_SMTP_PORT` | `587` | 587 y otros usan STARTTLS (obligatorio); 465 usa TLS implícito. |
+| `DOCS_SMTP_USER` | vacío | Usuario SMTP. Vacío: alertas apagadas. |
+| `DOCS_SMTP_PASSWORD` | vacío | Contraseña SMTP. Vacío: alertas apagadas. |
+| `DOCS_SMTP_FROM` | vacío | Dirección del remitente. Vacío: alertas apagadas. |
+| `DOCS_ALERT_POLL_MS` | `60000` | Intervalo de consulta; los valores menores a `15000` se elevan a `15000`. |
 
-Links in the emails use `DOCS_PUBLIC_URL`; times use `DOCS_TZ`. Missing or invalid values disable the worker; they never
-stop the service from starting. Logs carry ids, counts and codes only, never addresses, the token or SMTP values.
+Los enlaces de los correos usan `DOCS_PUBLIC_URL`; las horas usan `DOCS_TZ`. Los valores faltantes o inválidos
+deshabilitan el proceso; nunca impiden que el servicio arranque. Los logs registran solo ids, cantidades y códigos,
+nunca direcciones, el token ni valores SMTP.
 
-### Recipients: the `alertEmails` device attribute
+### Destinatarios: el atributo de dispositivo `alertEmails`
 
-Recipients come from the Traccar device attribute `alertEmails`, a string with addresses separated by `,` or `;`:
+Los destinatarios provienen del atributo de dispositivo de Traccar `alertEmails`, un texto con direcciones separadas por
+`,` o `;`:
 
     alertEmails = ops@example.com, cold-chain@example.com
 
-Addresses are trimmed, lowercased and deduplicated; entries that are not a plain `local@domain.tld` address (display
-names, quotes, angle brackets, line breaks) are dropped, and at most 10 are kept. A unit with no valid address sends
-nothing and counts nothing; the worker logs `docs.alert.no_recipients` with the number of invalid entries only. Edit the
-attribute in the Traccar UI (device, attributes); this service never writes it.
+Las direcciones se recortan, se pasan a minúsculas y se deduplican; las entradas que no son una dirección simple
+`local@dominio.tld` (nombres visibles, comillas, corchetes angulares, saltos de línea) se descartan, y se conservan como
+máximo 10. Una unidad sin direcciones válidas no envía nada ni suma al contador; el proceso registra
+`docs.alert.no_recipients` solo con la cantidad de entradas inválidas. El atributo se edita en la interfaz de Traccar
+(dispositivo, atributos); este servicio nunca lo escribe.
 
-### Technical Traccar user and token
+### Usuario técnico de Traccar y token
 
-Use a **non-administrator**, **read-only** Traccar user. Production reuses the cas-odometer technical user, with its
-own token. With a non-administrator, `all=true` returns only the devices linked to that user, so the worker only watches
-those units. **Link every unit that carries cold-chain loads to that user**, otherwise its trips never alert. Avoid an
-administrator: `readonly` may not restrict administrators, so a leaked token could have full control.
+Usar un usuario de Traccar **no administrador** y de **solo lectura**. Producción reutiliza el usuario técnico de
+cas-odometer, con su propio token. Con un usuario no administrador, `all=true` devuelve solo los dispositivos vinculados
+a ese usuario, por lo que el proceso solo vigila esas unidades. **Vincular a ese usuario todas las unidades que
+transporten cargas de cadena de frío**; de lo contrario, sus viajes nunca generan alertas. Evitar un administrador:
+`readonly` puede no restringir a los administradores, por lo que un token filtrado podría tener control total.
 
-Generate a token for that user in Traccar (Account, Token, or `POST /api/session/token` while logged in as that user)
-and put it in `DOCS_TRACCAR_TOKEN`. A rejected token (401/403) makes the worker retry only every 15 minutes and log
-`docs.alerts.cycle.failed` with `kind: auth`.
+Generar un token para ese usuario en Traccar (Cuenta, Token, o `POST /api/session/token` con la sesión iniciada como ese
+usuario) y colocarlo en `DOCS_TRACCAR_TOKEN`. Un token rechazado (401/403) hace que el proceso reintente solo cada 15
+minutos y registre `docs.alerts.cycle.failed` con `kind: auth`.
 
-### Enabling and rollback
+### Habilitación y reversión
 
-Enable: fill the variables in `cas-docs/.env`, then redeploy only this service
-(`docker compose -f docker-compose.server.yml up -d --no-deps --force-recreate docs`) and look for the
-`docs.alerts.enabled` log line. Each line in `.env` must be `NAME=value`, with no spaces around `=` and no `export`
-prefix. Wrap a value that contains `$` in single quotes.
+Habilitar: completar las variables en `cas-docs/.env`, luego redesplegar solo este servicio
+(`docker compose -f docker-compose.server.yml up -d --no-deps --force-recreate docs`) y buscar la línea de log
+`docs.alerts.enabled`. Cada línea de `.env` debe ser `NOMBRE=valor`, sin espacios alrededor del `=` y sin el prefijo
+`export`. Encerrar entre comillas simples cualquier valor que contenga `$`.
 
-Rollback, fastest first:
+Reversión, de la más rápida a la más lenta:
 
-1. Empty or remove `DOCS_TRACCAR_TOKEN` (or any `DOCS_SMTP_*` value) in `cas-docs/.env` and restart `docs`: the worker is off.
-2. Revert the change and redeploy. The two alert tables (`trip_alert_state`, `trip_alert_outbox`) stay in the database and
-   are ignored by older versions; to also undo the migration marker run `PRAGMA user_version = 3` on the database.
+1. Vaciar o eliminar `DOCS_TRACCAR_TOKEN` (o cualquier valor `DOCS_SMTP_*`) en `cas-docs/.env` y reiniciar `docs`: el
+   proceso queda apagado.
+2. Revertir el cambio y redesplegar. Las dos tablas de alertas (`trip_alert_state`, `trip_alert_outbox`) quedan en la
+   base de datos y las versiones anteriores las ignoran; para deshacer también la marca de migración, ejecutar
+   `PRAGMA user_version = 3` en la base de datos.
 
-An email in flight when the service is stopped can be sent again after the restart (delivery is at-least-once).
+Un correo en curso al detener el servicio puede volver a enviarse después del reinicio (la entrega es "al menos una
+vez").
