@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { finishStops, foldStops, initStops, MERGE_GAP_MS, type PlannedStop, type StopVisit } from "../src/stopvisits";
-import { advance, initTrack, nextRange, planFingerprint, progressOf, reconcilePlan, visitsOf, type StopTrackState, type TrackedStop } from "../src/stop-alerts";
+import { MAX_SEND_AGE_MS } from "../src/alerts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { advance, detect, initTrack, nextRange, STOP_MAX_SEND_AGE_MS, planFingerprint, progressOf, reconcilePlan, visitsOf, type StopTrackState, type TrackedStop } from "../src/stop-alerts";
 import type { PositionInput } from "../src/tripsnapshot";
 import { parseWkt } from "../src/wkt";
 
@@ -306,4 +309,192 @@ test("a fix older than the cursor is dropped (late-buffered fixes), as admitWind
   assert.deepEqual(visitsOf(late), visitsOf(s));
   assert.deepEqual(late.acc.cursor, s.acc.cursor);
   assert.equal(visitsOf(late)[0]![0]!.arrival, iso(20));
+});
+
+// ---- detect() ----
+
+const OPTS = { emailsOn: true, hasRecipients: true };
+const WKT_S_BIG = `CIRCLE (${S_LAT} ${LON}, 200)`;
+
+function run(s: StopTrackState, fixes: PositionInput[], toMin: number, nowMin = toMin, opts: Partial<typeof OPTS> = {}) {
+  return detect(advance(s, fixes, T0 + toMin * MIN), { ...OPTS, ...opts, nowMs: T0 + nowMin * MIN });
+}
+
+test("detect: arrival is queued once the stay reaches the minimum dwell", () => {
+  const r = run(mk(), [far(0), inS(10), inS(12)], 13);
+  assert.equal(r.events.length, 1);
+  assert.deepEqual(r.events[0], { kind: "arrival", stopId: 1, arrivalMs: T0 + 10 * MIN, departureMs: null, confirmedMs: T0 + 12 * MIN });
+  assert.deepEqual(r.state.marks["1"]!.arrival, { atMs: T0 + 12 * MIN, how: "queued" });
+  assert.equal(r.state.marks["1"]!.departure, null);
+  assert.equal(progressOf(r.state).stops[0]!.status, "inside");
+});
+
+test("detect: a stay under the minimum dwell yields nothing, and a brief pass-through never completes", () => {
+  const r = run(mk(), [far(0), inS(10), inS(11), far(12), far(40)], 41);
+  assert.deepEqual(r.events, []);
+  assert.equal(r.state.marks["1"]!.arrival, null);
+  assert.equal(progressOf(r.state).stops[0]!.status, "pending");
+});
+
+test("detect: departure needs more than the merge gap since the last in-area fix, evaluated at readToMs", () => {
+  const a = run(mk(), [far(0), inS(10), inS(12), far(13)], 14);
+  assert.equal(a.events.length, 1); // arrival only
+  const early = detect(advance(a.state, [], T0 + 22 * MIN), { ...OPTS, nowMs: T0 + 5 * 60 * MIN });
+  assert.deepEqual(early.events, []); // exactly MERGE_GAP since the last in-area fix: still merged (inclusive)
+  const done = detect(advance(a.state, [], T0 + 23 * MIN), { ...OPTS, nowMs: T0 + 23 * MIN });
+  assert.deepEqual(done.events, [{ kind: "departure", stopId: 1, arrivalMs: T0 + 10 * MIN, departureMs: T0 + 12 * MIN, confirmedMs: T0 + 22 * MIN }]);
+  assert.deepEqual(done.state.marks["1"]!.departure, { atMs: T0 + 22 * MIN, how: "queued" });
+  assert.equal(progressOf(done.state).stops[0]!.status, "completed");
+});
+
+test("detect: wall clock alone never confirms a departure; only the data read does", () => {
+  const a = run(mk(), [far(0), inS(10), inS(12), far(13)], 14);
+  const r = detect(a.state, { ...OPTS, nowMs: T0 + 10 * HOUR });
+  assert.deepEqual(r.events, []);
+});
+
+test("detect: a stay still running (no outside fix after it) never departs", () => {
+  const r = run(mk(), [far(0), inS(10), inS(12), inS(90)], 91);
+  assert.equal(r.events.length, 1);
+  assert.equal(r.events[0]!.kind, "arrival");
+});
+
+test("detect: exit and re-entry within the merge gap is one visit with no departure and a single arrival", () => {
+  let r = run(mk(), [far(0), inS(10), inS(12), far(14), inS(20), inS(22)], 23);
+  assert.deepEqual(r.events.map((e) => e.kind), ["arrival"]);
+  r = detect(advance(r.state, [far(25)], T0 + 40 * MIN), { ...OPTS, nowMs: T0 + 40 * MIN });
+  assert.deepEqual(r.events.map((e) => e.kind), ["departure"]);
+  assert.equal(r.events[0]!.departureMs, T0 + 22 * MIN);
+});
+
+test("detect: arrival and departure in one evaluation are both reported, arrival first", () => {
+  const r = run(mk(), [far(0), inS(10), inS(12), far(13), far(40)], 41);
+  assert.deepEqual(r.events.map((e) => e.kind), ["arrival", "departure"]);
+});
+
+test("detect: a clipped arrival is silent, its departure is emailable and the stop completes", () => {
+  const r = run(mk(), [inS(0), inS(3), far(5), far(30)], 31);
+  assert.deepEqual(r.events.map((e) => e.kind), ["departure"]);
+  assert.deepEqual(r.state.marks["1"]!.arrival, { atMs: T0 + 2 * MIN, how: "silent", reason: "clipped" });
+  assert.equal(r.state.marks["1"]!.departure!.how, "queued");
+  assert.equal(progressOf(r.state).stops[0]!.status, "completed");
+});
+
+test("detect: a later qualifying visit never produces events (revisit), only extraVisits", () => {
+  let r = run(mk(), [far(0), inS(10), inS(12), far(13), far(40)], 41);
+  assert.equal(r.events.length, 2);
+  r = detect(advance(r.state, [inS(60), inS(90), far(95), far(120)], T0 + 121 * MIN), { ...OPTS, nowMs: T0 + 121 * MIN });
+  assert.deepEqual(r.events, []);
+  const p = progressOf(r.state).stops[0]!;
+  assert.equal(p.extraVisits.length, 1);
+  assert.equal(p.status, "completed");
+});
+
+test("detect: the first qualifying visit is used when a shorter pass came before it", () => {
+  const r = run(mk(), [far(0), inS(5), far(6), far(30), inS(40), inS(45), far(46)], 47);
+  assert.deepEqual(r.events.map((e) => e.kind), ["arrival"]);
+  assert.equal(r.events[0]!.arrivalMs, T0 + 40 * MIN);
+});
+
+test("detect: a departure is confirmed when a later raw visit proves the unit left, even a short one", () => {
+  const r = run(mk(), [far(0), inS(10), inS(12), far(13), inS(40)], 41);
+  assert.deepEqual(r.events.map((e) => e.kind), ["arrival", "departure"]);
+});
+
+test("detect: per-stop baseline silences events confirmed before the stop was first seen", () => {
+  const r = run(mk([stopS(1)], T0 + 60 * MIN), [far(0), inS(10), inS(12), far(13), far(40)], 41, 80);
+  assert.deepEqual(r.events, []);
+  assert.deepEqual(r.state.marks["1"]!.arrival, { atMs: T0 + 12 * MIN, how: "silent", reason: "baseline" });
+  assert.deepEqual(r.state.marks["1"]!.departure, { atMs: T0 + 22 * MIN, how: "silent", reason: "baseline" });
+  assert.equal(progressOf(r.state).stops[0]!.status, "completed");
+});
+
+test("detect: a stop added later is baselined on its own, other stops keep emailing", () => {
+  const base = mk([stopS(1)], T0);
+  const rebuilt = reconcilePlan(base, [stopS(1), stopS(2, 1, WKT_T)], STARTED, T0 + 60 * MIN);
+  const fixes = [far(0), fix(10, -34.7), fix(12, -34.7), far(14), inS(70), inS(72)];
+  const r = run(rebuilt, fixes, 73, 80);
+  assert.deepEqual(r.events.map((e) => [e.kind, e.stopId]), [["arrival", 1]]);
+  assert.deepEqual(r.state.marks["2"]!.arrival, { atMs: T0 + 12 * MIN, how: "silent", reason: "baseline" });
+});
+
+test("detect (W4): a trip first seen late silences an already-confirmed arrival, later events still queue", () => {
+  // The worker first sees the trip at +60 min; the unit has been inside since +10.
+  let r = run(mk([stopS(1)], T0 + 60 * MIN), [far(0), inS(10), inS(30), inS(70)], 72, 80);
+  assert.deepEqual(r.events, []);
+  assert.deepEqual(r.state.marks["1"]!.arrival, { atMs: T0 + 12 * MIN, how: "silent", reason: "baseline" });
+  assert.equal(progressOf(r.state).stops[0]!.status, "inside");
+  r = detect(advance(r.state, [far(75), far(100)], T0 + 101 * MIN), { ...OPTS, nowMs: T0 + 101 * MIN });
+  assert.deepEqual(r.events.map((e) => e.kind), ["departure"]);
+  assert.equal(r.state.marks["1"]!.departure!.how, "queued");
+});
+
+test("detect: an event confirmed longer ago than the send window is silent as stale", () => {
+  const r = run(mk(), [far(0), inS(10), inS(12), far(13)], 30 * 60, 30 * 60);
+  assert.deepEqual(r.events, []);
+  assert.equal(r.state.marks["1"]!.arrival!.reason, "stale");
+});
+
+test("detect: stale threshold equals the outbox MAX_SEND_AGE_MS", () => {
+  assert.equal(STOP_MAX_SEND_AGE_MS, MAX_SEND_AGE_MS);
+});
+
+test("detect: with emails off events are silent (emails_off) and never backfilled when switched on", () => {
+  let r = run(mk(), [far(0), inS(10), inS(12), far(13), far(40)], 41, 41, { emailsOn: false });
+  assert.deepEqual(r.events, []);
+  assert.equal(r.state.marks["1"]!.arrival!.reason, "emails_off");
+  assert.equal(r.state.marks["1"]!.departure!.reason, "emails_off");
+  r = detect(r.state, { ...OPTS, nowMs: T0 + 50 * MIN });
+  assert.deepEqual(r.events, []);
+});
+
+test("detect: without recipients events are silent (no_recipients) and never sent retroactively", () => {
+  let r = run(mk(), [far(0), inS(10), inS(12)], 13, 13, { hasRecipients: false });
+  assert.deepEqual(r.events, []);
+  assert.equal(r.state.marks["1"]!.arrival!.reason, "no_recipients");
+  r = detect(r.state, { ...OPTS, nowMs: T0 + 14 * MIN });
+  assert.deepEqual(r.events, []);
+  assert.equal(progressOf(r.state).stops[0]!.status, "inside");
+});
+
+test("detect: markers make it idempotent and it does not mutate its input", () => {
+  const a = run(mk(), [far(0), inS(10), inS(12), far(13), far(40)], 41);
+  const frozen = JSON.stringify(a.state);
+  const again = detect(a.state, { ...OPTS, nowMs: T0 + 45 * MIN });
+  assert.deepEqual(again.events, []);
+  assert.equal(JSON.stringify(a.state), frozen);
+  const back = JSON.parse(JSON.stringify(a.state)) as StopTrackState;
+  assert.deepEqual(detect(back, { ...OPTS, nowMs: T0 + 46 * MIN }).events, []);
+});
+
+test("detect: the same fixes folded in windows or in one pass yield the same events", () => {
+  const fixes = [far(0, 1), inS(10, 2), inS(12, 3), far(13, 4), far(40, 5)];
+  const one = run(mk(), fixes, 41);
+  const split = detect(advance(mk(), fixes.slice(0, 3), T0 + 15 * MIN), { ...OPTS, nowMs: T0 + 15 * MIN });
+  const second = detect(advance(split.state, fixes.slice(2), T0 + 41 * MIN), { ...OPTS, nowMs: T0 + 41 * MIN });
+  assert.deepEqual([...split.events, ...second.events], one.events);
+});
+
+test("detect: a stop with unsupported geometry never produces events", () => {
+  const r = run(mk([stopS(1, 0, null)]), [far(0), inS(10), inS(12), far(40)], 41);
+  assert.deepEqual(r.events, []);
+});
+
+test("detect: first visit only survives a geometry edit; a completed stop does not email again", () => {
+  const first = run(mk(), [far(0), inS(10), inS(12), far(13), far(40)], 41);
+  assert.equal(first.events.length, 2);
+  // The area is edited (fingerprint changes): rebuilt from startedAt, markers of the kept stop id survive.
+  const rebuilt = reconcilePlan(first.state, [stopS(1, 0, WKT_S_BIG)], STARTED, T0 + 50 * MIN);
+  assert.notEqual(rebuilt.fingerprint, first.state.fingerprint);
+  assert.equal(rebuilt.readToMs, T0);
+  const again = run(rebuilt, [far(0), inS(10), inS(12), far(13), far(40)], 51, 51);
+  assert.deepEqual(again.events, []);
+  assert.deepEqual(again.state.marks["1"], first.state.marks["1"]);
+  assert.equal(progressOf(again.state).stops[0]!.status, "completed");
+});
+
+test("detect is pure: the module imports no email, mailer or store code", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "src", "stop-alerts.ts"), "utf8");
+  const imports = src.split("\n").filter((l) => l.startsWith("import "));
+  for (const l of imports) assert.doesNotMatch(l, /alert-email|mailer|nodemailer|alerts"|store|better-sqlite|node:fs/);
 });
