@@ -70,6 +70,8 @@ class Harness {
         this.positionCalls++;
         return ids.flatMap((id) => (this.positions.has(id) ? [this.positions.get(id)!] : []));
       },
+      // The temperature worker never reads ranges; the stop phase (later slice) will drive its own fake.
+      positionsRange: async () => [],
     };
     const mailer: Mailer = {
       send: async (m) => {

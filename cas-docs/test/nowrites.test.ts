@@ -106,10 +106,10 @@ test("static: alert-reader.ts sends only through the GET-only wrapper and reache
   // deps.fetch is referenced exactly once: as the argument of getOnly. No other path to a raw fetch.
   assert.equal([...src.matchAll(/\bdeps\.fetch\b/g)].length, 1);
   assert.doesNotMatch(src, /\bglobalThis\b|\beval\b|\bFunction\s*\(|\bimport\s*\(|\brequire\s*\(/);
-  // W2: every get( call has a literal first argument and there are exactly two of them (devices, positions).
+  // W2: every get( call has a literal first argument and there are exactly three of them (devices, positions by id, positions by range).
   const calls = [...src.matchAll(/(?<![\w.])get\(/g)];
-  assert.equal(calls.length, 3, "one declaration plus two call sites");
-  assert.equal([...src.matchAll(/(?<![\w.])get\(\s*["'`]\/api\/[a-z]+["'`]/g)].length, 2);
+  assert.equal(calls.length, 4, "one declaration plus three call sites");
+  assert.equal([...src.matchAll(/(?<![\w.])get\(\s*["'`]\/api\/[a-z]+["'`]/g)].length, 3);
   assert.match(src, /async function get\(path: string,/);
 });
 
