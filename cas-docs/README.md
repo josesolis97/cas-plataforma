@@ -185,12 +185,14 @@ cerrarlo. El resultado se guarda y se muestra en `GET /trips` (`stopProgress` co
   completado" y el proceso nunca cierra viajes.
 - Los envíos fallidos se reintentan con la misma política que los de temperatura (espera creciente, 10 intentos o 24
   horas).
+- Si una parada se quita del viaje después de encolar su correo, ese correo se descarta y no se envía.
 
 ### Interruptor de correos de paradas
 
 `DOCS_STOP_ALERT_EMAILS=off` en `cas-docs/.env` desactiva solo los correos de paradas; las alertas de temperatura y el
 seguimiento de progreso siguen funcionando. Los eventos ocurridos con el interruptor apagado quedan marcados como
-silenciados, así que al volver a activarlo no se envían de forma retroactiva. Aplicar el cambio reiniciando `docs`
+silenciados, y los correos de paradas que ya estaban en cola al apagarlo se descartan sin enviarse (se registra
+`docs.stopalert.discarded` con la cantidad), así que al volver a activarlo no se envía nada de forma retroactiva. Aplicar el cambio reiniciando `docs`
 (`docker compose -f docker-compose.server.yml up -d --no-deps --force-recreate docs`) y verificar en
 `docs.alerts.enabled` el campo `stopEmails`.
 
