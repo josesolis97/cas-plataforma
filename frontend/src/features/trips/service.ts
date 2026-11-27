@@ -76,14 +76,42 @@ export interface TripHeader {
   updatedBy: number | null
 }
 
+/** Live state of a planned stop of an OPEN trip, written by the worker; the client never recomputes it */
+export interface StopProgressEntry {
+  stopId: number
+  status: 'pending' | 'inside' | 'completed'
+  supported: boolean
+  arrivalAt: string | null
+  /** The unit was already inside when the trip began: `arrivalAt` is not a real arrival */
+  arrivalClipped: boolean
+  departureAt: string | null
+  /** Later visits, shown only: they never produce emails */
+  extraVisits: { arrivalAt: string; departureAt: string | null }[]
+}
+
+/** `available: false`: the worker has not saved progress yet (or no Traccar token); the planned stops still come from the trip */
+export interface StopProgressDetail {
+  available: boolean
+  updatedAt: string | null
+  stops: StopProgressEntry[]
+}
+
 export interface Trip extends TripHeader {
   /** Frozen evidence written at close, null while open. Read it with `readSnapshot` */
   snapshot: unknown
   remitos: Remito[]
   stops: TripStop[]
+  /** Only in GET /trips/:id; null for closed trips (the snapshot is authoritative) and absent in other responses */
+  stopProgress?: StopProgressDetail | null
 }
 
-export type TripListItem = TripHeader & { deviceName: string; remitoCount: number; stopCount: number }
+export interface StopProgressSummary {
+  completed: number
+  total: number
+}
+
+/** `stopProgress` is null when closed, without stops, or not evaluated yet */
+export type TripListItem = TripHeader & { deviceName: string; remitoCount: number; stopCount: number; stopProgress?: StopProgressSummary | null }
 
 export interface Geofence {
   id: number

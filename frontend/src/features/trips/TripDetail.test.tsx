@@ -67,6 +67,43 @@ describe('TripDetail, open trip', () => {
   })
 })
 
+describe('TripDetail, open trip progress', () => {
+  const entry = (over: object = {}) => ({ stopId: 4, status: 'pending', supported: true, arrivalAt: null, arrivalClipped: false, departureAt: null, extraVisits: [], ...over })
+  const withProgress = (stops: unknown[], available = true): Trip => ({ ...base, stopProgress: { available, updatedAt: '2026-03-01T10:30:00.000Z', stops } }) as Trip
+
+  it('shows the live state of each planned stop for a writer (S27, R-U3)', () => {
+    expect(render(withProgress([entry({ status: 'inside', arrivalAt: '2026-03-01T10:05:00.000Z' })]))).toContain('En la parada (desde ')
+    expect(render(withProgress([entry()]))).toContain('Pendiente')
+  })
+
+  it('shows it read-only too, with no controls', () => {
+    const html = render(withProgress([entry()]), true)
+    expect(html).toContain('Pendiente')
+    expect(html).not.toContain('<button')
+  })
+
+  it('says "Progreso no disponible" for unavailable or missing progress, without failing (S26, R-U2)', () => {
+    expect(render(withProgress([], false))).toContain('Progreso no disponible')
+    expect(render({ ...base, stopProgress: null })).toContain('Progreso no disponible')
+    expect(render({ ...base, stopProgress: null })).toContain('Depósito')
+    expect(render(base)).toContain('Progreso no disponible')
+  })
+
+  it('treats a planned stop the progress does not know yet as pending (plan edit, S30)', () => {
+    const edited: Trip = { ...withProgress([entry()]), stops: [...base.stops, { ...base.stops[0]!, id: 9, position: 1, name: 'Cliente Sur' }] }
+    const html = render(edited)
+    expect(html).toContain('Cliente Sur')
+    expect(html.split('Pendiente').length - 1).toBe(2)
+  })
+
+  it('does not show progress for a closed trip, which keeps its snapshot stops (R-U4)', () => {
+    const html = render({ ...closed(section([stopItem])), stopProgress: { available: true, updatedAt: null, stops: [entry()] } } as Trip)
+    expect(html).not.toContain('Pendiente')
+    expect(html).not.toContain('Progreso no disponible')
+    expect(html).toContain('Datos insuficientes')
+  })
+})
+
 describe('TripDetail, closed trip', () => {
   it('is read-only and shows the verdict and the stop results', () => {
     const html = render(closed(section([stopItem])))

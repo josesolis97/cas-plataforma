@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import type { Geofence } from './service'
+import type { Geofence, StopProgressEntry } from './service'
 import { geofenceOptions, UNSUPPORTED_WARNING, type PlannedStop } from './planner'
 import { StopPlanner } from './StopPlanner'
 
@@ -59,5 +59,43 @@ describe('StopPlanner', () => {
   it('says so when there are no stops, and shows a geofence loading failure', () => {
     expect(render({ stops: [] })).toContain('Sin paradas planificadas')
     expect(render({ geofences: undefined, geofencesError: 'No se pudo cargar.' })).toContain('No se pudo cargar.')
+  })
+})
+
+describe('StopPlanner, progress', () => {
+  const prog = (stopId: number, over: Partial<StopProgressEntry> = {}): StopProgressEntry => ({
+    stopId, status: 'pending', supported: true, arrivalAt: null, arrivalClipped: false, departureAt: null, extraVisits: [], ...over,
+  })
+
+  it('shows the state of each stop in plan order, with later visits under the stop (S27, S28)', () => {
+    const progress = new Map([
+      [1, prog(1, { status: 'completed', arrivalAt: '2026-03-01T10:05:00.000Z', departureAt: '2026-03-01T11:40:00.000Z', extraVisits: [{ arrivalAt: '2026-03-01T13:00:00.000Z', departureAt: null }] })],
+      [3, prog(3)],
+    ])
+    const html = render({ progress })
+    expect(html).toContain('Terminada (')
+    expect(html).toContain('Pendiente')
+    expect(html).toContain('Otras visitas')
+    expect(html.indexOf('Terminada (')).toBeLessThan(html.indexOf('Pendiente'))
+  })
+
+  it('also works read-only (no controls) and with progress still editable', () => {
+    const progress = new Map([[1, prog(1)]])
+    expect(render({ progress, canEdit: false })).toContain('Pendiente')
+    expect(render({ progress, canEdit: false })).not.toContain('Quitar')
+    expect(render({ progress })).toContain('Quitar Depósito')
+  })
+
+  it('says "Progreso no disponible" once, keeping the planned stops (R-U2)', () => {
+    const html = render({ progressUnavailable: true })
+    expect(html.split('Progreso no disponible').length - 1).toBe(1)
+    expect(html).toContain('Depósito')
+    expect(html).not.toContain('Pendiente')
+  })
+
+  it('shows nothing about progress when it is not provided (closed trips, other uses)', () => {
+    const html = render()
+    expect(html).not.toContain('Pendiente')
+    expect(html).not.toContain('Progreso no disponible')
   })
 })
