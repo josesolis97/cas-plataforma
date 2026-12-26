@@ -36,6 +36,23 @@ export interface TraccarClient {
   deleteUser(cookie: string, user: TraccarUser, expectedEmail: string): Promise<void>;
 }
 
+/**
+ * Traccar < 6.18 answers POST /api/share/* with the bare token as text; 6.18+ answers JSON
+ * `{ "token": "...", "expiration": "..." }`. Accept both so the sidecar survives either server.
+ */
+export function parseShareToken(body: string): string {
+  const text = body.trim();
+  if (text.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(text) as { token?: unknown };
+      return typeof parsed.token === "string" ? parsed.token.trim() : "";
+    } catch {
+      return "";
+    }
+  }
+  return text;
+}
+
 export function createTraccarClient(fetchFn: typeof fetch, baseUrl: string): TraccarClient {
   async function call(url: string, init: RequestInit): Promise<Response> {
     try {
@@ -74,7 +91,7 @@ export function createTraccarClient(fetchFn: typeof fetch, baseUrl: string): Tra
       });
       if (res.status === 403) throw new ForbiddenError("sharing not permitted");
       if (!res.ok) throw new UpstreamError(`traccar share answered ${res.status}`);
-      const token = (await res.text()).trim();
+      const token = parseShareToken(await res.text());
       if (!token) throw new UpstreamError("traccar returned an empty token");
       return token;
     },

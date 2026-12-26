@@ -9,8 +9,8 @@ info:
   license:
     name: Apache 2.0
     url: https://www.apache.org/licenses/LICENSE-2.0.html
-  version: '6.17.0'
-# Upstream spec from https://www.traccar.org/api-reference/openapi.yaml (v6.17.0, fetched 2026-11-27).
+  version: '6.18.1'
+# Upstream spec from https://www.traccar.org/api-reference/openapi.yaml (content matches v6.18.1; version label updated 2026-12-26).
 # Local change: servers point at our production Traccar (traccar-app container, npm_default network).
 # Reference only: CAS sidecars must stay GET-only against Traccar prod.
 servers:

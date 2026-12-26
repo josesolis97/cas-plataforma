@@ -5,7 +5,7 @@ import { createApp } from "../src/server";
 import { loadConfig } from "../src/config";
 import { createSessionResolver } from "../src/session";
 import { ShareStore } from "../src/store";
-import { createTraccarClient } from "../src/traccar";
+import { createTraccarClient, parseShareToken } from "../src/traccar";
 
 const NOW = new Date("2026-01-10T12:00:00.000Z");
 const H = 3_600_000;
@@ -54,7 +54,7 @@ function fakeTraccar() {
     if (u.pathname === "/api/session") return state.sessions[who] ? json(200, state.sessions[who]) : new Response("", { status: 404 });
     if (u.pathname === "/api/devices") return json(200, (state.devices[who] ?? []).filter((d) => (d as { id: number }).id === Number(u.searchParams.get("id"))));
     if (u.pathname === "/api/groups") return json(200, state.groups[who] ?? []);
-    if (u.pathname.startsWith("/api/share/")) return state.sessions[who]?.temporary ? new Response("", { status: 403 }) : new Response(state.shareToken, { status: 200 });
+    if (u.pathname.startsWith("/api/share/")) return state.sessions[who]?.temporary ? new Response("", { status: 403 }) : new Response(JSON.stringify({ token: state.shareToken, expiration: null }), { status: 200, headers: { "content-type": "application/json" } });
     return new Response("", { status: 404 });
   }) as unknown as typeof fetch;
   return { calls, state, fetchFn };
@@ -495,4 +495,12 @@ test("the per-user cap of active shares answers 429 too_many_active", async () =
     server.close();
     store.close();
   }
+});
+
+test("parseShareToken accepts the plain-text (< 6.18) and JSON (6.18+) share answers", () => {
+  assert.equal(parseShareToken("SECRET-TOKEN\n"), "SECRET-TOKEN");
+  assert.equal(parseShareToken('{"token":"SECRET-TOKEN","expiration":"2026-12-31T00:00:00.000+00:00"}'), "SECRET-TOKEN");
+  assert.equal(parseShareToken('{"expiration":null}'), "");
+  assert.equal(parseShareToken("{not json"), "");
+  assert.equal(parseShareToken("   "), "");
 });
