@@ -14,5 +14,11 @@ export function useGroupMutations() {
     onSuccess: refresh,
   })
   const remove = useMutation({ ...ALWAYS, mutationFn: (id: number) => api.deleteGroup(id), onSuccess: refresh })
-  return { create, update, remove }
+  const setIdle = useMutation({
+    ...ALWAYS,
+    mutationFn: (v: { id: number; minutes: number | null }) => api.setGroupIdle(v.id, v.minutes),
+    // Los avisos de la unidad también cambian (se vincula o desvincula la notificación de ralentí)
+    onSuccess: () => Promise.all([refresh(), qc.invalidateQueries({ queryKey: ['web-alerts', 'unit'] })]),
+  })
+  return { create, update, remove, setIdle }
 }

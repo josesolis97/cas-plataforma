@@ -164,3 +164,30 @@ export async function fetchDaily(deviceIds: number[] | 'all', from: string, to: 
   const q = new URLSearchParams({ deviceIds: deviceIds === 'all' ? 'all' : deviceIds.join(','), from, to })
   return json<DailyReport>(await call(`daily?${q}`))
 }
+
+/** Episodio de ralentí (motor encendido sin moverse) calculado por cas-odometer con las posiciones del día */
+export interface IdleEpisode {
+  deviceId: number
+  startedAt: string
+  endedAt: string
+  durationMs: number
+  lat: number
+  lng: number
+  /** Día local (YYYY-MM-DD) en que empezó; una detención que cruza la medianoche figura partida en dos días */
+  date: string
+}
+
+export interface IdleReport {
+  /** processedDays: días cerrados del período que ya están calculados para ese vehículo */
+  devices: { id: number; name: string; processedDays: number }[]
+  episodes: IdleEpisode[]
+  /** Días cerrados del período (hoy no se calcula) */
+  closedDays: number
+  lastClosedDate: string | null
+}
+
+/** Ralentí de los vehículos en los días cerrados entre dos fechas locales (YYYY-MM-DD, ambas incluidas) */
+export async function fetchIdle(deviceIds: number[], from: string, to: string): Promise<IdleReport> {
+  const q = new URLSearchParams({ deviceIds: deviceIds.join(','), from, to })
+  return json<IdleReport>(await call(`idle?${q}`))
+}

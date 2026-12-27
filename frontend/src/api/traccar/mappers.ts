@@ -220,7 +220,20 @@ export interface TraccarDriver {
 
 export const toDriver = (d: TraccarDriver): Driver => ({ id: d.id, name: d.name })
 
-export const toGroup = (g: TraccarGroup): Group => ({ id: g.id, name: g.name, parentId: nonZero(g.groupId) })
+/** Atributo del grupo con los minutos del control de ralentí; el mismo nombre que lee la plantilla del aviso en el equipo */
+export const IDLE_GROUP_ATTRIBUTE = 'ralentiMinutos'
+
+/** Minutos válidos del control de ralentí (1 a 120); cualquier otro valor cuenta como desactivado */
+export function parseIdleMinutes(v: unknown): number | undefined {
+  const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v
+  return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 120 ? n : undefined
+}
+
+export const toGroup = (g: TraccarGroup): Group => {
+  const idleMinutes = parseIdleMinutes(g.attributes?.[IDLE_GROUP_ATTRIBUTE])
+  return { id: g.id, name: g.name, parentId: nonZero(g.groupId), ...(idleMinutes !== undefined && { idleMinutes }) }
+}
+
 
 /** Devuelve null si el área no se puede interpretar (no se muestra en el mapa) */
 export const toGeofence = (g: TraccarGeofence): Geofence | null => {

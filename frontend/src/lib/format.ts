@@ -75,9 +75,17 @@ export const ALARM_LABELS: Record<string, string> = {
   door: 'Puerta',
   geofenceEnter: 'Entrada a geocerca',
   geofenceExit: 'Salida de geocerca',
+  idle: 'Motor encendido sin movimiento',
 }
 
-export const eventLabel = (type: string, attributes: Record<string, unknown> = {}) => {
+/**
+ * Texto de un evento. La alarma de ralentí se muestra sola, sin "Alarma:", y con los minutos del control del grupo
+ * cuando se conocen ("Motor encendido sin movimiento hace más de 10 min").
+ */
+export const eventLabel = (type: string, attributes: Record<string, unknown> = {}, opts: { idleMinutes?: number } = {}) => {
+  if (type === 'alarm' && attributes.alarm === 'idle') {
+    return opts.idleMinutes ? `${ALARM_LABELS.idle} hace más de ${opts.idleMinutes} min` : ALARM_LABELS.idle
+  }
   if (type === 'alarm' && typeof attributes.alarm === 'string') {
     return `Alarma: ${attributes.alarm
       .split(',')

@@ -2,9 +2,10 @@ import { BellRing, TriangleAlert, X } from 'lucide-react'
 import { useEffect } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { api, type UnitEvent } from '@/api'
-import { useGeofences } from '@/features/live/useCatalog'
+import { useGeofences, useGroups } from '@/features/live/useCatalog'
 import { MediaThumb } from '@/features/media/MediaThumb'
 import { eventLabel, formatTime, isCriticalEvent } from '@/lib/format'
+import { idleMinutesFor } from '@/lib/idle'
 import { useLive } from '@/stores/live'
 
 const VISIBLE = 3
@@ -36,6 +37,7 @@ function Toast({ event }: { event: UnitEvent }) {
   const unit = useLive((s) => s.units[event.unitId])
   const dismiss = useLive((s) => s.dismissEvent)
   const geofence = useGeofences().data?.find((g) => g.id === event.geofenceId)
+  const groups = useGroups().data
   const navigate = useNavigate()
   const critical = isCriticalEvent(event.type)
   const color = critical ? '#ef4444' : 'var(--color-brand)'
@@ -66,7 +68,7 @@ function Toast({ event }: { event: UnitEvent }) {
       >
         <p className="truncate text-sm font-semibold">{unit?.name ?? `Unidad ${event.unitId}`}</p>
         <p className="text-sm text-muted">
-          {eventLabel(event.type, event.attributes)}
+          {eventLabel(event.type, event.attributes, { idleMinutes: idleMinutesFor(unit?.groupId, groups) })}
           {geofence && <span className="font-medium text-fg">: {geofence.name}</span>}
         </p>
         <p className="data mt-0.5 text-[11px] text-faint">{formatTime(event.time)}</p>

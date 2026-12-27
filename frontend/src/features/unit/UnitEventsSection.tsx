@@ -4,12 +4,17 @@ import { api } from '@/api'
 import { Collapsible } from '@/components/Collapsible'
 import { Spinner } from '@/components/Spinner'
 import { errorText } from '@/lib/errors'
+import { useGroups } from '@/features/live/useCatalog'
 import { eventLabel, formatAgo, formatDateTime } from '@/lib/format'
+import { idleMinutesFor } from '@/lib/idle'
+import { useLive } from '@/stores/live'
 import { lastEvents, windowAt } from './recentEvents'
 
 function RecentEvents({ unitId }: { unitId: number }) {
   // La ventana se fija al abrir (minuto redondeado) para que la query key sea estable
   const [{ from }] = useState(() => windowAt(new Date()))
+  const groupId = useLive((s) => s.units[unitId]?.groupId)
+  const idleMinutes = idleMinutesFor(groupId, useGroups().data)
   const { data, isPending, error } = useQuery({
     queryKey: ['events', unitId, from.toISOString()],
     queryFn: () => api.getEvents(unitId, from, windowAt(new Date()).to),
@@ -27,7 +32,7 @@ function RecentEvents({ unitId }: { unitId: number }) {
     <ul className="divide-y divide-line">
       {events.map((e) => (
         <li key={e.id} title={formatDateTime(e.time)} className="flex items-center justify-between gap-3 py-1.5 text-sm">
-          <span className="min-w-0 truncate">{eventLabel(e.type, e.attributes)}</span>
+          <span className="min-w-0 truncate">{eventLabel(e.type, e.attributes, { idleMinutes })}</span>
           <span className="shrink-0 text-xs text-muted">{formatAgo(e.time)}</span>
         </li>
       ))}

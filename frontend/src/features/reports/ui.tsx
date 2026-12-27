@@ -4,6 +4,7 @@ import { NavLink } from 'react-router'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/input'
+import { useGroups } from '@/features/live/useCatalog'
 import { cn } from '@/lib/utils'
 
 // Piezas comunes de las pantallas de reportes
@@ -15,10 +16,15 @@ const TABS = [
   { to: '/reports/waits', label: 'Tiempos de espera' },
 ]
 
+/** Solo aparece si algún grupo visible tiene activado el control de ralentí */
+const IDLE_TAB = { to: '/reports/idle', label: 'Ralentí' }
+
 export function ReportTabs() {
+  const idleOn = useGroups().data?.some((g) => g.idleMinutes !== undefined) ?? false
+  const tabs = idleOn ? [...TABS, IDLE_TAB] : TABS
   return (
     <nav aria-label="Reportes" className="glass flex w-fit max-w-full gap-1 overflow-x-auto rounded-xl p-1">
-      {TABS.map((t) => (
+      {tabs.map((t) => (
         <NavLink
           key={t.to}
           to={t.to}

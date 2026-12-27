@@ -178,6 +178,8 @@ export interface Group {
   name: string
   /** Grupo padre (los grupos de Traccar se pueden anidar) */
   parentId: number | null
+  /** Control de ralentí activado (atributo `ralentiMinutos` del grupo): minutos del aviso. Sin el campo: desactivado */
+  idleMinutes?: number
 }
 
 export type GeofenceShape = 'circle' | 'polygon' | 'line'
@@ -299,6 +301,11 @@ export interface PlatformApi {
   /** Cambia nombre y/o grupo padre (`null` = sin padre); lo no indicado se conserva */
   updateGroup(id: number, patch: { name?: string; parentId?: number | null }): Promise<Group>
   deleteGroup(id: number): Promise<void>
+  /**
+   * Activa (minutos) o desactiva (null) el control de ralentí del grupo: vincula el aviso de alarma de ralentí
+   * (lo crea si el usuario no tiene uno) y guarda los minutos en el grupo. Solo administradores
+   */
+  setGroupIdle(groupId: number, minutes: number | null): Promise<void>
   /** Unidades visibles y subgrupos de un grupo (`all` solo lo aceptan administradores y gerentes) */
   getGroupUsage(id: number, opts?: { all?: boolean }): Promise<{ devices: number; childGroups: number }>
   /** Cambia solo el grupo de la unidad (null = sin grupo) */
