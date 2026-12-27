@@ -1,4 +1,5 @@
 import { addDays, dateRange, dayRange, localDate, nextLocalMidnight } from "./localdate";
+import { detectIdle, idleDevices } from "./idle";
 import type { LogFn } from "./log";
 import type { OdometerStore } from "./store";
 import { abortableSleep } from "./sleep";
@@ -18,6 +19,8 @@ const LONG_OUTAGE_RETRY_MS = 60 * 60_000;
  * recorded as such; otherwise the oldest-first backfill would be stuck on them forever.
  */
 const RECENT_WINDOW_DAYS = 2;
+/** Días hacia atrás que se calculan de ralentí cuando un dispositivo entra en un grupo con el control activado */
+export const DEFAULT_IDLE_BACKFILL_DAYS = 30;
 
 export interface SchedulerStatus {
   enabled: boolean;
@@ -34,6 +37,8 @@ export interface SchedulerStatus {
   consecutiveFailures: number;
   /** Dates the last run could not record because of a non-retryable error. */
   failedDates: string[];
+  /** Última pasada de ralentí: días procesados, o el tipo de error si falló (no afecta al resto del estado) */
+  idle?: { lastRunAt: string; daysRecorded: number; devices: number; errorKind: string | null } | null;
 }
 
 export interface Scheduler {
@@ -62,6 +67,8 @@ export interface SchedulerDeps {
   throttleMs?: number;
   /** Shutdown signal; once aborted no new work starts. */
   signal?: AbortSignal;
+  /** Días de ralentí hacia atrás por dispositivo. Default 30 */
+  idleBackfillDays?: number;
 }
 
 interface SeedResult {
@@ -100,6 +107,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   let lastErrorKind: string | null = null;
   let lastErrorAt: string | null = null;
   let failedDates: string[] = [];
+  let idleStatus: SchedulerStatus["idle"] = null;
+  const idleBackfillDays = deps.idleBackfillDays ?? DEFAULT_IDLE_BACKFILL_DAYS;
 
   const disarm = (): void => {
     if (timer !== null) clearTimer(timer);
@@ -196,6 +205,60 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     return out;
   }
 
+  /**
+   * Ralentí de los dispositivos de grupos con el control activado: cada día cerrado de los últimos
+   * `idleBackfillDays` que falte se calcula con las posiciones del día. Un dispositivo sin acceso o con un error de
+   * protocolo se salta (se reintenta en la próxima pasada); transient/auth cortan la fase. Nunca afecta a los km.
+   */
+  async function idlePhase(): Promise<void> {
+    const startedAt = now().getTime();
+    let recorded = 0;
+    let devices = 0;
+    try {
+      const [list, groups] = await Promise.all([reader.devicesWithGroup(), reader.groups()]);
+      const ids = idleDevices(list, groups);
+      devices = ids.length;
+      const today = localDate(now(), tz);
+      const from = addDays(today, -idleBackfillDays);
+      const to = addDays(today, -1);
+      for (const id of ids) {
+        const done = store.idleDoneDates(id, from, to);
+        for (const date of dateRange(from, to)) {
+          if (done.has(date)) continue;
+          throwIfAborted();
+          await pause();
+          const range = dayRange(date, tz);
+          let points;
+          try {
+            points = await reader.route(id, range.from, range.to);
+          } catch (error) {
+            if (error instanceof TraccarError && (error.kind === "access_denied" || error.kind === "protocol")) {
+              log("warn", "odometer.idle.device_skipped", { deviceId: id, date, kind: error.kind });
+              break;
+            }
+            throw error;
+          }
+          const episodes = detectIdle(points).map((e) => ({
+            startedAt: new Date(e.startMs).toISOString(),
+            endedAt: new Date(e.endMs).toISOString(),
+            durationMs: e.endMs - e.startMs,
+            lat: e.lat,
+            lng: e.lng,
+          }));
+          store.recordIdleDay(id, date, episodes, now().toISOString());
+          recorded++;
+        }
+      }
+      log("info", "odometer.idle.done", { devices, daysRecorded: recorded, durationMs: now().getTime() - startedAt });
+      idleStatus = { lastRunAt: now().toISOString(), daysRecorded: recorded, devices, errorKind: null };
+    } catch (error) {
+      if (error instanceof TraccarError && error.kind === "aborted") throw error;
+      const kind = error instanceof TraccarError ? error.kind : "unexpected";
+      log(kind === "transient" ? "warn" : "error", "odometer.idle.failed", { kind, daysRecorded: recorded, error });
+      idleStatus = { lastRunAt: now().toISOString(), daysRecorded: recorded, devices, errorKind: kind };
+    }
+  }
+
   async function execute(): Promise<void> {
     disarm();
     if (stopped) return;
@@ -210,6 +273,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // Daily km first: it is the irreplaceable data. Meters can always be seeded later.
       const res = await catchUp(ids);
       const seeded = await seedMeters(ids);
+      // Ralentí al final: es lo más pesado (posiciones de un día entero por dispositivo) y lo menos urgente
+      await idlePhase();
       failedDates = res.failed.map((f) => f.date);
       log("info", "odometer.run.done", {
         devices: ids.length,
@@ -286,6 +351,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       nextRunAt: nextRunAt?.toISOString() ?? null,
       consecutiveFailures,
       failedDates: [...failedDates],
+      idle: idleStatus,
     }),
   };
 }

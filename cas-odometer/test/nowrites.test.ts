@@ -58,7 +58,7 @@ test("static: the reader interface exposes only the known read methods", () => {
   const src = readFileSync(join(SRC, "traccar.ts"), "utf8");
   const body = /export interface TraccarReader \{([\s\S]*?)\n\}/.exec(src)?.[1] ?? "";
   const members = [...body.matchAll(/^\s{2}(\w+)\(/gm)].map((m) => m[1]);
-  assert.deepEqual(members, ["listDevices", "summary", "summaryFor", "latestPosition"]);
+  assert.deepEqual(members, ["listDevices", "summary", "summaryFor", "latestPosition", "devicesWithGroup", "groups", "route"]);
 });
 
 test("runtime: every request the reader makes is a GET with the Bearer token", async () => {
@@ -71,7 +71,10 @@ test("runtime: every request the reader makes is a GET with the Bearer token", a
   await t.listDevices();
   await t.summary([1, 2], new Date("2026-03-10T03:00:00Z"), new Date("2026-03-11T03:00:00Z"));
   await t.latestPosition(1);
-  assert.equal(calls.length, 3);
+  await t.devicesWithGroup();
+  await t.groups();
+  await t.route(1, new Date("2026-03-10T03:00:00Z"), new Date("2026-03-11T03:00:00Z"));
+  assert.equal(calls.length, 6);
   for (const c of calls) {
     assert.equal(c.method, "GET");
     assert.equal(c.auth, "Bearer tok");

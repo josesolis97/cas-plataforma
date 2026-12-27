@@ -80,6 +80,28 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE trips_v2 RENAME TO trips;
   CREATE INDEX trips_device_end ON trips(device_id, ended_at) WHERE deleted_at IS NULL;
   `,
+  // v3: ralentí (motor encendido sin moverse) por dispositivo y día local. idle_days marca un día ya procesado,
+  // tenga o no episodios, para no volver a pedir sus posiciones.
+  `
+  CREATE TABLE idle_episodes (
+    device_id INTEGER NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at TEXT NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    lat REAL NOT NULL,
+    lng REAL NOT NULL,
+    date TEXT NOT NULL,
+    PRIMARY KEY (device_id, started_at)
+  ) WITHOUT ROWID;
+  CREATE INDEX idle_episodes_date ON idle_episodes(date, device_id);
+
+  CREATE TABLE idle_days (
+    device_id INTEGER NOT NULL,
+    date TEXT NOT NULL,
+    captured_at TEXT NOT NULL,
+    PRIMARY KEY (device_id, date)
+  ) WITHOUT ROWID;
+  `,
 ];
 
 function userVersion(db: DatabaseSync): number {

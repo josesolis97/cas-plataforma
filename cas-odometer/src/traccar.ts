@@ -1,3 +1,4 @@
+import { parseIdleMinutes, type GroupInfo, type RoutePoint } from "./idle";
 import { abortableSleep } from "./sleep";
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -93,6 +94,15 @@ export interface TraccarReader {
    * with the usual TraccarError instead of guessing a source.
    */
   latestPosition(deviceId: number): Promise<LatestPosition | null>;
+  /** Dispositivos visibles con su grupo (null = sin grupo) */
+  devicesWithGroup(): Promise<{ id: number; groupId: number | null }[]>;
+  /**
+   * Grupos visibles con los minutos del control de ralentí. Pide `all=true` (un administrador sin grupos vinculados
+   * ve todos) y, si Traccar no lo permite al usuario, cae a la lista de grupos vinculados.
+   */
+  groups(): Promise<GroupInfo[]>;
+  /** Posiciones del dispositivo en `[from, to)` (informe de recorrido), con lo mínimo para detectar ralentí */
+  route(deviceId: number, from: Date, to: Date): Promise<RoutePoint[]>;
 }
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -236,6 +246,52 @@ export function createTraccarReader(deps: TraccarReaderDeps): TraccarReader {
       for (const id of deviceIds) {
         const km = found.get(id);
         out.set(id, km === undefined ? { km: 0, source: "missing" } : { km, source: "summary" });
+      }
+      return out;
+    },
+
+    async devicesWithGroup() {
+      const list = (await get("/api/devices")) as Record<string, unknown>[];
+      return list
+        .map((d) => ({ id: num(d?.id), groupId: num(d?.groupId) }))
+        .filter((d): d is { id: number; groupId: number | null } => d.id !== null)
+        .map((d) => ({ id: d.id, groupId: d.groupId && d.groupId > 0 ? d.groupId : null }));
+    },
+
+    async groups() {
+      let list: Record<string, unknown>[];
+      try {
+        list = (await get("/api/groups", [["all", "true"]])) as Record<string, unknown>[];
+      } catch (err) {
+        // Un usuario que no es administrador ni gerente recibe 400 con all=true: se usan sus grupos vinculados
+        if (!(err instanceof TraccarError) || (err.kind !== "access_denied" && err.kind !== "protocol")) throw err;
+        list = (await get("/api/groups")) as Record<string, unknown>[];
+      }
+      return list
+        .map((g) => {
+          const id = num(g?.id);
+          const parent = num(g?.groupId);
+          const attrs = (g?.attributes ?? {}) as Record<string, unknown>;
+          return id === null ? null : { id, parentId: parent && parent > 0 ? parent : null, idleMinutes: parseIdleMinutes(attrs.ralentiMinutos) };
+        })
+        .filter((g): g is GroupInfo => g !== null);
+    },
+
+    async route(deviceId, from, to) {
+      const list = (await get("/api/reports/route", [
+        ["deviceId", String(deviceId)],
+        ["from", from.toISOString()],
+        ["to", to.toISOString()],
+      ])) as Record<string, unknown>[];
+      const out: RoutePoint[] = [];
+      for (const p of list) {
+        const t = typeof p?.fixTime === "string" ? Date.parse(p.fixTime) : NaN;
+        const knots = num(p?.speed);
+        const lat = num(p?.latitude);
+        const lng = num(p?.longitude);
+        if (!Number.isFinite(t) || knots === null || lat === null || lng === null) continue;
+        const ign = ((p?.attributes ?? {}) as Record<string, unknown>).ignition;
+        out.push({ t, kmh: knots * 1.852, ignition: typeof ign === "boolean" ? ign : null, lat, lng });
       }
       return out;
     },

@@ -824,3 +824,29 @@ test("GET meter: access denied only on today's summary sets liveError technical_
     assert.equal(m.body.liveError, "technical_token_no_access");
   });
 });
+
+test("GET idle lists the stored episodes of closed days and how many days each device has", async () => {
+  await withApi(async (h) => {
+    // El reloj del harness está el 10/03 a las 12:00 locales: el último día cerrado es el 09/03
+    h.store.recordIdleDay(1, "2026-03-08", [{ startedAt: "2026-03-08T13:00:00.000Z", endedAt: "2026-03-08T13:20:00.000Z", durationMs: 1_200_000, lat: -34.5, lng: -58.7 }], "2026-03-09T03:05:00.000Z");
+    h.store.recordIdleDay(1, "2026-03-09", [], "2026-03-10T03:05:00.000Z");
+    h.store.recordIdleDay(2, "2026-03-09", [{ startedAt: "2026-03-09T15:00:00.000Z", endedAt: "2026-03-09T15:45:00.000Z", durationMs: 2_700_000, lat: -34.6, lng: -58.8 }], "2026-03-10T03:05:00.000Z");
+    const res = await call(h, "/idle?deviceIds=1,2&from=2026-03-08&to=2026-03-10", { cookie: "ana" });
+    assert.equal(res.status, 200);
+    const body = res.body as { devices: { id: number; processedDays: number }[]; episodes: { deviceId: number; durationMs: number }[]; closedDays: number; lastClosedDate: string };
+    assert.equal(body.closedDays, 2);
+    assert.equal(body.lastClosedDate, "2026-03-09");
+    assert.deepEqual(body.devices.map((d) => [d.id, d.processedDays]), [[1, 2], [2, 1]]);
+    assert.deepEqual(body.episodes.map((e) => [e.deviceId, e.durationMs]), [[1, 1_200_000], [2, 2_700_000]]);
+  });
+});
+
+test("GET idle checks the session and the devices like the other reports", async () => {
+  await withApi(async (h) => {
+    assert.equal((await call(h, "/idle?deviceIds=1&from=2026-03-01&to=2026-03-02")).status, 401);
+    assert.equal((await call(h, "/idle?deviceIds=2&from=2026-03-01&to=2026-03-02", { cookie: "one" })).status, 403);
+    assert.equal((await call(h, "/idle?deviceIds=1,2&from=2026-01-01&to=2026-02-14", { cookie: "ana" })).status, 400);
+    const today = (await call(h, "/idle?deviceIds=1&from=2026-03-10&to=2026-03-10", { cookie: "ana" })).body as { closedDays: number; episodes: unknown[] };
+    assert.deepEqual([today.closedDays, today.episodes.length], [0, 0]);
+  });
+});

@@ -11,6 +11,17 @@ export interface DailyRow {
   source: string;
 }
 
+/** Episodio de ralentí guardado (fechas ISO; `date` es el día local en que empezó) */
+export interface IdleRow {
+  deviceId: number;
+  startedAt: string;
+  endedAt: string;
+  durationMs: number;
+  lat: number;
+  lng: number;
+  date: string;
+}
+
 export interface DayEntry {
   deviceId: number;
   km: number;
@@ -320,5 +331,66 @@ export class OdometerStore {
   softDelete(id: number, userId: number, at: string): boolean {
     const r = this.db.prepare("UPDATE trips SET deleted_at = ?, deleted_by = ? WHERE id = ? AND deleted_at IS NULL").run(at, userId, id);
     return Number(r.changes) === 1;
+  }
+
+  /**
+   * Guarda los episodios de ralentí de un dispositivo en un día local y marca el día como procesado, en una sola
+   * transacción. Reemplaza lo que hubiera de ese día (volver a procesarlo da el mismo resultado).
+   */
+  recordIdleDay(deviceId: number, date: string, episodes: { startedAt: string; endedAt: string; durationMs: number; lat: number; lng: number }[], at: string): void {
+    assertLocalDate(date);
+    if (!Number.isInteger(deviceId)) throw new Error(`Invalid deviceId: ${String(deviceId)}`);
+    for (const e of episodes) {
+      if (!Number.isFinite(e.durationMs) || e.durationMs < 0 || !Number.isFinite(e.lat) || !Number.isFinite(e.lng)) {
+        throw new Error(`Invalid idle episode for device ${deviceId} on ${date}`);
+      }
+    }
+    const insert = this.db.prepare(
+      "INSERT INTO idle_episodes(device_id, started_at, ended_at, duration_ms, lat, lng, date) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(device_id, started_at) DO NOTHING",
+    );
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare("DELETE FROM idle_episodes WHERE device_id = ? AND date = ?").run(deviceId, date);
+      for (const e of episodes) insert.run(deviceId, e.startedAt, e.endedAt, Math.round(e.durationMs), e.lat, e.lng, date);
+      this.db
+        .prepare("INSERT INTO idle_days(device_id, date, captured_at) VALUES (?, ?, ?) ON CONFLICT(device_id, date) DO UPDATE SET captured_at = excluded.captured_at")
+        .run(deviceId, date, at);
+      this.db.exec("COMMIT");
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // keep the original error
+      }
+      throw err;
+    }
+  }
+
+  /** Días ya procesados de un dispositivo dentro de [from, to] */
+  idleDoneDates(deviceId: number, from: string, to: string): Set<string> {
+    const rows = this.db.prepare("SELECT date FROM idle_days WHERE device_id = ? AND date BETWEEN ? AND ?").all(deviceId, from, to) as { date: string }[];
+    return new Set(rows.map((r) => r.date));
+  }
+
+  /** Cantidad de días procesados por dispositivo dentro de [from, to] */
+  idleDoneCounts(deviceIds: number[], from: string, to: string): Map<number, number> {
+    const out = new Map<number, number>();
+    if (deviceIds.length === 0) return out;
+    const rows = this.db
+      .prepare(`SELECT device_id, COUNT(*) AS n FROM idle_days WHERE date BETWEEN ? AND ? AND device_id IN (${placeholders(deviceIds.length)}) GROUP BY device_id`)
+      .all(from, to, ...deviceIds) as { device_id: number; n: number }[];
+    for (const r of rows) out.set(r.device_id, Number(r.n));
+    return out;
+  }
+
+  /** Episodios de ralentí de los dispositivos que empezaron en los días locales [from, to], del más viejo al más nuevo */
+  idleRows(deviceIds: number[], from: string, to: string): IdleRow[] {
+    if (deviceIds.length === 0) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT device_id, started_at, ended_at, duration_ms, lat, lng, date FROM idle_episodes WHERE date BETWEEN ? AND ? AND device_id IN (${placeholders(deviceIds.length)}) ORDER BY started_at, device_id`,
+      )
+      .all(from, to, ...deviceIds) as { device_id: number; started_at: string; ended_at: string; duration_ms: number; lat: number; lng: number; date: string }[];
+    return rows.map((r) => ({ deviceId: r.device_id, startedAt: r.started_at, endedAt: r.ended_at, durationMs: Number(r.duration_ms), lat: r.lat, lng: r.lng, date: r.date }));
   }
 }
