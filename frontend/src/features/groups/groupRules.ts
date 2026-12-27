@@ -150,3 +150,13 @@ export const afterGroupChangeInvalidations = (unitId: number) =>
     ['web-alerts', 'unit', unitId],
     ['unit-drivers', unitId],
   ] as const
+
+/** Minutos del control de ralentí que se proponen al activarlo (lo configurado en los equipos de Normed SA) */
+export const IDLE_DEFAULT_MINUTES = 10
+
+/** Valida los minutos del control de ralentí: entero de 1 a 120 */
+export function idleMinutesError(raw: string): string | null {
+  const n = Number(raw.trim())
+  if (!raw.trim() || !Number.isInteger(n) || n < 1 || n > 120) return 'Ingresá un número entero de minutos, de 1 a 120.'
+  return null
+}

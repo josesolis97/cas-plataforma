@@ -156,6 +156,38 @@ at most 200 ids.
 
 Ranges: up to 31 days for several devices or `all`, 366 days for a single device.
 
+### GET /idle?deviceIds=1,2|all&from=YYYY-MM-DD&to=YYYY-MM-DD
+
+Idle (ralentí) episodes: stopped with the engine on. They exist only for devices of a Traccar group (or a subgroup of
+one) whose attribute `ralentiMinutos` is set; cas-web sets it when an admin turns the control on for a group.
+
+```json
+{
+  "devices": [{ "id": 476, "name": "N-8", "processedDays": 7 }],
+  "episodes": [
+    { "deviceId": 476, "startedAt": "2026-12-26T13:02:30.000Z", "endedAt": "2026-12-26T13:41:00.000Z",
+      "durationMs": 2310000, "lat": -34.52, "lng": -58.76, "date": "2026-12-26" }
+  ],
+  "closedDays": 7,
+  "lastClosedDate": "2026-12-26"
+}
+```
+
+- Only closed days; today is never included. `processedDays < closedDays` means the history of that device is still
+  being filled in (or its group does not have the control on).
+- Same session, device and range checks as `/daily`.
+
+How it is computed, in the nightly run after the km phase: for every device in an enabled group and every closed day of
+the last 30 that is not stored yet, the scheduler reads `/api/reports/route` for that local day. An episode is a run of
+positions with `ignition=true` and speed under 3 km/h, with no gap over 5 minutes. It ends at the first position that
+is not idle, or at the last idle one after a gap or at the end of the day, and is kept if it lasts at least 1 minute.
+An episode that crosses midnight is split into two days.
+
+Traccar's own stops report cannot be used: Teltonika devices report `motion` from the accelerometer, and it stays
+`true` while the engine idles, so idling never shows up as a stop. A failure in this phase is logged
+(`odometer.idle.failed`) and retried the next night, and never marks the km run as failed. A device Traccar denies
+is skipped (`odometer.idle.device_skipped`).
+
 ### Error codes
 
 | Status | Example body | When |

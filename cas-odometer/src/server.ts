@@ -229,7 +229,7 @@ export function createApp(deps: AppDeps): Server {
     const tripMatch = /^\/trips\/([^/]+)$/.exec(rest);
     const known =
       (meterMatch && (meterMatch[2] ? method === "POST" : method === "GET")) ||
-      ((rest === "/daily" || rest === "/trips") && method === "GET") ||
+      ((rest === "/daily" || rest === "/trips" || rest === "/idle") && method === "GET") ||
       (tripMatch && (method === "PATCH" || method === "DELETE"));
     if (!known) return send(404, { error: "not_found" });
 
@@ -274,6 +274,23 @@ export function createApp(deps: AppDeps): Server {
         meter = store.meter(deviceId)!;
       }
       return send(200, meterView(meter, session, lv));
+    }
+
+    if (rest === "/idle") {
+      const sel = await selection(url, cookie);
+      // Solo días cerrados (hoy no se calcula). processedDays dice cuántos de esos días ya tiene calculados cada
+      // dispositivo: menos que closedDays = el historial se está cargando o el grupo no tiene el control activado.
+      const yesterday = addDays(localDate(now(), tz), -1);
+      const last = yesterday < sel.to ? yesterday : sel.to;
+      const closedDays = last < sel.from ? 0 : dateRange(sel.from, last).length;
+      const counts = closedDays ? store.idleDoneCounts(sel.ids, sel.from, last) : new Map<number, number>();
+      const episodes = closedDays ? store.idleRows(sel.ids, sel.from, last) : [];
+      return send(200, {
+        devices: sel.devices.map((d) => ({ ...d, processedDays: counts.get(d.id) ?? 0 })),
+        episodes,
+        closedDays,
+        lastClosedDate: closedDays ? last : null,
+      });
     }
 
     if (rest === "/daily") {

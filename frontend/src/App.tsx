@@ -16,6 +16,7 @@ import { HistoryPage } from '@/features/history/HistoryPage'
 import { LivePage } from '@/features/live/LivePage'
 import { GeofenceReportPage } from '@/features/reports/GeofenceReportPage'
 // import { InputsReportPage } from '@/features/reports/InputsReportPage' // hidden temporarily, see the route below
+import { IdleReportPage } from '@/features/reports/IdleReportPage'
 import { KmReportPage } from '@/features/reports/KmReportPage'
 import { RouteReportPage } from '@/features/reports/RouteReportPage'
 import { WaitReportPage } from '@/features/waits/WaitReportPage'
@@ -57,6 +58,7 @@ export default function App() {
             <Route path="reports/km" element={<KmReportPage />} />
             <Route path="reports/route" element={<RouteReportPage />} />
             <Route path="reports/waits" element={<WaitReportPage />} />
+            <Route path="reports/idle" element={<IdleReportPage />} />
             <Route path="fleet" element={<FleetPage />} />
             <Route path="shared" element={<SharedLinksPage />} />
             <Route path="expiries" element={<ExpiriesPage />} />

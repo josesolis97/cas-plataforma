@@ -1,4 +1,4 @@
-import { Car, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Car, Pencil, Plus, Timer, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { Group } from '@/api'
 import { Spinner } from '@/components/Spinner'
@@ -7,16 +7,20 @@ import { useSession } from '@/features/auth/hooks'
 import { useGroupNames, useGroups } from '@/features/live/useCatalog'
 import { DeleteDialog, NameDialog } from './GroupDialog'
 import { useLive } from '@/stores/live'
+import { GroupIdleDialog } from './GroupIdleDialog'
 import { GroupVehiclesDialog } from './GroupVehiclesDialog'
 import { groupTree } from './groupRules'
 
-type Dialog = { kind: 'new' } | { kind: 'edit' | 'delete' | 'units'; group: Group }
+type Dialog = { kind: 'new' } | { kind: 'edit' | 'delete' | 'units' | 'idle'; group: Group }
 
 /** Indent per level in px, capped so deep trees stay readable at 360px */
 const indent = (depth: number) => Math.min(depth, 4) * 16
 
 export function GroupsTab() {
-  const writer = !(useSession().data?.readonly ?? true)
+  const session = useSession().data
+  const writer = !(session?.readonly ?? true)
+  // El control de ralentí vincula avisos para todo el grupo: solo administradores
+  const idleEditor = writer && (session?.admin ?? false)
   const groups = useGroups()
   const names = useGroupNames(groups.data)
   const [dialog, setDialog] = useState<Dialog | null>(null)
@@ -55,6 +59,16 @@ export function GroupsTab() {
               <span className="min-w-0 flex-1 truncate text-sm" title={names.get(g.id) ?? g.name}>
                 {depth > 0 ? g.name : (names.get(g.id) ?? g.name)}
               </span>
+              {g.idleMinutes !== undefined && (
+                <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-400" title="Control de ralentí activado">
+                  Ralentí {g.idleMinutes} min
+                </span>
+              )}
+              {idleEditor && (
+                <Button variant="ghost" size="icon-sm" className="max-sm:size-11" title="Control de ralentí" aria-label={`Control de ralentí de ${names.get(g.id) ?? g.name}`} onClick={() => setDialog({ kind: 'idle', group: g })}>
+                  <Timer />
+                </Button>
+              )}
               {writer && (
                 <>
                   <Button variant="ghost" size="sm" className="max-sm:h-11" aria-label={`Vehículos de ${names.get(g.id) ?? g.name}`} onClick={() => setDialog({ kind: 'units', group: g })}>
@@ -76,6 +90,7 @@ export function GroupsTab() {
       {dialog?.kind === 'new' && <NameDialog groups={groups.data ?? []} onClose={close} />}
       {dialog?.kind === 'edit' && <NameDialog group={dialog.group} groups={groups.data ?? []} onClose={close} />}
       {dialog?.kind === 'units' && <GroupVehiclesDialog group={dialog.group} onClose={close} />}
+      {dialog?.kind === 'idle' && <GroupIdleDialog group={dialog.group} fullName={names.get(dialog.group.id) ?? dialog.group.name} onClose={close} />}
       {dialog?.kind === 'delete' && <DeleteDialog group={dialog.group} fullName={names.get(dialog.group.id) ?? dialog.group.name} onClose={close} />}
     </section>
   )

@@ -3,6 +3,7 @@ import { newDriverUniqueId } from '../../features/drivers/driverId'
 import { planDriverChange } from '../../features/drivers/driverPlan'
 import { channelsOf, coversRule, isLegacyChannel, isManaged, listOf, MANAGED_BY, mayOverlap } from './coverage'
 import { mergeDevice } from './device'
+import { newIdleNotification, planGroupIdle } from './idle'
 import { reverseGeocode } from './nominatim'
 import { toVehicleAlerts } from './vehicleAlerts'
 import { planAlertToggle } from '../../features/notifications/unitAlertsLogic'
@@ -13,6 +14,7 @@ import { request } from './request'
 import { createWatchdog } from './watchdog'
 import {
   fromGeofenceInput,
+  IDLE_GROUP_ATTRIBUTE,
   toAuditAction,
   toDriver,
   toEvent,
@@ -333,6 +335,30 @@ export const traccarApi: PlatformApi = {
   async deleteGroup(id) {
     await request(`/api/groups/${id}`, { method: 'DELETE' }, FRIENDLY)
   },
+
+  async setGroupIdle(groupId, minutes) {
+    // Avisos primero: si fallan, el grupo no queda marcado como activado sin aviso
+    const [linked, mine] = await Promise.all([
+      request<TraccarNotification[]>(`/api/notifications?groupId=${groupId}`, {}, FRIENDLY),
+      request<TraccarNotification[]>('/api/notifications', {}, FRIENDLY),
+    ])
+    const plan = planGroupIdle(linked, mine, minutes)
+    const link = (notificationId: number, method: 'POST' | 'DELETE') =>
+      request('/api/permissions', sendJson(method, { groupId, notificationId }), FRIENDLY)
+    if (plan.kind === 'link') await link(plan.notificationId, 'POST')
+    if (plan.kind === 'create') {
+      const created = await request<TraccarNotification>('/api/notifications', sendJson('POST', newIdleNotification(ALERT_CHANNELS)), FRIENDLY)
+      await link(created.id, 'POST')
+    }
+    if (plan.kind === 'unlink') for (const id of plan.notificationIds) await link(id, 'DELETE')
+    // El PUT de Traccar reemplaza el grupo completo: se parte del actual y solo se cambia el atributo
+    const current = await request<TraccarGroup>(`/api/groups/${groupId}`, {}, FRIENDLY)
+    const attributes = { ...current.attributes }
+    if (minutes === null) delete attributes[IDLE_GROUP_ATTRIBUTE]
+    else attributes[IDLE_GROUP_ATTRIBUTE] = minutes
+    await request(`/api/groups/${groupId}`, sendJson('PUT', { ...current, attributes }), FRIENDLY)
+  },
+
 
   async getGroupUsage(id, opts) {
     // /devices no filtra por grupo: se filtra acá (solo se ven las unidades del usuario, salvo `all`)

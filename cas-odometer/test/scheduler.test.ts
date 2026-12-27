@@ -55,6 +55,16 @@ function harness(opts: { backfillDays?: number; ids?: number[]; now?: Date; tz?:
       if (e) throw e;
       return position.value;
     },
+    // Sin grupos con ralentí: la fase de ralentí no hace nada en estos tests (tiene los suyos en idle.scheduler.test.ts)
+    async devicesWithGroup() {
+      return devices.ids.map((id) => ({ id, groupId: null }));
+    },
+    async groups() {
+      return [];
+    },
+    async route() {
+      throw new Error("no idle groups in these tests");
+    },
   };
   const deps: SchedulerDeps = {
     reader,
