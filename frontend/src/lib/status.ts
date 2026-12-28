@@ -13,12 +13,14 @@ export const MOVING_KMH = 3
  */
 export const isIdling = (p: Pick<Position, 'ignition' | 'speedKmh'>) => p.ignition === true && p.speedKmh < MOVING_KMH
 
+/** En movimiento: lo que informa el equipo (o la velocidad, si no informa `motion`), salvo que esté en ralentí */
+export const isMoving = (p: Pick<Position, 'ignition' | 'speedKmh' | 'motion'>) => !isIdling(p) && (p.motion ?? p.speedKmh > MOVING_KMH)
+
 export function unitState(unit: Unit, position: Position | undefined, now = Date.now()): UnitState {
   const last = unit.lastUpdate ? Date.parse(unit.lastUpdate) : 0
   if (!position || (unit.status !== 'online' && now - last > STALE_MS)) return 'offline'
   if (isIdling(position)) return 'idle'
-  const moving = position.motion ?? position.speedKmh > MOVING_KMH
-  if (moving) return 'moving'
+  if (isMoving(position)) return 'moving'
   return position.ignition ? 'idle' : 'stopped'
 }
 

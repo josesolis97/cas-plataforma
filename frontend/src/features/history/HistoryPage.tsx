@@ -193,7 +193,9 @@ function Results({
         <Stat
           label="En movimiento"
           value={formatDuration(summary.movingMs)}
-          hint={`Detenido ${formatDuration(Math.max(0, summary.durationMs - summary.movingMs))}`}
+          hint={`Detenido ${formatDuration(Math.max(0, summary.durationMs - summary.movingMs))}${
+            summary.idleMs >= 60_000 ? ` · ${formatDuration(summary.idleMs)} en ralentí` : ''
+          }`}
         />
         <Stat label="Vel. máxima" value={formatSpeed(summary.maxSpeedKmh)} />
         <Stat label="Vel. promedio" value={formatSpeed(summary.avgMovingSpeedKmh)} />

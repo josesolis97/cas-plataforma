@@ -1,9 +1,9 @@
 import type { Position } from '@/api'
+import { IDLE_MAX_GAP_MS } from '@/lib/idle'
+import { isIdling, isMoving } from '@/lib/status'
 
 const R = 6371 // km
 
-/** Desde esta velocidad se considera que el vehículo se mueve (si el equipo no informa "motion") */
-const MOVING_KMH = 3
 /** Un hueco más largo entre reportes no cuenta como movimiento (equipo sin señal o apagado) */
 const MAX_GAP_MS = 10 * 60_000
 
@@ -15,14 +15,14 @@ export function haversineKm(a: Position, b: Position) {
   return 2 * R * Math.asin(Math.sqrt(h))
 }
 
-const isMoving = (p: Position) => p.motion ?? p.speedKmh > MOVING_KMH
-
 export interface RouteSummary {
   distanceKm: number
   /** Del primer al último punto del período */
   durationMs: number
   /** Tiempo en movimiento */
   movingMs: number
+  /** Tiempo detenido con el motor encendido, con el mismo hueco máximo que el reporte de ralentí */
+  idleMs: number
   maxSpeedKmh: number
   /** Distancia sobre tiempo en movimiento */
   avgMovingSpeedKmh: number
@@ -57,11 +57,12 @@ export function summarize(positions: Position[]): RouteSummary {
   const first = positions[0]
   const last = positions.at(-1)
   if (!first || !last) {
-    return { distanceKm: 0, durationMs: 0, movingMs: 0, maxSpeedKmh: 0, avgMovingSpeedKmh: 0, points: 0 }
+    return { distanceKm: 0, durationMs: 0, movingMs: 0, idleMs: 0, maxSpeedKmh: 0, avgMovingSpeedKmh: 0, points: 0 }
   }
 
   let max = 0
   let movingMs = 0
+  let idleMs = 0
   for (let i = 0; i < positions.length; i++) {
     const p = positions[i]
     if (p.valid) max = Math.max(max, p.speedKmh)
@@ -69,6 +70,7 @@ export function summarize(positions: Position[]): RouteSummary {
     const prev = positions[i - 1]
     const gap = Date.parse(p.time) - Date.parse(prev.time)
     if (gap > 0 && gap <= MAX_GAP_MS && isMoving(prev)) movingMs += gap
+    if (gap > 0 && gap <= IDLE_MAX_GAP_MS && isIdling(prev)) idleMs += gap
   }
 
   const distanceKm = routeDistanceKm(positions)
@@ -76,6 +78,7 @@ export function summarize(positions: Position[]): RouteSummary {
     distanceKm,
     durationMs: Date.parse(last.time) - Date.parse(first.time),
     movingMs,
+    idleMs,
     maxSpeedKmh: max,
     avgMovingSpeedKmh: movingMs > 0 ? distanceKm / (movingMs / 3_600_000) : 0,
     points: positions.length,
