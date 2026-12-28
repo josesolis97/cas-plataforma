@@ -47,6 +47,7 @@ export function InstrumentsCard({ unit, position, basic = false, action, notice 
   ]
   const fuel = basic ? null : fuelReading(unit, position)
   const temp = basic ? null : tempReading(unit, position)
+  const temp2 = basic ? null : tempReading(unit, position, 'temp2')
   const side = course !== null || indicators.length > 0
 
   return (
@@ -89,7 +90,7 @@ export function InstrumentsCard({ unit, position, basic = false, action, notice 
         </div>
       )}
       {notice}
-      {(fuel || temp) && (
+      {(fuel || temp || temp2) && (
         // Uno debajo del otro: a media columna las escalas no entran
         <div className={cn('space-y-3', (speed || side) && 'mt-3 border-t border-line pt-3')}>
           {fuel && (
@@ -102,9 +103,10 @@ export function InstrumentsCard({ unit, position, basic = false, action, notice 
             />
           )}
           {temp && <TempGauge celsius={temp.celsius} label={temp.label} min={temp.min} max={temp.max} />}
+          {temp2 && <TempGauge celsius={temp2.celsius} label={temp2.label} min={temp2.min} max={temp2.max} />}
         </div>
       )}
-      {!speed && !side && !fuel && !temp && (
+      {!speed && !side && !fuel && !temp && !temp2 && (
         <p className="text-xs text-muted">Todos los instrumentos están ocultos.</p>
       )}
     </div>

@@ -17,7 +17,7 @@ import { isSensorIconId, type SensorIconId } from './sensorIcons'
 // La fuente puede ser un dato predeterminado de Traccar (odometer, hours, fuelLevel…) o
 // cualquier dato crudo de la telemetría (io87, adc1…). Valor mostrado = crudo × scale + offset.
 
-export type FixedSlot = 'speed' | 'course' | 'status' | 'fuel' | 'temp' | 'odometer' | 'hours'
+export type FixedSlot = 'speed' | 'course' | 'status' | 'fuel' | 'temp' | 'temp2' | 'odometer' | 'hours'
 /** Indicadores agregados por un administrador: ind1, ind2… */
 export type ExtraSlot = `ind${number}`
 export type GaugeSlot = FixedSlot | ExtraSlot
@@ -113,11 +113,19 @@ export const GAUGE_SLOTS: Record<FixedSlot, SlotDef> = {
   },
   fuel: { title: 'Combustible', label: 'Combustible', kind: 'number', auto: 'fuelLevel o fuel', suggested: ['fuelLevel', 'fuel'] },
   temp: {
-    title: 'Temperatura',
+    title: 'Temperatura 1',
     label: 'Temp. 1',
     kind: 'number',
     auto: 'temp1',
     suggested: ['temp1', 'temp2', 'temp3', 'temp4', 'coolantTemp', 'deviceTemp'],
+  },
+  // Sin dato automático: se muestra recién cuando se elige uno
+  temp2: {
+    title: 'Temperatura 2',
+    label: 'Temp. 2',
+    kind: 'number',
+    auto: null,
+    suggested: ['temp2', 'temp3', 'temp4', 'temp1', 'coolantTemp', 'deviceTemp'],
   },
   odometer: {
     title: 'Odómetro',
@@ -147,6 +155,7 @@ export const gaugeUnit = (slot: GaugeSlot, c: GaugeConfig, source: string) => {
     case 'course':
       return '°'
     case 'temp':
+    case 'temp2':
       return '°C'
     case 'odometer':
       return 'km'
@@ -456,15 +465,22 @@ export function fuelReading(unit: Unit, position: Position): FuelReading | null 
   return { label: c.label || GAUGE_SLOTS.fuel.label, percent, liters, capacity, color: rangeHex(shown, c) }
 }
 
-/** null = oculto o sin datos */
-export function tempReading(unit: Unit, position: Position): TempReading | null {
-  const c = readGaugeConfig(unit.attributes, 'temp')
+/** Las dos barras de temperatura del panel */
+export type TempSlot = 'temp' | 'temp2'
+
+/**
+ * null = oculto o sin datos. La primera barra toma temp1 si no se eligió dato; la segunda solo aparece
+ * con un dato elegido (muchos equipos informan un temp2 que nadie pidió ver).
+ */
+export function tempReading(unit: Unit, position: Position, slot: TempSlot = 'temp'): TempReading | null {
+  const c = readGaugeConfig(unit.attributes, slot)
   if (c.hidden) return null
+  if (slot === 'temp2' && !c.source) return null
   const celsius = c.source ? numericReading(position, c.source, c) : position.temp1
   if (celsius === null) return null
   const min = c.min ?? -30
   const max = c.max !== null && c.max > min ? c.max : Math.max(80, min + 10)
-  return { label: c.label || GAUGE_SLOTS.temp.label, celsius, min, max }
+  return { label: c.label || GAUGE_SLOTS[slot].label, celsius, min, max }
 }
 
 export function odometerReading(unit: Unit, position: Position): OdometerReading {
