@@ -32,10 +32,12 @@ interface InstrumentsProps {
   basic?: boolean
   /** Contenido alineado a la derecha sobre los instrumentos (por ejemplo "Personalizar") */
   action?: ReactNode
+  /** Aviso debajo del velocímetro (por ejemplo el ralentí en curso) */
+  notice?: ReactNode
 }
 
 /** Velocímetro, rumbo, indicadores, combustible y temperatura, con la configuración de la unidad */
-export function InstrumentsCard({ unit, position, basic = false, action }: InstrumentsProps) {
+export function InstrumentsCard({ unit, position, basic = false, action, notice }: InstrumentsProps) {
   const speed = speedReading(unit, position)
   const course = courseLabel(unit)
   const status = statusReading(unit, position)
@@ -86,6 +88,7 @@ export function InstrumentsCard({ unit, position, basic = false, action }: Instr
           )}
         </div>
       )}
+      {notice}
       {(fuel || temp) && (
         // Uno debajo del otro: a media columna las escalas no entran
         <div className={cn('space-y-3', (speed || side) && 'mt-3 border-t border-line pt-3')}>

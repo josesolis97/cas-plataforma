@@ -4,11 +4,19 @@ export type UnitState = 'moving' | 'idle' | 'stopped' | 'offline'
 
 /** Sin reporte por más de este tiempo, la unidad se considera "sin reporte" aunque Traccar no la haya marcado offline */
 const STALE_MS = 30 * 60_000
-const MOVING_KMH = 3
+/** Por debajo de esta velocidad la unidad cuenta como quieta; el mismo umbral que usa el reporte de cas-odometer */
+export const MOVING_KMH = 3
+
+/**
+ * Ralentí: contacto puesto y casi sin velocidad. No mira `motion`, que en los Teltonika sale del acelerómetro y
+ * queda en true mientras el motor vibra.
+ */
+export const isIdling = (p: Pick<Position, 'ignition' | 'speedKmh'>) => p.ignition === true && p.speedKmh < MOVING_KMH
 
 export function unitState(unit: Unit, position: Position | undefined, now = Date.now()): UnitState {
   const last = unit.lastUpdate ? Date.parse(unit.lastUpdate) : 0
   if (!position || (unit.status !== 'online' && now - last > STALE_MS)) return 'offline'
+  if (isIdling(position)) return 'idle'
   const moving = position.motion ?? position.speedKmh > MOVING_KMH
   if (moving) return 'moving'
   return position.ignition ? 'idle' : 'stopped'

@@ -3,7 +3,7 @@ import type { Position, Unit } from '@/api'
 import { StateBadge, UnitAvatar } from '@/components/StateBadge'
 import { Button } from '@/components/ui/button'
 import { toCategory } from '@/lib/categories'
-import { formatAgo, formatDateTime } from '@/lib/format'
+import { formatDateTime, formatLastReport } from '@/lib/format'
 import type { UnitState } from '@/lib/status'
 import { Address, InstrumentsCard, MileageSection } from '@/features/unit/UnitReadouts'
 
@@ -26,7 +26,7 @@ export function SharedUnitDetails({ unit, position, state, onClose }: Props) {
           <div className="flex flex-wrap items-center gap-2">
             <StateBadge state={state} />
             <span className="data text-[11px] text-faint" title={formatDateTime(position?.time ?? unit.lastUpdate)}>
-              {formatAgo(position?.time ?? unit.lastUpdate)}
+              {formatLastReport(position?.time ?? unit.lastUpdate)}
             </span>
           </div>
         </div>

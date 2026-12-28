@@ -97,6 +97,13 @@ export const eventLabel = (type: string, attributes: Record<string, unknown> = {
 
 export const isCriticalEvent = (type: string) => type === 'alarm' || type === 'deviceOverspeed'
 
+/** Antigüedad del último dato recibido: "Último dato hace 4 min" */
+export const formatLastReport = (iso: string | null | undefined, now = Date.now()) => {
+  if (!iso) return 'Sin datos'
+  const ago = formatAgo(iso, now)
+  return ago === 'ahora' ? 'Último dato ahora' : `Último dato hace ${ago}`
+}
+
 /** Tiempo transcurrido compacto: "ahora", "4 min", "3 h", "2 d" */
 export const formatAgo = (iso: string | null | undefined, now = Date.now()) => {
   if (!iso) return '—'
