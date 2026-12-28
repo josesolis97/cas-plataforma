@@ -9,10 +9,10 @@ import { Button } from '@/components/ui/button'
 import { toCategory } from '@/lib/categories'
 import {
   dayjs,
-  formatAgo,
   formatDateTime,
   formatDistance,
   formatDuration,
+  formatLastReport,
   formatSpeed,
 } from '@/lib/format'
 import type { UnitState } from '@/lib/status'
@@ -23,6 +23,7 @@ import { TripMeter } from '@/features/odometer/TripMeter'
 import { ShareDialog } from '@/features/share/ShareDialog'
 import { hoursReading } from './gaugeConfig'
 import { GaugeEditor } from './GaugeEditor'
+import { IdleNotice } from './IdleNotice'
 import { sensorViews } from './sensorConfig'
 import { SensorEditor } from './SensorEditor'
 import { SensorGrid } from './SensorGrid'
@@ -52,7 +53,7 @@ export function UnitPanel({ unit, position, state, follow, onToggleFollow, onClo
           <div className="flex flex-wrap items-center gap-2">
             <StateBadge state={state} />
             <span className="data text-[11px] text-faint" title={formatDateTime(position?.time ?? unit.lastUpdate)}>
-              {formatAgo(position?.time ?? unit.lastUpdate)}
+              {formatLastReport(position?.time ?? unit.lastUpdate)}
             </span>
           </div>
         </div>
@@ -74,7 +75,7 @@ export function UnitPanel({ unit, position, state, follow, onToggleFollow, onClo
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
         {position ? (
           <>
-            <Instruments unit={unit} position={position} />
+            <Instruments unit={unit} position={position} state={state} />
 
             <CameraSection unit={unit} position={position} />
 
@@ -130,7 +131,7 @@ function EditButton({ onClick, title }: { onClick: () => void; title: string }) 
 }
 
 /** Instrumentos de la unidad; el administrador puede personalizarlos */
-function Instruments({ unit, position }: { unit: Unit; position: Position }) {
+function Instruments({ unit, position, state }: { unit: Unit; position: Position; state: UnitState }) {
   const admin = useSession().data?.admin ?? false
   const [editing, setEditing] = useState(false)
   if (editing) {
@@ -149,6 +150,7 @@ function Instruments({ unit, position }: { unit: Unit; position: Position }) {
     <InstrumentsCard
       unit={unit}
       position={position}
+      notice={state === 'idle' && <IdleNotice key={unit.id} unit={unit} position={position} />}
       action={
         admin ? (
           <EditButton onClick={() => setEditing(true)} title="Agregar, quitar y configurar los instrumentos" />

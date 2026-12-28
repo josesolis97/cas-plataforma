@@ -67,6 +67,18 @@ export function groupUnitIds(groupId: number, groups: Group[], units: { id: numb
 export const pendingDevices = (devices: { id: number; processedDays: number }[], closedDays: number) =>
   devices.filter((d) => d.processedDays < closedDays).length
 
+/** Días cerrados hacia atrás que calcula cas-odometer (DEFAULT_IDLE_BACKFILL_DAYS); los anteriores que falten no se completan */
+const BACKFILL_DAYS = 30
+
+/** Aviso de días sin calcular, o null si no falta ninguno. Distingue lo que se completa a la noche de lo que ya no */
+export function pendingNotice(pending: number, from: string, now = new Date()): string | null {
+  if (pending === 0) return null
+  const missing = `Faltan calcular días de este período en ${pending} ${pending === 1 ? 'vehículo' : 'vehículos'}.`
+  const oldest = dayjs(now).startOf('day').subtract(BACKFILL_DAYS, 'day')
+  if (!dayjs(from).isBefore(oldest)) return `${missing} Se completan durante la noche, mientras el grupo tenga activado el control.`
+  return `${missing} Durante la noche se completan solo los días desde el ${oldest.format('DD/MM/YYYY')}; los anteriores que falten ya no se calculan.`
+}
+
 export interface IdleTotals {
   episodes: number
   idleMs: number

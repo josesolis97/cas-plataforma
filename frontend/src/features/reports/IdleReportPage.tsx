@@ -28,6 +28,7 @@ import {
   idleTotals,
   mapsUrl,
   pendingDevices,
+  pendingNotice,
   placeText,
   type IdleDaily,
 } from './idleRows'
@@ -209,11 +210,10 @@ function Results({ report, search, minMinutes, groupName, tab, onTab, deviceName
   const last = report.lastClosedDate
   const daily = useMemo(() => (last ? idleDaily(episodes, search.from, last) : null), [episodes, search.from, last])
   const totals = idleTotals(episodes)
-  const pending = pendingDevices(report.devices, report.closedDays)
-  const notice = pending > 0 && (
+  const pendingText = pendingNotice(pendingDevices(report.devices, report.closedDays), search.from)
+  const notice = pendingText && (
     <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
-      Todavía se está calculando el historial de {pending} {pending === 1 ? 'vehículo' : 'vehículos'}: se completa solo durante la noche
-      (hasta 30 días hacia atrás desde que se activó el grupo).
+      {pendingText}
     </p>
   )
   if (!last || !daily) return <Empty>El período elegido todavía no tiene días cerrados: el día de hoy se calcula a la noche.</Empty>

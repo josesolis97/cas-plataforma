@@ -14,6 +14,7 @@ import {
   idleSheets,
   idleTotals,
   pendingDevices,
+  pendingNotice,
   placeText,
 } from './idleRows'
 
@@ -97,6 +98,17 @@ describe('idleEpisodes / idleTotals / pendingDevices', () => {
       { id: 3, processedDays: 0 },
     ]
     expect(pendingDevices(devices, 7)).toBe(2)
+  })
+
+  it('promises to complete only the days cas-odometer can still calculate', () => {
+    const now = new Date(2026, 11, 28, 13)
+    expect(pendingNotice(0, '2026-11-01', now)).toBeNull()
+    expect(pendingNotice(15, '2026-11-28', now)).toBe(
+      'Faltan calcular días de este período en 15 vehículos. Se completan durante la noche, mientras el grupo tenga activado el control.',
+    )
+    expect(pendingNotice(1, '2026-11-27', now)).toBe(
+      'Faltan calcular días de este período en 1 vehículo. Durante la noche se completan solo los días desde el 28/11/2026; los anteriores que falten ya no se calculan.',
+    )
   })
 })
 
