@@ -25,7 +25,7 @@ async function open(page: Page, idleMinutes: number, lastSpeed = 0) {
   const route = [position(idleMinutes + 1, 20), ...Array.from({ length: idleMinutes + 1 }, (_, i) => position(idleMinutes - i))]
   await page.route('**/api/positions', (r) => r.fulfill(json([position(0, lastSpeed)])))
   await page.route('**/api/positions?*', (r) => r.fulfill(json(route)))
-  await page.route(/\/api\/groups(\?|$)/, (r) => r.fulfill(json([{ id: 2, name: 'Normed', groupId: 0, attributes: { ralentiMinutos: 10 } }])))
+  await page.route(/\/api\/groups(\?|$)/, (r) => r.fulfill(json([{ id: 2, name: 'Grupo con control', groupId: 0, attributes: { ralentiMinutos: 10 } }])))
   await page.goto('/units/1')
 }
 
