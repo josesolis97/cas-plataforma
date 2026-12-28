@@ -77,6 +77,7 @@ const SLOT_ICONS: Record<FixedSlot, LucideIcon> = {
   status: KeyRound,
   fuel: Fuel,
   temp: Thermometer,
+  temp2: Thermometer,
   odometer: Milestone,
   hours: Hourglass,
 }
@@ -115,8 +116,10 @@ function preview(slot: GaugeSlot, unit: Unit, position: Position): { text: strin
       if (!r) return none
       return { text: r.percent !== null ? `${fmt(r.percent, 0)} %` : `${fmt(r.liters!)} l`, active: null }
     }
-    case 'temp': {
-      const r = tempReading(u, position)
+    case 'temp':
+    case 'temp2': {
+      if (slot === 'temp2' && !readGaugeConfig(u.attributes, slot).source) return { text: 'elegí un dato', active: null }
+      const r = tempReading(u, position, slot)
       return r ? { text: `${fmt(r.celsius)} °C`, active: null } : none
     }
     case 'odometer': {
@@ -267,7 +270,7 @@ export function GaugeEditor({ unit, position, slots, extras = false, title, onCl
               <div className="data -mt-1 flex gap-1.5 truncate px-2 pb-2 pl-12 text-[10px] text-faint">
                 <span>{def.title}</span>
                 <span>·</span>
-                <span>{config.source || (def.auto === null ? 'GPS' : 'automático')}</span>
+                <span>{config.source || (def.auto !== null ? 'automático' : slot === 'course' ? 'GPS' : 'sin dato')}</span>
                 <span>·</span>
                 <span className="truncate">{shown.text}</span>
               </div>
@@ -374,8 +377,9 @@ function SourcePicker({
   const def = slotDef(slot, config)
   const value = config.source
   const groups = sourceGroups(position, def.kind, def.suggested)
+  // Vacío = automático o, sin automático (Temperatura 2), todavía sin elegir: en los dos casos va la lista
   const listed =
-    (value === '' && def.auto !== null) ||
+    value === '' ||
     groups.suggested.includes(value) ||
     groups.traccar.includes(value) ||
     groups.raw.includes(value)
@@ -678,6 +682,7 @@ function SlotOptions({
         </>
       )
     case 'temp':
+    case 'temp2':
       return (
         <div className="space-y-1.5">
           <div className="grid grid-cols-2 gap-2">

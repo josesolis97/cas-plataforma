@@ -139,7 +139,7 @@ function Instruments({ unit, position, state }: { unit: Unit; position: Position
       <GaugeEditor
         unit={unit}
         position={position}
-        slots={['speed', 'course', 'status', 'fuel', 'temp']}
+        slots={['speed', 'course', 'status', 'fuel', 'temp', 'temp2']}
         extras
         title="instrumentos"
         onClose={() => setEditing(false)}
