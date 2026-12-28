@@ -1,25 +1,31 @@
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { ChevronLeft, ChevronRight, MapPin } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { Spinner } from '@/components/Spinner'
+import { Button } from '@/components/ui/button'
 import { fieldClass } from '@/components/ui/input'
 import { useSession } from '@/features/auth/hooks'
 import { useGroups } from '@/features/live/useCatalog'
 import { useUnitRows } from '@/features/live/useUnitRows'
 import { fetchIdle, type IdleEpisode, type IdleReport } from '@/features/odometer/service'
 import { errorText } from '@/lib/errors'
-import { formatDateTime, formatDuration } from '@/lib/format'
+import { formatDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { addressCache, coordKey, coordsToLookup, resolveAddresses } from './addresses'
 import { downloadXlsx } from './excel'
 import { exportFileName } from './fileName'
 import { GenerateButton, RangeError, RangeFields } from './form'
 import {
   dayHeader,
+  dayLabel,
   defaultIdleRange,
   defaultMinMinutes,
   formatHm,
   groupUnitIds,
+  hoursText,
   IDLE_MIN_OPTIONS,
+  idleByDay,
   idleDaily,
   idleEpisodes,
   idleGroups,
@@ -29,16 +35,18 @@ import {
   mapsUrl,
   pendingDevices,
   pendingNotice,
-  placeText,
   type IdleDaily,
+  type IdleDay,
 } from './idleRows'
+import { paginate } from './pagination'
 import { Empty, ExportButtons, Field, ReportTabs, Stat, SubTabs, Td, Th } from './ui'
 
-type Tab = 'episodes' | 'daily'
+type Tab = 'episodes' | 'days' | 'summary'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'episodes', label: 'Episodios' },
-  { id: 'daily', label: 'Por vehículo y día' },
+  { id: 'days', label: 'Por día' },
+  { id: 'summary', label: 'Resumen' },
 ]
 
 interface IdleQuery {
@@ -209,7 +217,6 @@ function Results({ report, search, minMinutes, groupName, tab, onTab, deviceName
   const episodes = useMemo(() => idleEpisodes(report.episodes, minMinutes), [report.episodes, minMinutes])
   const last = report.lastClosedDate
   const daily = useMemo(() => (last ? idleDaily(episodes, search.from, last) : null), [episodes, search.from, last])
-  const totals = idleTotals(episodes)
   const pendingText = pendingNotice(pendingDevices(report.devices, report.closedDays), search.from)
   const notice = pendingText && (
     <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
@@ -225,67 +232,274 @@ function Results({ report, search, minMinutes, groupName, tab, onTab, deviceName
       </div>
     )
   }
-  const fileName = exportFileName('ralenti', [groupName], search.from, last, 'xlsx')
+  return (
+    <Tables
+      key={`${search.groupId}|${search.from}|${search.to}|${minMinutes}`}
+      {...{ episodes, daily, minMinutes, tab, onTab, deviceName, notice, groupName }}
+      fileName={exportFileName('ralenti', [groupName], search.from, last, 'xlsx')}
+    />
+  )
+}
+
+interface TablesProps {
+  episodes: IdleEpisode[]
+  daily: IdleDaily
+  minMinutes: number
+  groupName: string
+  tab: Tab
+  onTab: (t: Tab) => void
+  deviceName: (id: number) => string
+  notice: ReactNode
+  fileName: string
+}
+
+const addressOf = (e: IdleEpisode) => addressCache.get(coordKey(e.lat, e.lng)) ?? null
+const toCoords = (episodes: IdleEpisode[]) => coordsToLookup(episodes.map((e) => ({ lat: e.lat, lng: e.lng, address: null })))
+
+function Tables({ episodes, daily, minMinutes, groupName, tab, onTab, deviceName, notice, fileName }: TablesProps) {
+  const totals = idleTotals(episodes)
+  // Los más largos primero: es lo que se busca
+  const longest = useMemo(() => [...episodes].sort((a, b) => b.durationMs - a.durationMs), [episodes])
+  const days = useMemo(() => idleByDay(episodes), [episodes])
+  const top = daily.rows[0]
+
+  // El Excel busca antes las direcciones que falten; lo que no se encuentra queda como "Sin dirección"
+  const [lookup, setLookup] = useState<{ done: number; total: number } | null>(null)
+  const [missing, setMissing] = useState(0)
+  const abort = useRef<AbortController | null>(null)
+  useEffect(() => () => abort.current?.abort(), [])
+  const exportXlsx = async () => {
+    abort.current?.abort()
+    const controller = new AbortController()
+    abort.current = controller
+    setMissing(0)
+    try {
+      await resolveAddresses(toCoords(episodes), {
+        priority: 'high',
+        signal: controller.signal,
+        onProgress: (done, total) => setLookup({ done, total }),
+      })
+      setMissing(episodes.filter((e) => !addressOf(e)).length)
+      await downloadXlsx(fileName, idleSheets(episodes, daily, deviceName, addressOf))
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === 'AbortError')) throw e
+    } finally {
+      if (abort.current === controller) {
+        abort.current = null
+        setLookup(null)
+      }
+    }
+  }
+
   return (
     <div className="space-y-4">
       {notice}
-      <div className="grid grid-cols-3 gap-2 sm:gap-3">
-        <Stat label="Episodios" value={totals.episodes.toLocaleString('es-AR')} />
-        <Stat label="Motor encendido sin moverse" value={formatDuration(totals.idleMs)} />
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
+        <Stat label="Tiempo en ralentí" value={formatDuration(totals.idleMs)} />
+        <Stat label="Veces" value={totals.episodes.toLocaleString('es-AR')} />
         <Stat label="Vehículos" value={totals.units.toLocaleString('es-AR')} />
+        <div className="glass min-w-0 rounded-2xl p-3 sm:p-4">
+          <div className="eyebrow">El que más tuvo</div>
+          <div className="mt-1 truncate text-base font-semibold sm:text-lg" title={top && deviceName(top.unitId)}>
+            {top ? deviceName(top.unitId) : '—'}
+          </div>
+          {top && <div className="data text-xs text-muted">{formatDuration(top.total)}</div>}
+        </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SubTabs tabs={TABS} value={tab} onChange={onTab} />
-        <ExportButtons onXlsx={() => downloadXlsx(fileName, idleSheets(episodes, daily, deviceName))} />
+        <div className="flex flex-wrap items-center gap-3">
+          {lookup && (
+            <>
+              <span role="status" className="data text-xs text-muted">
+                Buscando direcciones {lookup.done}/{lookup.total}…
+              </span>
+              <Button variant="outline" size="sm" onClick={() => abort.current?.abort()}>
+                Cancelar
+              </Button>
+            </>
+          )}
+          <ExportButtons onXlsx={exportXlsx} />
+        </div>
       </div>
+      {missing > 0 && (
+        <p role="status" className="glass rounded-2xl p-3 text-sm text-muted">
+          En el Excel, {missing.toLocaleString('es-AR')} {missing === 1 ? 'episodio quedó' : 'episodios quedaron'} sin dirección porque no se pudo obtener.
+        </p>
+      )}
       {tab === 'episodes' ? (
-        <EpisodesTable episodes={episodes} deviceName={deviceName} title={`${groupName} · motor encendido sin moverse, ${minMinutes} min o más`} />
+        <EpisodesTable episodes={longest} deviceName={deviceName} title={`${groupName} · ralentí de ${minMinutes} min o más, los más largos primero`} />
+      ) : tab === 'days' ? (
+        <DaysTable days={days} deviceName={deviceName} title={`${groupName} · cada vehículo, día por día`} />
       ) : (
-        <DailyTable daily={daily} deviceName={deviceName} title={`${groupName} · horas:minutos de motor encendido sin moverse`} />
+        <SummaryTable daily={daily} deviceName={deviceName} title={`${groupName} · horas:minutos en ralentí por día`} />
       )}
     </div>
   )
 }
 
-function EpisodesTable({ episodes, deviceName, title }: { episodes: IdleEpisode[]; deviceName: (id: number) => string; title: string }) {
-  // Los más largos primero: es lo que se busca
-  const sorted = [...episodes].sort((a, b) => b.durationMs - a.durationMs)
+/** Busca las direcciones de los episodios en pantalla, de a poco; al cambiar de página se cancela lo pendiente */
+function useVisibleAddresses(episodes: IdleEpisode[]) {
+  const [, setTick] = useState(0)
+  const [settled, setSettled] = useState<IdleEpisode[] | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    resolveAddresses(toCoords(episodes), { signal: controller.signal, onResolved: () => setTick((t) => t + 1) })
+      .then(() => setSettled(episodes))
+      .catch(() => {})
+    return () => controller.abort()
+  }, [episodes])
+  return settled !== episodes
+}
+
+/** Dirección con enlace al mapa. Nunca muestra coordenadas: sin dirección queda solo el enlace */
+function AddressCell({ episode, busy }: { episode: IdleEpisode; busy: boolean }) {
+  const address = addressOf(episode)
+  const waiting = !address && busy && !addressCache.has(coordKey(episode.lat, episode.lng))
   return (
-    <section className="glass overflow-hidden rounded-2xl">
+    <Td className="min-w-64 max-w-md whitespace-normal">
+      <a
+        href={mapsUrl(episode)}
+        target="_blank"
+        rel="noreferrer"
+        title="Ver en el mapa"
+        className={cn('inline-flex items-start gap-1.5 hover:text-brand hover:underline', !address && 'text-muted')}
+      >
+        <MapPin className="mt-0.5 size-3.5 shrink-0 text-brand" aria-hidden />
+        {address ?? (waiting ? 'Buscando dirección…' : 'Sin dirección, ver en el mapa')}
+      </a>
+    </Td>
+  )
+}
+
+/** Tarjeta con la tabla y el paginado */
+function PagedTable<T>({ title, noun, rows, head, children }: { title: string; noun: string; rows: T[]; head: ReactNode; children: (shown: T[]) => ReactNode }) {
+  const [requested, setRequested] = useState(1)
+  const section = useRef<HTMLElement>(null)
+  const p = paginate(rows.length, requested)
+  // Porción estable por página: si cambiara en cada render, se reiniciaría la búsqueda de direcciones
+  const shown = useMemo(() => rows.slice(p.start, p.end), [rows, p.start, p.end])
+  const go = (page: number) => {
+    setRequested(page)
+    section.current?.scrollIntoView({ block: 'start' })
+  }
+  return (
+    <section ref={section} className="glass overflow-hidden rounded-2xl">
       <h3 className="eyebrow border-b border-line px-4 py-2.5">{title}</h3>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
-            <tr className="eyebrow text-left">
-              <Th>Vehículo</Th>
-              <Th>Inicio</Th>
-              <Th>Fin</Th>
-              <Th className="text-right">Duración</Th>
-              <Th>Lugar</Th>
-            </tr>
+            <tr className="eyebrow text-left">{head}</tr>
           </thead>
-          <tbody>
-            {sorted.map((e) => (
-              <tr key={`${e.deviceId}-${e.startedAt}`} className="border-t border-line hover:bg-hover">
-                <Td className="font-medium">{deviceName(e.deviceId)}</Td>
-                <Td className="data">{formatDateTime(e.startedAt)}</Td>
-                <Td className="data">{formatDateTime(e.endedAt)}</Td>
-                <Td className="data text-right font-semibold">{formatDuration(e.durationMs)}</Td>
-                <Td className="data">
-                  <a href={mapsUrl(e)} target="_blank" rel="noreferrer" className="text-brand hover:underline">
-                    {placeText(e)}
-                  </a>
-                </Td>
-              </tr>
-            ))}
-          </tbody>
+          {children(shown)}
         </table>
       </div>
+      {p.totalPages > 1 && (
+        <nav aria-label="Paginación" className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-2">
+          <p className="text-xs text-muted">
+            Mostrando {p.from.toLocaleString('es-AR')}–{p.to.toLocaleString('es-AR')} de {rows.length.toLocaleString('es-AR')} {noun}
+          </p>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" aria-label="Página anterior" disabled={p.page <= 1} onClick={() => go(p.page - 1)}>
+              <ChevronLeft className="size-4" aria-hidden />
+            </Button>
+            <span className="data text-xs text-muted" aria-live="polite">
+              Página {p.page} de {p.totalPages}
+            </span>
+            <Button variant="outline" size="sm" aria-label="Página siguiente" disabled={p.page >= p.totalPages} onClick={() => go(p.page + 1)}>
+              <ChevronRight className="size-4" aria-hidden />
+            </Button>
+          </div>
+        </nav>
+      )}
     </section>
   )
 }
 
-function DailyTable({ daily, deviceName, title }: { daily: IdleDaily; deviceName: (id: number) => string; title: string }) {
+function EpisodesTable({ episodes, deviceName, title }: { episodes: IdleEpisode[]; deviceName: (id: number) => string; title: string }) {
+  return (
+    <PagedTable
+      title={title}
+      noun="episodios"
+      rows={episodes}
+      head={
+        <>
+          <Th>Vehículo</Th>
+          <Th>Día</Th>
+          <Th>Horario</Th>
+          <Th className="text-right">Tiempo</Th>
+          <Th>Dirección</Th>
+        </>
+      }
+    >
+      {(shown) => <EpisodeRows episodes={shown} deviceName={deviceName} />}
+    </PagedTable>
+  )
+}
+
+function EpisodeRows({ episodes, deviceName }: { episodes: IdleEpisode[]; deviceName: (id: number) => string }) {
+  const busy = useVisibleAddresses(episodes)
+  return (
+    <tbody>
+      {episodes.map((e) => (
+        <tr key={`${e.deviceId}-${e.startedAt}`} className="border-t border-line align-top hover:bg-hover">
+          <Td className="font-medium">{deviceName(e.deviceId)}</Td>
+          <Td className="data">{dayLabel(e.date)}</Td>
+          <Td className="data">{hoursText(e)}</Td>
+          <Td className="data text-right font-semibold">{formatDuration(e.durationMs)}</Td>
+          <AddressCell episode={e} busy={busy} />
+        </tr>
+      ))}
+    </tbody>
+  )
+}
+
+function DaysTable({ days, deviceName, title }: { days: IdleDay[]; deviceName: (id: number) => string; title: string }) {
+  return (
+    <PagedTable
+      title={title}
+      noun="filas"
+      rows={days}
+      head={
+        <>
+          <Th>Día</Th>
+          <Th>Vehículo</Th>
+          <Th className="text-right">Veces</Th>
+          <Th className="text-right">Tiempo total</Th>
+          <Th className="text-right">El más largo</Th>
+          <Th>Dirección del más largo</Th>
+        </>
+      }
+    >
+      {(shown) => <DayRows days={shown} deviceName={deviceName} />}
+    </PagedTable>
+  )
+}
+
+function DayRows({ days, deviceName }: { days: IdleDay[]; deviceName: (id: number) => string }) {
+  const places = useMemo(() => days.map((d) => d.longest), [days])
+  const busy = useVisibleAddresses(places)
+  return (
+    <tbody>
+      {days.map((d, i) => (
+        // Una línea más marcada separa un día del siguiente
+        <tr
+          key={`${d.date}-${d.unitId}`}
+          className={cn('border-t align-top hover:bg-hover', i > 0 && days[i - 1].date !== d.date ? 'border-line-strong' : 'border-line')}
+        >
+          <Td className="data">{dayLabel(d.date)}</Td>
+          <Td className="font-medium">{deviceName(d.unitId)}</Td>
+          <Td className="data text-right">{d.count}</Td>
+          <Td className="data text-right font-semibold">{formatDuration(d.totalMs)}</Td>
+          <Td className="data text-right">{formatDuration(d.longest.durationMs)}</Td>
+          <AddressCell episode={d.longest} busy={busy} />
+        </tr>
+      ))}
+    </tbody>
+  )
+}
+
+function SummaryTable({ daily, deviceName, title }: { daily: IdleDaily; deviceName: (id: number) => string; title: string }) {
   return (
     <section className="glass overflow-hidden rounded-2xl">
       <h3 className="eyebrow border-b border-line px-4 py-2.5">{title}</h3>

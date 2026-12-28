@@ -58,3 +58,17 @@ export async function findIdleStart(
   }
   return found
 }
+
+export interface IdleSum {
+  ms: number
+  count: number
+  /** Cuántos llegaron al límite del grupo */
+  over: number
+}
+
+/** Tiempo total, cantidad y cuántos llegaron a `limitMinutes` */
+export const sumIdle = (episodes: { durationMs: number }[], limitMinutes: number): IdleSum => ({
+  ms: episodes.reduce((t, e) => t + e.durationMs, 0),
+  count: episodes.length,
+  over: episodes.filter((e) => e.durationMs >= limitMinutes * 60_000).length,
+})

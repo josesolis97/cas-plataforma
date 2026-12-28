@@ -45,6 +45,8 @@ function fakeTraccar() {
   return { calls, user: createUserTraccar({ fetch: f, traccarUrl: "http://traccar.test" }) };
 }
 
+import type { RoutePoint } from "../src/idle";
+
 interface Harness {
   base: string;
   store: OdometerStore;
@@ -57,6 +59,7 @@ interface Harness {
     arrived: (n: number) => Promise<void>;
   };
   today: { km: number | null; fail: boolean | "denied" };
+  route: { points: RoutePoint[]; fail: boolean; calls: { from: Date; to: Date }[] };
   reader: { latest: number; summary: number; summaryArgs: { from: Date; to: Date }[] };
   clock: { t: number; step: number };
   server: ReturnType<typeof createApp>;
@@ -79,6 +82,7 @@ async function withApi(
       position.arrivals >= n ? Promise.resolve() : new Promise<void>((resolve) => waiters.push({ n, resolve })),
   };
   const today = { km: 0 as number | null, fail: false as boolean | "denied" };
+  const route: Harness["route"] = { points: [], fail: false, calls: [] };
   const counters = { latest: 0, summary: 0, summaryArgs: [] as { from: Date; to: Date }[] };
   const clock = { t: Date.parse("2026-03-10T15:00:00.000Z"), step: 1000 };
   const reader =
@@ -101,6 +105,11 @@ async function withApi(
             if (today.fail) throw new TraccarError("transient", "down", "/api/reports/summary");
             return new Map(ids.map((id) => [id, { km: today.km ?? 0, source: "summary" as const }]));
           },
+          async route(_id: number, from: Date, to: Date) {
+            route.calls.push({ from, to });
+            if (route.fail) throw new TraccarError("transient", "down", "/api/reports/route");
+            return route.points;
+          },
         };
   if (opts.seed !== false) {
     store.seedMeter(1, { km: 100, source: "device", positionId: 5, positionAt: "2026-03-10T14:30:00.000Z" }, "2026-03-10T14:00:00.000Z");
@@ -121,6 +130,7 @@ async function withApi(
       store,
       position,
       today,
+      route,
       reader: counters,
       clock,
       server: app,
@@ -848,5 +858,34 @@ test("GET idle checks the session and the devices like the other reports", async
     assert.equal((await call(h, "/idle?deviceIds=1,2&from=2026-01-01&to=2026-02-14", { cookie: "ana" })).status, 400);
     const today = (await call(h, "/idle?deviceIds=1&from=2026-03-10&to=2026-03-10", { cookie: "ana" })).body as { closedDays: number; episodes: unknown[] };
     assert.deepEqual([today.closedDays, today.episodes.length], [0, 0]);
+  });
+});
+
+test("GET idle/today computes the day so far, shares the Traccar read and does not reuse failures", async () => {
+  await withApi(async (h) => {
+    const at = (min: number, kmh: number) => ({ t: Date.parse("2026-03-10T12:00:00.000Z") + min * 60_000, kmh, ignition: true, lat: -34.5, lng: -58.7 });
+    h.route.points = [at(0, 30), at(1, 0), at(4, 0), at(8, 0), at(9, 25)];
+    h.route.fail = true;
+    assert.equal((await call(h, "/idle/today/1", { cookie: "ana" })).status, 503);
+    h.route.fail = false;
+    const [a, b] = await Promise.all([call(h, "/idle/today/1", { cookie: "ana" }), call(h, "/idle/today/1", { cookie: "ana" })]);
+    assert.equal(a.status, 200);
+    assert.deepEqual(a.body, b.body);
+    assert.equal(a.body.date, "2026-03-10");
+    assert.deepEqual(a.body.episodes, [{ startedAt: "2026-03-10T12:01:00.000Z", endedAt: "2026-03-10T12:09:00.000Z", durationMs: 480_000 }]);
+    assert.equal(h.route.calls.length, 2);
+    assert.equal(h.route.calls[1]!.from.toISOString(), "2026-03-10T03:00:00.000Z");
+    h.clock.t += 121_000;
+    await call(h, "/idle/today/1", { cookie: "ana" });
+    assert.equal(h.route.calls.length, 3);
+  });
+});
+
+test("GET idle/today checks the session, the device and the id", async () => {
+  await withApi(async (h) => {
+    assert.equal((await call(h, "/idle/today/1")).status, 401);
+    assert.equal((await call(h, "/idle/today/2", { cookie: "one" })).status, 403);
+    assert.equal((await call(h, "/idle/today/x", { cookie: "ana" })).status, 400);
+    assert.equal(h.route.calls.length, 0);
   });
 });

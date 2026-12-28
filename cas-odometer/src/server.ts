@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { addDays, assertLocalDate, dateRange, localDate, localMidnight } from "./localdate";
+import { detectIdle } from "./idle";
 import { log } from "./log";
 import { closeSegment, partial, round3 } from "./meter";
 import type { Scheduler } from "./scheduler";
@@ -13,7 +14,7 @@ export interface AppDeps {
   /** Calls made with the USER's cookie (session and device access). */
   user: UserTraccar;
   /** Technical-token reader; null when the token is not configured. */
-  reader: Pick<TraccarReader, "latestPosition" | "summaryFor"> | null;
+  reader: Pick<TraccarReader, "latestPosition" | "summaryFor" | "route"> | null;
   /** Public site URL; browsers must send an Origin/Referer that matches it on writes. */
   publicUrl: string;
   /** IANA zone that defines a "day". */
@@ -31,6 +32,8 @@ const FLEET_MAX_DAYS = 31;
 const SINGLE_MAX_DAYS = 366;
 /** How long the current position and today km of a device are reused, so polling does not hammer Traccar. */
 const LIVE_TTL_MS = 30_000;
+/** Today's idle needs every position of the day so far, so it is reused longer than the live reading. */
+const IDLE_TODAY_TTL_MS = 120_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const HEADERS_TIMEOUT_MS = 15_000;
 
@@ -190,6 +193,44 @@ export function createApp(deps: AppDeps): Server {
     return value;
   }
 
+  interface IdleToday {
+    date: string;
+    asOf: string;
+    episodes: { startedAt: string; endedAt: string; durationMs: number }[];
+  }
+  const idleTodayCache = new Map<number, { at: number; date: string; value: Promise<IdleToday> }>();
+
+  /** Ralentí de hoy (medianoche local hasta ahora), con las mismas reglas que los días cerrados. No se guarda. */
+  function idleToday(deviceId: number): Promise<IdleToday> {
+    if (!reader) throw new HttpError(503, "technical_token_missing");
+    const at = now();
+    const date = localDate(at, tz);
+    const hit = idleTodayCache.get(deviceId);
+    if (hit && hit.date === date && at.getTime() - hit.at < IDLE_TODAY_TTL_MS) return hit.value;
+    for (const [id, c] of idleTodayCache) if (at.getTime() - c.at >= IDLE_TODAY_TTL_MS) idleTodayCache.delete(id);
+    const value = reader.route(deviceId, localMidnight(date, tz), at).then(
+      (points) => ({
+        date,
+        asOf: at.toISOString(),
+        episodes: detectIdle(points).map((e) => ({
+          startedAt: new Date(e.startMs).toISOString(),
+          endedAt: new Date(e.endMs).toISOString(),
+          durationMs: e.endMs - e.startMs,
+        })),
+      }),
+      (err: unknown) => {
+        // A failed read is not reused
+        if (idleTodayCache.get(deviceId)?.value === value) idleTodayCache.delete(deviceId);
+        if (lostAccess(err, deviceId)) throw new HttpError(503, "technical_token_no_access");
+        if (err instanceof TraccarError) throw new HttpError(503, "traccar_unavailable");
+        throw err;
+      },
+    );
+    // The promise is cached so simultaneous panels share a single Traccar read
+    idleTodayCache.set(deviceId, { at: at.getTime(), date, value });
+    return value;
+  }
+
   /** Query `deviceIds` (`all` or a comma list) plus `from`/`to`, checked against the user's visible devices. */
   async function selection(url: URL, cookie: string): Promise<{ ids: number[]; devices: { id: number; name: string }[]; from: string; to: string }> {
     const from = url.searchParams.get("from") ?? "";
@@ -226,10 +267,12 @@ export function createApp(deps: AppDeps): Server {
     const method = req.method ?? "GET";
     const rest = path.slice(PREFIX.length);
     const meterMatch = /^\/meter\/([^/]+)(\/reset)?$/.exec(rest);
+    const idleTodayMatch = /^\/idle\/today\/([^/]+)$/.exec(rest);
     const tripMatch = /^\/trips\/([^/]+)$/.exec(rest);
     const known =
       (meterMatch && (meterMatch[2] ? method === "POST" : method === "GET")) ||
       ((rest === "/daily" || rest === "/trips" || rest === "/idle") && method === "GET") ||
+      (idleTodayMatch && method === "GET") ||
       (tripMatch && (method === "PATCH" || method === "DELETE"));
     if (!known) return send(404, { error: "not_found" });
 
@@ -274,6 +317,12 @@ export function createApp(deps: AppDeps): Server {
         meter = store.meter(deviceId)!;
       }
       return send(200, meterView(meter, session, lv));
+    }
+
+    if (idleTodayMatch) {
+      const deviceId = parseId(idleTodayMatch[1]!);
+      if (!(await user.visibleDevices(cookie)).some((d) => d.id === deviceId)) throw new HttpError(403, "forbidden_device");
+      return send(200, { deviceId, ...(await idleToday(deviceId)) });
     }
 
     if (rest === "/idle") {

@@ -133,34 +133,94 @@ export function formatHm(ms: number) {
 /** Encabezado de un día en la tabla por día: "26/12" */
 export const dayHeader = (day: string) => dayjs(day).format('DD/MM')
 
-/** Coordenadas del episodio, para mostrar y para el enlace al mapa */
-export const placeText = (e: IdleEpisode) => `${e.lat.toFixed(5)}, ${e.lng.toFixed(5)}`
-
 export const mapsUrl = (e: IdleEpisode) => `https://www.google.com/maps?q=${e.lat},${e.lng}`
 
-/** Hojas del Excel: los episodios y la tabla por día (con los tiempos como duración de Excel, sumables) */
-export function idleSheets(episodes: IdleEpisode[], daily: IdleDaily, unitName: (id: number) => string): XlsxSheet[] {
+/** Ralentí de un vehículo en un día */
+export interface IdleDay {
+  /** YYYY-MM-DD */
+  date: string
+  unitId: number
+  count: number
+  totalMs: number
+  /** El episodio más largo del día: su lugar es el que se muestra */
+  longest: IdleEpisode
+}
+
+/** Una fila por vehículo y día con ralentí: el día más nuevo primero y, dentro del día, el que más tiempo sumó */
+export function idleByDay(episodes: IdleEpisode[]): IdleDay[] {
+  const days = new Map<string, IdleDay>()
+  for (const e of episodes) {
+    const key = `${e.date}|${e.deviceId}`
+    const d = days.get(key)
+    if (!d) {
+      days.set(key, { date: e.date, unitId: e.deviceId, count: 1, totalMs: e.durationMs, longest: e })
+      continue
+    }
+    d.count++
+    d.totalMs += e.durationMs
+    if (e.durationMs > d.longest.durationMs) d.longest = e
+  }
+  return [...days.values()].sort((a, b) => b.date.localeCompare(a.date) || b.totalMs - a.totalMs || a.unitId - b.unitId)
+}
+
+/** Día para leer: "Sáb 26/12" */
+export function dayLabel(day: string) {
+  const text = dayjs(day).format('ddd DD/MM').replace('.', '')
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** Horario del episodio: "08:12 a 09:40" (nunca cruza la medianoche: cas-odometer lo parte por día) */
+export const hoursText = (e: IdleEpisode) => `${dayjs(e.startedAt).format('HH:mm')} a ${dayjs(e.endedAt).format('HH:mm')}`
+
+/** Texto del Excel cuando no se encontró la dirección */
+export const NO_ADDRESS = 'Sin dirección'
+
+/** Hojas del Excel: los episodios, el detalle por día y la tabla de vehículos por día (duraciones sumables) */
+export function idleSheets(
+  episodes: IdleEpisode[],
+  daily: IdleDaily,
+  unitName: (id: number) => string,
+  addressOf: (e: IdleEpisode) => string | null,
+): XlsxSheet[] {
+  const place = (e: IdleEpisode): Cell => ({ value: addressOf(e) ?? NO_ADDRESS })
   const list: XlsxSheet = {
     name: 'Episodios',
     columns: [
-      { header: 'Unidad', width: 22 },
+      { header: 'Vehículo', width: 22 },
       { header: 'Inicio', width: 20 },
       { header: 'Fin', width: 20 },
-      { header: 'Motor encendido sin moverse', width: 16 },
-      { header: 'Latitud', width: 11 },
-      { header: 'Longitud', width: 11 },
+      { header: 'Tiempo en ralentí', width: 18 },
+      { header: 'Dirección', width: 60 },
     ],
     rows: episodes.map((e): Cell[] => [
       { value: unitName(e.deviceId) },
       xlsxDateTime(e.startedAt),
       xlsxDateTime(e.endedAt),
       xlsxDuration(e.durationMs),
-      { value: e.lat, type: Number, format: '0.00000' },
-      { value: e.lng, type: Number, format: '0.00000' },
+      place(e),
     ]),
   }
   const byDay: XlsxSheet = {
     name: 'Por día',
+    columns: [
+      { header: 'Día', width: 12 },
+      { header: 'Vehículo', width: 22 },
+      { header: 'Veces', width: 8 },
+      { header: 'Tiempo total', width: 14 },
+      { header: 'El más largo', width: 14 },
+      { header: 'Dirección del más largo', width: 60 },
+    ],
+    rows: idleByDay(episodes).map((d): Cell[] => [
+      xlsxDate(d.date),
+      { value: unitName(d.unitId) },
+      { value: d.count, type: Number },
+      xlsxDuration(d.totalMs),
+      xlsxDuration(d.longest.durationMs),
+      place(d.longest),
+    ]),
+  }
+  const summary: XlsxSheet = {
+    name: 'Resumen',
     columns: [{ header: 'Día', width: 12 }, ...daily.rows.map((r) => ({ header: unitName(r.unitId), width: 14 })), { header: 'Total', width: 12 }],
     rows: [
       ...daily.dates.map((d, i): Cell[] => [
@@ -171,5 +231,5 @@ export function idleSheets(episodes: IdleEpisode[], daily: IdleDaily, unitName: 
       [{ value: 'Total', fontWeight: 'bold' }, ...daily.rows.map((r) => xlsxDuration(r.total, '[h]:mm')), xlsxDuration(daily.total, '[h]:mm')],
     ],
   }
-  return [list, byDay]
+  return [list, byDay, summary]
 }

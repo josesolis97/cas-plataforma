@@ -186,6 +186,18 @@ export interface IdleReport {
   lastClosedDate: string | null
 }
 
+export interface IdleToday {
+  deviceId: number
+  /** Día local, YYYY-MM-DD */
+  date: string
+  episodes: { startedAt: string; endedAt: string; durationMs: number }[]
+}
+
+/** Ralentí de un vehículo en lo que va de hoy; el servicio lo recalcula cada 2 minutos */
+export async function fetchIdleToday(deviceId: number): Promise<IdleToday> {
+  return json<IdleToday>(await call(`idle/today/${deviceId}`))
+}
+
 /** Ralentí de los vehículos en los días cerrados entre dos fechas locales (YYYY-MM-DD, ambas incluidas) */
 export async function fetchIdle(deviceIds: number[], from: string, to: string): Promise<IdleReport> {
   const q = new URLSearchParams({ deviceIds: deviceIds.join(','), from, to })

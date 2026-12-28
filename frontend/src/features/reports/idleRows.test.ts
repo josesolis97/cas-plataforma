@@ -6,7 +6,10 @@ import {
   defaultIdleRange,
   defaultMinMinutes,
   formatHm,
+  dayLabel,
   groupUnitIds,
+  hoursText,
+  idleByDay,
   idleDaily,
   idleEpisodes,
   idleGroups,
@@ -15,7 +18,6 @@ import {
   idleTotals,
   pendingDevices,
   pendingNotice,
-  placeText,
 } from './idleRows'
 
 const MIN = 60_000
@@ -132,16 +134,36 @@ describe('formatting and export', () => {
     expect(formatHm(125 * MIN + 29_000)).toBe('2:05')
   })
 
-  it('shows the coordinates of the episode', () => {
-    expect(placeText(ep(1, '2026-12-26', 8, 10, { lat: -34.52270123, lng: -58.76175 }))).toBe('-34.52270, -58.76175')
-  })
-
   it('exports one sheet of episodes and one per day with a totals row', () => {
     const eps = [ep(1, '2026-12-26', 8, 10), ep(2, '2026-12-26', 9, 20)]
-    const sheets = idleSheets(eps, idleDaily(eps, '2026-12-26', '2026-12-26'), (id) => `N-${id}`)
-    expect(sheets.map((s) => s.name)).toEqual(['Episodios', 'Por día'])
+    const address = (e: IdleEpisode) => (e.deviceId === 1 ? 'San Martín 100, Pilar' : null)
+    const sheets = idleSheets(eps, idleDaily(eps, '2026-12-26', '2026-12-26'), (id) => `U${id}`, address)
+    expect(sheets.map((x) => x.name)).toEqual(['Episodios', 'Por día', 'Resumen'])
     expect(sheets[0].rows).toHaveLength(2)
-    expect(sheets[1].columns.map((c) => c.header)).toEqual(['Día', 'N-2', 'N-1', 'Total'])
+    expect(sheets.flatMap((x) => x.columns.map((c) => c.header)).some((h) => /latitud|longitud/i.test(h))).toBe(false)
+    const places = sheets[0].rows.map((r) => (r.at(-1) as { value: string }).value).sort()
+    expect(places).toEqual(['San Martín 100, Pilar', 'Sin dirección'])
     expect(sheets[1].rows).toHaveLength(2)
+    expect(sheets[2].columns.map((c) => c.header)).toEqual(['Día', 'U2', 'U1', 'Total'])
+    expect(sheets[2].rows).toHaveLength(2)
+  })
+})
+
+describe('idleByDay', () => {
+  it('has a row per vehicle and day, newest day first and busiest vehicle first, with its longest episode', () => {
+    const long = ep(1, '2026-12-26', 15, 30)
+    const rows = idleByDay([ep(1, '2026-12-25', 9, 90), ep(1, '2026-12-26', 8, 10), long, ep(2, '2026-12-26', 8, 60)])
+    expect(rows.map((r) => [r.date, r.unitId, r.count, r.totalMs / MIN])).toEqual([
+      ['2026-12-26', 2, 1, 60],
+      ['2026-12-26', 1, 2, 40],
+      ['2026-12-25', 1, 1, 90],
+    ])
+    expect(rows[1].longest).toBe(long)
+  })
+
+  it('reads as plain day and hours', () => {
+    expect(dayLabel('2026-12-26')).toBe('Sáb 26/12')
+    const e = ep(1, '2026-12-26', 15, 30)
+    expect(hoursText(e)).toBe(`${dayjs(e.startedAt).format('HH:mm')} a ${dayjs(e.endedAt).format('HH:mm')}`)
   })
 })

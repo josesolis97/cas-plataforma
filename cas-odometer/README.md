@@ -177,7 +177,17 @@ one) whose attribute `ralentiMinutos` is set; cas-web sets it when an admin turn
   being filled in (or its group does not have the control on).
 - Same session, device and range checks as `/daily`.
 
-How it is computed, in the nightly run after the km phase: for every device in an enabled group and every closed day of
+### GET /idle/today/:deviceId
+
+Idle episodes of the current local day so far, computed on demand from the day's positions with the same rules as the
+closed days (nothing is stored). An episode in progress ends at the last position received. Reused for 2 minutes.
+
+```json
+{ "deviceId": 476, "date": "2026-12-27", "asOf": "2026-12-27T15:00:00.000Z",
+  "episodes": [{ "startedAt": "2026-12-27T13:02:30.000Z", "endedAt": "2026-12-27T13:41:00.000Z", "durationMs": 2310000 }] }
+```
+
+How closed days are computed, in the nightly run after the km phase: for every device in an enabled group and every closed day of
 the last 30 that is not stored yet, the scheduler reads `/api/reports/route` for that local day. An episode is a run of
 positions with `ignition=true` and speed under 3 km/h, with no gap over 5 minutes. It ends at the first position that
 is not idle, or at the last idle one after a gap or at the end of the day, and is kept if it lasts at least 1 minute.
