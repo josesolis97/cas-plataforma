@@ -14,7 +14,7 @@ export interface Coord {
 export const coordKey = (lat: number, lng: number) => `${lat.toFixed(4)},${lng.toFixed(4)}`
 
 /** Unique coordinates (first occurrence) of the rows that Traccar left without an address */
-export function coordsToLookup(rows: RouteRow[]): Coord[] {
+export function coordsToLookup(rows: Pick<RouteRow, 'lat' | 'lng' | 'address'>[]): Coord[] {
   const seen = new Map<string, Coord>()
   for (const r of rows) {
     if (r.address) continue

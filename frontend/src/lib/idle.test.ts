@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Group } from '@/api'
 import { eventLabel, formatLastReport } from './format'
-import { currentIdle, findIdleStart, idleMinutesFor } from './idle'
+import { currentIdle, findIdleStart, idleMinutesFor, sumIdle } from './idle'
 
 const groups: Group[] = [
   { id: 96, name: 'Normed SA', parentId: null, idleMinutes: 10 },
@@ -93,5 +93,13 @@ describe('formatLastReport', () => {
     expect(formatLastReport(fix(0).time, T + 4 * 60_000)).toBe('Último dato hace 4 min')
     expect(formatLastReport(fix(0).time, T)).toBe('Último dato ahora')
     expect(formatLastReport(null)).toBe('Sin datos')
+  })
+})
+
+describe('sumIdle', () => {
+  it('adds up the time and counts the episodes that reached the limit', () => {
+    const min = (m: number) => ({ durationMs: m * 60_000 })
+    expect(sumIdle([min(2), min(10), min(25)], 10)).toEqual({ ms: 37 * 60_000, count: 3, over: 2 })
+    expect(sumIdle([], 10)).toEqual({ ms: 0, count: 0, over: 0 })
   })
 })

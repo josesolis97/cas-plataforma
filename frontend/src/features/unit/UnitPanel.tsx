@@ -15,15 +15,18 @@ import {
   formatLastReport,
   formatSpeed,
 } from '@/lib/format'
+import { idleMinutesFor } from '@/lib/idle'
 import type { UnitState } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { useSession } from '@/features/auth/hooks'
+import { useGroups } from '@/features/live/useCatalog'
 import { CameraSection } from '@/features/media/CameraSection'
 import { TripMeter } from '@/features/odometer/TripMeter'
 import { ShareDialog } from '@/features/share/ShareDialog'
 import { hoursReading } from './gaugeConfig'
 import { GaugeEditor } from './GaugeEditor'
 import { IdleNotice } from './IdleNotice'
+import { IdleTotals } from './IdleTotals'
 import { sensorViews } from './sensorConfig'
 import { SensorEditor } from './SensorEditor'
 import { SensorGrid } from './SensorGrid'
@@ -177,6 +180,8 @@ function Mileage({ unit, position }: { unit: Unit; position: Position }) {
   const week = mergeSummaries(daily.data)
 
   const hours = hoursReading(unit, position)
+  // Solo los grupos con el control de ralentí tienen historial calculado
+  const idleLimit = idleMinutesFor(unit.groupId, useGroups().data)
   const km = (summary: UnitSummary | null) =>
     daily.isPending ? <Spinner className="size-3.5" /> : summary ? formatDistance(summary.distanceKm) : '—'
 
@@ -222,6 +227,8 @@ function Mileage({ unit, position }: { unit: Unit; position: Position }) {
           {today.spentFuelLiters !== null && <span>Combustible {today.spentFuelLiters.toFixed(1)} l</span>}
         </div>
       )}
+
+      {idleLimit !== undefined && <IdleTotals deviceId={unitId} limit={idleLimit} />}
 
       <TripMeter deviceId={unitId} unitName={unit.name} />
     </MileageSection>
