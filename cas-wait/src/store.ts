@@ -93,7 +93,10 @@ export class WaitStore {
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+    // synchronous=NORMAL: in WAL mode commits skip the per-transaction fsync (still crash-safe for the app; an OS crash
+    // can only drop the last commits, which the detector recomputes). With FULL, each device's commit cost ~8 ms of
+    // fsync on the VPS disk and the synchronous driver blocked the event loop ~0.7 s every cycle, stalling /waits/live.
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;");
     migrate(this.db);
   }
 
