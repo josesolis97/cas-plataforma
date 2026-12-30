@@ -39,6 +39,8 @@ const apiHandler: Handler = (url, method, role) => {
   // Unit sensor (cas-wait): admins only, quiet by default (no sensor configured). Specs that save one override these routes.
   if (/^\/wait-api\/devices\/\d+\/sensor$/.test(p)) return method === 'GET' ? { sensor: null } : {}
   if (/^\/wait-api\/devices\/\d+\/attributes$/.test(p)) return fixture('waitAttributes')
+  // Camera requests (cas-camera): quiet by default, no unit has a camera. camera-request.spec.ts overrides these routes.
+  if (/^\/camera-api\/units\/\d+$/.test(p)) return { photo: [], video: [], request: null }
   if (method !== 'GET') return {}
   if (p === '/api/server') return fixture('server')
   if (p === '/api/devices') return fixture('devices')
@@ -64,7 +66,7 @@ const apiHandler: Handler = (url, method, role) => {
   return undefined
 }
 
-const BACKEND = /^\/(api|odometer-api|share-api|docs-api|wait-api|nominatim)\//
+const BACKEND = /^\/(api|odometer-api|share-api|docs-api|wait-api|camera-api|nominatim)\//
 const isBackend = (p: string) => BACKEND.test(p) || p.startsWith('/audit/')
 
 /** Hosts the app talks to for the map and fonts: answered with empty-but-valid payloads */
