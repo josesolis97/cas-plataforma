@@ -3,8 +3,11 @@ import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import type { MediaFile } from '@/api'
 import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/Spinner'
 import { formatDateTime } from '@/lib/format'
+import { playableFile } from '@/lib/media'
 import { MediaThumb } from './MediaThumb'
+import { useVideoSource } from './useVideoSource'
 
 const KIND_LABEL = { image: 'Foto', video: 'Video', audio: 'Audio' } as const
 
@@ -54,7 +57,7 @@ export function MediaViewer({ files, index, title, onIndexChange, onClose }: Pro
         </div>
         <a
           href={file.url}
-          download={file.file.split('/').pop()}
+          download={playableFile(file.file).split('/').pop()}
           className="inline-flex h-8 items-center gap-2 rounded-lg border border-line bg-elevated px-3 text-xs font-medium hover:border-line-strong hover:bg-hover [&_svg]:size-4"
         >
           <Download />
@@ -70,14 +73,7 @@ export function MediaViewer({ files, index, title, onIndexChange, onClose }: Pro
           {file.kind === 'image' ? (
             <img src={file.url} alt="" className="max-h-[calc(100dvh-11rem)] max-w-full rounded-lg object-contain" />
           ) : file.kind === 'video' ? (
-            <video
-              key={file.url}
-              src={file.url}
-              controls
-              autoPlay
-              playsInline
-              className="max-h-[calc(100dvh-11rem)] max-w-full rounded-lg bg-black"
-            />
+            <VideoPlayer key={file.url} file={file} />
           ) : (
             <audio key={file.url} src={file.url} controls autoPlay className="w-80 max-w-full" />
           )}
@@ -113,6 +109,30 @@ export function MediaViewer({ files, index, title, onIndexChange, onClose }: Pro
       )}
     </div>,
     document.body,
+  )
+}
+
+function VideoPlayer({ file }: { file: MediaFile }) {
+  const video = useVideoSource(file)
+
+  if (video.converting || video.failed) {
+    return (
+      <p className="flex items-center gap-2 text-sm text-white">
+        {video.converting && <Spinner className="size-4" />}
+        {video.converting ? 'Preparando el video, puede tardar un par de minutos…' : 'No se pudo abrir el video'}
+      </p>
+    )
+  }
+
+  return (
+    <video
+      src={video.src}
+      controls
+      autoPlay
+      playsInline
+      onError={video.onError}
+      className="max-h-[calc(100dvh-11rem)] max-w-full rounded-lg bg-black"
+    />
   )
 }
 

@@ -1,3 +1,4 @@
+import { playableFile } from '@/lib/media'
 import { ApiError, type AlertRule, type LiveHandlers, type PlatformApi, type ServerInfo } from '../types'
 import { newDriverUniqueId } from '../../features/drivers/driverId'
 import { planDriverChange } from '../../features/drivers/driverPlan'
@@ -39,9 +40,10 @@ import {
 
 // Adaptador directo a Traccar (los pedidos viven en request.ts).
 
-// Traccar sirve los archivos en /api/media/{identificador del equipo}/{archivo}, con la misma sesión
+// Traccar sirve los archivos en /api/media/{identificador del equipo}/{archivo}, con la misma sesión.
+// De los videos .h265 se pide la copia .mp4, que es la que abre el navegador.
 const mediaUrl = (unit: { uniqueId: string }, file: string) =>
-  `/api/media/${encodeURIComponent(unit.uniqueId)}/${file.split('/').map(encodeURIComponent).join('/')}`
+  `/api/media/${encodeURIComponent(unit.uniqueId)}/${playableFile(file).split('/').map(encodeURIComponent).join('/')}`
 
 const rangeQuery = (unitId: number, from: Date, to: Date) =>
   new URLSearchParams({ deviceId: String(unitId), from: from.toISOString(), to: to.toISOString() })
